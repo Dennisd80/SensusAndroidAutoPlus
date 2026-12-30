@@ -407,6 +407,14 @@ int main(void)
   car_says();
   standing();
 
+  /* 1080 lines: the middle 960 of 1920 columns in the same place, 1088 lines in the decoder */
+  fresh();
+  check("1080: opens", graph30_open(1920, 1080, 480, 960, 748, 856) == 1 && graph30_state() == G30_READY);
+  check("1080: the decoder is promised all of it, the renderer the middle, as high on the screen as with 720", W.in_w == 1920 && W.in_h == 1080 && W.told_w == 960 && graph30_rows() == 840);
+  n = settings_of(1920, 1080); graph30_give(stream, (u32)n); picture(1); graph30_place(10, 56, 748, 856);
+  check("1080: the picture comes up, from column 480 on", until_state(G30_PICTURE, 3000) && W.address == picture_address + 480 && !W.bad_stream);
+  check("1080: closed, all given back", graph30_close() && !refs() && the_mode == 2);
+
   /* 5: a filter that never answers */
   fresh(); W.hang = REN;
   graph30_open(1280, 720, 320, 640, 748, 856); graph30_place(10, 56, 748, 856); n = settings_of(1280, 720); graph30_give(stream, (u32)n); picture(1);

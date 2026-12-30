@@ -563,7 +563,7 @@ static void paint(int k, const cluster_picture *p, int turn)       /* the W x H 
   static u32 look_in[MOST];                               /* how our own rows look in each buffer; 0: not known */
   u32 look = turn ? strip_look() : 0;
   job.copy = copy[k]; job.p = p; job.to = mem[k]; job.was = filled[k] ? copy[k] : 0; job.turn = turn; job.sized = sized; job.frame = frames;
-  job.exact = on_30() && job.was && steady && !dear;
+  job.exact = way != WAY_PLAIN && on_30() && job.was && steady && !dear;
   job.fine = way && (quicker ? quicker == 1 : !(frames >> 3 & 1));      /* in turns until it is known which is quicker */
   job.framed = lively && way == WAY_SMOOTH && many == 3 && on_30() && !sized && job.was && g_set.live_area <= 0 && (g_set.live_edge_top < 0 || g_set.live_edge_top >= FRAME_TOP) && (g_set.live_edge_y < 0 || g_set.live_edge_y >= H - FRAME_BELOW);
   job.still = look && job.was && look_in[k] == look && framed_in[k] == job.framed;

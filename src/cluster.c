@@ -209,7 +209,7 @@ static DWORD paint_thread(void *unused)
 }
 static void choose(const cluster_picture *p)           /* at the first picture, with nothing of the display open */
 {
-  chosen = 1; way = ihu30() && old_unit() ? WAY_SMOOTH : WAY_PLAIN; trouble = 0;
+  chosen = 1; way = ihu30() && old_unit() && g_set.map_smooth ? WAY_SMOOTH : WAY_PLAIN; trouble = 0;
   if (way == WAY_SMOOTH) {
     if (!paint_now && (paint_now = CreateEventW(0, 0, 0, 0)) && !thread_start("driver display's painter", paint_thread, 0, 256 * 1024, 252)) { CloseHandle(paint_now); paint_now = 0; }
     if (!paint_now || !ring_open(p->w, p->h)) { LOGE("[cluster] no %s for a smoother map: one thread decodes and paints", paint_now ? "memory" : "thread"); way = WAY_ONE; }
