@@ -695,13 +695,21 @@ int video_brightest(int from, int to)
   return most;
 }
 
-int video_dark(int to)
+int video_dark(int to, int *band)
 {
-  int dark = 0, all = 0;
+  int dark = 0, all = 0, rows = 0, run = 0, longest = 0;
+  *band = 0;
   if (!work) return -1;
   lock_in(&lk);
-  if (newest >= 0 && to <= pic_h) for (int y = 4; y < to; y += 12) for (int x = 5; x < pic_w; x += 12) { all++; dark += picture[newest][y * pic_w + x] <= 20; }
+  if (newest >= 0 && to <= pic_h) for (int y = 4; y < to; y += 12) {
+    int here = 0, of = 0;
+    for (int x = 5; x < pic_w; x += 12) { of++; here += picture[newest][y * pic_w + x] <= 20; }
+    all += of; dark += here; rows++;
+    run = here * 5 >= of * 4 ? run + 1 : 0;            /* four fifths of it: the speed may stand on it */
+    if (run > longest) longest = run;
+  }
   lock_out(&lk);
+  if (rows) *band = longest * 100 / rows;
   return all ? dark * 100 / all : -1;
 }
 

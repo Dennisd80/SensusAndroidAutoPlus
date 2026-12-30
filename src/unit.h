@@ -194,7 +194,7 @@ int picture_whole(const u8 *p, u32 n);                 /* cluster.c. 1: its firs
 int screen_start(void);
 void screen_place(int x, int y, int w, int h, int part);     /* part: as session_part */
 void screen_holes(int x1, int y1, int x2, int y2, int r);   /* two round holes in it, through which the buttons of the page are seen; r 0: none */
-int video_dark(int to);                                /* how much of the newest picture, down to this line, is black, in percent; -1: there is none */
+int video_dark(int to, int *band);                     /* how much of the newest picture, down to this line, is black, in percent; -1: there is none. band: how high the highest black strip across it is, in percent */
 int video_brightest(int from, int to);                 /* in these lines of the newest picture, 0 to 255; -1: there is none */
 void screen_draw(void);
 extern volatile unsigned screen_drawn;

@@ -25,14 +25,16 @@ static u32 far_at;                                     /* when the phone last sa
 
 /* A map that stays black. Asked to lay itself out anew, Google Maps on some phones now and then loses its map: speed and speed limit are there, on
  * black, and it stays so (#43, S60 of 2019). What helps is to take the screen from the phone and give it back, as a look at the settings does. So the
- * picture is looked at two seconds after a change: was it no black one before and is it now, that is done here, twice at most. */
-enum { DARK_WAIT = 2000, DARK_AWAY = 600, DARK_BEFORE = 40, DARK_NOW = 70, DARK_TRIES = 2 };
+ * picture is looked at two seconds after a change: was it no black one before and is it now, that is done here, twice at most.
+ * It may also lose only a part of it: the map is cut off half way down, black below, and the bar at the bottom is there (XC90 of 2021). So a black strip
+ * across the picture that was not there before counts as well. */
+enum { DARK_WAIT = 2000, DARK_AWAY = 600, DARK_BEFORE = 40, DARK_NOW = 70, BAND_BEFORE = 10, BAND_NOW = 25, DARK_TRIES = 2 };
 static u32 dark_at;                                    /* when the view changed or the screen was taken; 0: nothing to look at */
-static int dark_was, dark_away, dark_tries, dark_given_up;
+static int dark_was, band_was, dark_away, dark_tries, dark_given_up;
 static void dark_look(void)                            /* the view is about to change */
 {
-  int d = dark_at ? -1 : video_dark(part_h);           /* the last change is not through: what was before that one counts */
-  if (d >= 0) dark_was = d;
+  int band, d = dark_at ? -1 : video_dark(part_h, &band);      /* the last change is not through: what was before that one counts */
+  if (d >= 0) { dark_was = d; band_was = band; }
 }
 static void dark_wait(void) { if (!dark_given_up && !dark_away) { dark_at = GetTickCount() | 1; dark_tries = 0; } }
 static void dark_tick(u32 now)
@@ -47,11 +49,11 @@ static void dark_tick(u32 now)
   }
   if (now - dark_at < DARK_WAIT) return;
   dark_at = 0;
-  int d = video_dark(part_h);
-  if (d < DARK_NOW || dark_was > DARK_BEFORE) { if (dark_tries) LOG("[session] the picture is there again (%d%% black)", d); return; }
+  int band, d = video_dark(part_h, &band), cut = band >= BAND_NOW && band_was <= BAND_BEFORE;
+  if ((d < DARK_NOW && !cut) || dark_was > DARK_BEFORE) { if (dark_tries) LOG("[session] the picture is there again (%d%% black)", d); return; }
   if (dark_tries == DARK_TRIES) { dark_given_up = 1; LOGE("[session] still black: left alone until the next connection"); return; }
   dark_tries++; dark_away = 1; dark_at = now | 1;
-  LOG("[session] %d%% of the picture is black after the change of the view, %d%% before: the phone draws it anew", d, dark_was);
+  LOG("[session] %d%% of the picture is black after the change of the view, %d%% before (a strip of %d%%, before %d%%): the phone draws it anew", d, dark_was, band, band_was);
   aa_video_focus(core, 0);
 }
 
@@ -413,7 +415,7 @@ void session_open(int wireless)
   aa_video_focus(core, on_screen);
   if (g_set.small_layout) aa_layout(core, used_h - part_h);
   part_at = started_at; look = part_h < used_h ? 2 : 0;
-  dark_at = 0; dark_away = dark_tries = dark_given_up = 0; dark_was = 100;      /* nothing seen yet: not taken for a picture that was lost */
+  dark_at = 0; dark_away = dark_tries = dark_given_up = 0; dark_was = band_was = 100;      /* nothing seen yet: not taken for a picture that was lost */
   lock_out(&lk);
 }
 
