@@ -695,6 +695,16 @@ int video_brightest(int from, int to)
   return most;
 }
 
+int video_dark(int to)
+{
+  int dark = 0, all = 0;
+  if (!work) return -1;
+  lock_in(&lk);
+  if (newest >= 0 && to <= pic_h) for (int y = 4; y < to; y += 12) for (int x = 5; x < pic_w; x += 12) { all++; dark += picture[newest][y * pic_w + x] <= 20; }
+  lock_out(&lk);
+  return all ? dark * 100 / all : -1;
+}
+
 static void threads(void)
 {
   if (work) return;

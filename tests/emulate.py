@@ -289,8 +289,10 @@ def picture(n, w, h, row, rows):
         m, top, bottom = still; ya, ua = picture_plain(m, w, h, row, rows); yb, ub = picture_plain(n, w, h, row, rows)
         return ya[:top * row] + yb[top * row:bottom * row] + ya[bottom * row:], ua[:top // 2 * row] + ub[top // 2 * row:bottom // 2 * row] + ua[bottom // 2 * row:]
     return picture_plain(n, w, h, row, rows)
+map_lost = False                                       # the phone's picture is black but for the speed, in the upper left
 def picture_plain(n, w, h, row, rows):
     y = bytearray(row * rows)
+    if map_lost: return b"".join((b"\xc0" * (row // 8) if i < rows // 8 else b"\x10" * (row // 8)) + b"\x10" * (row - row // 8) for i in range(rows)), b"\x80" * (row * rows // 2)
     line = bytes((x * 3 + 7 * n) & 255 for x in range(row))
     if black_from: h = black_from; y[row * h:] = b"\x10" * (len(y) - row * h)
     for i in range(h): y[i * row:(i + 1) * row] = line[i % 64:] + line[:i % 64]
@@ -3013,6 +3015,28 @@ def story_158():
     p.message(0, 18, pb((1, 1))); advance(600); Car.sound_free = False; tell_car(6, 0); advance(400); check("a call takes the sound", p.last(0, 19)[0] == (1, 3), p.last(0, 19))
     p.message(0, 18, pb((1, 4))); advance(2000); Car.sound_free = True; tell_car(6, 1); advance(800)
     allowed, loud = direction(p); check("after the call: allowed and heard", allowed and loud > 1000, (allowed, loud, the_log()[-600:]))
+
+
+def story_180():
+    """a map that is black after the view has changed: the phone is made to draw it anew, by itself, and a picture that is dark anyway is left alone"""
+    global map_lost
+    foci = lambda: [m[0][1] for c, _, k, m in p.got if (c, k) == (1, 0x8008)]; i = [0]
+    def draw(ms):
+        for _ in range(ms // 100): i[0] += 1; video(p, i[0]); advance(100)
+    def connect():
+        q = new_phone(); plug(q); assert session(q); q.message(1, 0x8001, pb((1, 1), (2, 0))); video(q, 0, config=True); return q
+    start(); place(4); advance(2500); p = connect(); draw(1500)
+    n = len(foci()); place(3); draw(3000); place(4); draw(3000); check("small and large again, the map is there: nothing is done", len(foci()) == n, foci()[n:])
+    place(3); draw(3000); n = len(foci()); place(4); map_lost = True; draw(1500); check("the map is lost with the full screen: not at once, it may only be late", len(foci()) == n)
+    draw(800); check("then the screen is taken from the phone", foci()[n:] == [2], foci()[n:]); map_lost = False; draw(800); check("and given back", foci()[n:] == [2, 1], foci()[n:])
+    draw(3000); check("the map is there again, and that was all", foci()[n:] == [2, 1] and "the picture is there again" in the_log(), foci()[n:])
+    n = len(foci()); emit("command(int,int)", 13, 1); advance(1000); place(3); emit("command(int,int)", 13, 0); map_lost = True; draw(2800); a = foci()[n:]; map_lost = False; draw(3500)
+    check("lost on the way back from the settings: the same", a[:2] == [2, 1] and a[2:3] == [2] and foci()[n:] == [2, 1, 2, 1], (a, foci()[n:]))
+    place(3); draw(3000); n = len(foci()); map_lost = True; place(4); draw(2300); place(2); advance(1500); check("the app is left just then: the screen stays the car's", foci()[n:] == [2], foci()[n:])
+    map_lost = False; place(4); draw(3000); check("and it is the phone's when the app is there again", foci()[n:] == [2, 1], foci()[n:])
+    map_lost = True; draw(2500); n = len(foci()); place(3); draw(4000); place(4); draw(4000); check("dark before and after, a dark app: left alone", len(foci()) == n, foci()[n:]); map_lost = False; draw(500); place(3); draw(3000)
+    n = len(foci()); map_lost = True; place(4); draw(9000); check("it does not help: twice, no more", foci()[n:] == [2, 1, 2, 1] and "still black" in the_log(), foci()[n:])
+    map_lost = False; draw(500); place(3); draw(3000); n = len(foci()); map_lost = True; place(4); draw(4000); check("nor again with this connection", len(foci()) == n, foci()[n:])
 
 
 try:

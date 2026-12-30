@@ -23,6 +23,38 @@ static const char *volatile plain_why;                 /* session_plain_sound */
 static struct { int on, in, step, x, y; } pinch;       /* session_map_pinch: whether the phone knows of fingers there, which way, how far it is (0: none under way), and around which point */
 static u32 far_at;                                     /* when the phone last said how far it is */
 
+/* A map that stays black. Asked to lay itself out anew, Google Maps on some phones now and then loses its map: speed and speed limit are there, on
+ * black, and it stays so (#43, S60 of 2019). What helps is to take the screen from the phone and give it back, as a look at the settings does. So the
+ * picture is looked at two seconds after a change: was it no black one before and is it now, that is done here, twice at most. */
+enum { DARK_WAIT = 2000, DARK_AWAY = 600, DARK_BEFORE = 40, DARK_NOW = 70, DARK_TRIES = 2 };
+static u32 dark_at;                                    /* when the view changed or the screen was taken; 0: nothing to look at */
+static int dark_was, dark_away, dark_tries, dark_given_up;
+static void dark_look(void)                            /* the view is about to change */
+{
+  int d = dark_at ? -1 : video_dark(part_h);           /* the last change is not through: what was before that one counts */
+  if (d >= 0) dark_was = d;
+}
+static void dark_wait(void) { if (!dark_given_up && !dark_away) { dark_at = GetTickCount() | 1; dark_tries = 0; } }
+static void dark_tick(u32 now)
+{
+  if (!dark_at) return;
+  if (!on_screen || aa_stage_of(core) != AA_RUNNING) { dark_at = 0; dark_away = 0; return; }
+  if (dark_away) {
+    if (now - dark_at < DARK_AWAY) return;
+    dark_away = 0; dark_at = now | 1;
+    aa_video_focus(core, 1);
+    return;
+  }
+  if (now - dark_at < DARK_WAIT) return;
+  dark_at = 0;
+  int d = video_dark(part_h);
+  if (d < DARK_NOW || dark_was > DARK_BEFORE) { if (dark_tries) LOG("[session] the picture is there again (%d%% black)", d); return; }
+  if (dark_tries == DARK_TRIES) { dark_given_up = 1; LOGE("[session] still black: left alone until the next connection"); return; }
+  dark_tries++; dark_away = 1; dark_at = now | 1;
+  LOG("[session] %d%% of the picture is black after the change of the view, %d%% before: the phone draws it anew", d, dark_was);
+  aa_video_focus(core, 0);
+}
+
 /* ---- what the screen shows ---- */
 static void put(char *to, int cap, const char *t) { fmt(to, cap, "%s", t ? t : ""); }
 
@@ -381,6 +413,7 @@ void session_open(int wireless)
   aa_video_focus(core, on_screen);
   if (g_set.small_layout) aa_layout(core, used_h - part_h);
   part_at = started_at; look = part_h < used_h ? 2 : 0;
+  dark_at = 0; dark_away = dark_tries = dark_given_up = 0; dark_was = 100;      /* nothing seen yet: not taken for a picture that was lost */
   lock_out(&lk);
 }
 
@@ -415,7 +448,11 @@ void session_screen(int ours)
 {
   if (!core) return;
   lock_in(&lk);
-  if (ours != on_screen) { on_screen = ours; aa_video_focus(core, ours); }
+  if (ours != on_screen) {
+    if (!ours) dark_look();
+    on_screen = ours; aa_video_focus(core, ours);
+    if (ours) { dark_away = 0; dark_wait(); }
+  }
   lock_out(&lk);
 }
 
@@ -424,6 +461,7 @@ void session_part(int p)
   if (!core) return;
   lock_in(&lk);
   if (p != part) {
+    dark_look(); dark_wait();
     part = p; part_h = used_h * p / 10000 & ~1;
     if (g_set.small_layout) aa_layout(core, used_h - part_h);
     part_at = GetTickCount(); look = part_h < used_h ? 2 : 0;
@@ -476,6 +514,7 @@ void session_tick(void)
   u32 now = GetTickCount();
   lock_in(&lk);
   aa_tick(core);
+  dark_tick(now);
   if (look && now - part_at >= (look == 2 ? 1500 : 5000) && aa_stage_of(core) == AA_RUNNING) {      /* laid out anew, the phone leaves the hidden part black */
     int l = video_brightest(part_h + 12, used_h);
     if (l >= 0) { look--; LOG("[session] small view, %d of %d lines: the phone %s (brightest point below: %d)", part_h, used_h, l < 24 ? "has laid itself out for it" : "still draws below it", l); }
