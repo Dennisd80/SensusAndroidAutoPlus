@@ -45,6 +45,15 @@ static int alike(const wchar_t *a, const char *b)
   return !*a && !*b;
 }
 
+static void tools(void)                                /* of toolhelp.dll; whoever comes first, and twice does no harm */
+{
+  HANDLE th = dll_load("toolhelp.dll");
+  snapshot_close = dll_function(th, "CloseToolhelp32Snapshot");
+  first = dll_function(th, "Process32First"); next = dll_function(th, "Process32Next");
+  mod_first = dll_function(th, "Module32First"); mod_next = dll_function(th, "Module32Next");
+  __atomic_store_n(&snapshot, dll_function(th, "CreateToolhelp32Snapshot"), __ATOMIC_RELEASE);
+}
+
 void car_processes(int all)
 {
   process_entry p;
@@ -68,6 +77,7 @@ u32 car_process_id(const char *name)
 {
   process_entry p;
   u32 id = 0, many = 0;
+  if (!__atomic_load_n(&snapshot, __ATOMIC_ACQUIRE)) tools();
   HANDLE (*snap)(DWORD, DWORD) = __atomic_load_n(&snapshot, __ATOMIC_ACQUIRE);
   if (!snap || !first || !next) return 0;
   HANDLE h = snap(2 | 0x40000000, 0);
@@ -241,11 +251,7 @@ static DWORD car_thread(void *unused)
   int night = -1;
   (void)unused;
   Sleep(1000);
-  HANDLE th = dll_load("toolhelp.dll");
-  snapshot_close = dll_function(th, "CloseToolhelp32Snapshot");
-  first = dll_function(th, "Process32First"); next = dll_function(th, "Process32Next");
-  mod_first = dll_function(th, "Module32First"); mod_next = dll_function(th, "Module32Next");
-  __atomic_store_n(&snapshot, dll_function(th, "CreateToolhelp32Snapshot"), __ATOMIC_RELEASE);
+  tools();
   car_processes(1);
   modules();
   void *(*info)(void) = qvi("?GetInstance@QVICIFHUInfo@@SAPAV1@XZ");

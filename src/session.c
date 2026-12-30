@@ -126,7 +126,7 @@ static void on_event(void *c, int e, int a, int b, const char *t)
     if (a == AA_FAILED && turn_ours && !turn_proven) { turn_refused = 1; LOGE("[session] it failed with version 4.3: from now on 1.6 is asked for, and the phone draws the next turn itself"); }
     if ((a == AA_ENDED || a == AA_FAILED) && aac_asked && !aac_proven && got_to >= AA_DISCOVERY && got_to < AA_RUNNING && !aac_refused) { aac_refused = 1; LOGE("[session] it ended while the channels were being set up, with the music offered as AAC: as plain samples from now on, until the app is started again"); }
     got_to = a;
-    if (a == AA_RUNNING) runs_at = GetTickCount();
+    if (a == AA_RUNNING) { runs_at = GetTickCount(); sound_runs(); }
     show_stage(a, t);
     break;
   case AA_EV_PHONE: lock_in(&ui_lk); put(ui.phone, sizeof ui.phone, t); lock_out(&ui_lk); break;
@@ -157,7 +157,7 @@ static void on_event(void *c, int e, int a, int b, const char *t)
   case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); far_at = GetTickCount(); lock_out(&ui_lk); break;
   case AA_EV_SONG: lock_in(&ui_lk); if (a == 2) put(ui.album, sizeof ui.album, t); else if (a) put(ui.artist, sizeof ui.artist, t); else put(ui.title, sizeof ui.title, t); lock_out(&ui_lk); break;
   case AA_EV_LANES: lock_in(&ui_lk); put(ui.lanes, sizeof ui.lanes, t); lock_out(&ui_lk); break;
-  case AA_EV_PLAYING: lock_in(&ui_lk); ui.playing = a; lock_out(&ui_lk); break;
+  case AA_EV_PLAYING: sound_playing(a); lock_in(&ui_lk); ui.playing = a; lock_out(&ui_lk); break;
   }
 }
 
@@ -410,8 +410,8 @@ void session_mic(const short *pcm, int samples) { if (!core) return; lock_in(&lk
 void session_driving(int r) { lock_in(&lk); restricted = r; if (core) aa_driving(core, r ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE); lock_out(&lk); }
 void session_night(int n) { lock_in(&lk); at_night = n; if (core) aa_night(core, n); lock_out(&lk); }      /* the live map keeps the theme that its phone was told at the connection, see map_theme there */
 void session_location(int lat, int lon) { lock_in(&lk); placed = 1; place_lat = lat; place_lon = lon; if (core) aa_location(core, lat, lon); lock_out(&lk); }
-void session_key(int code) { if (!core) return; lock_in(&lk); aa_key(core, code, 1); aa_key(core, code, 0); lock_out(&lk); }
-int session_voice(void) { if (!core) return 0; lock_in(&lk); int r = aa_voice(core); lock_out(&lk); return r; }
+void session_key(int code) { if (!core) return; sound_user(); lock_in(&lk); aa_key(core, code, 1); aa_key(core, code, 0); lock_out(&lk); }
+int session_voice(void) { if (!core) return 0; sound_user(); lock_in(&lk); int r = aa_voice(core); lock_out(&lk); return r; }
 void session_screen(int ours)
 {
   if (!core) return;
@@ -532,7 +532,7 @@ void session_touch(int kind, int id, int x, int y)
   finger_seen now[FINGERS];
   int n = 0, at = -1;
   if (session_stage() != AA_RUNNING) return;
-  if (kind == 0) video_touched();
+  if (kind == 0) { video_touched(); sound_user(); }
   lock_in(&lk);
   for (int i = 0; i < FINGERS; i++) if (finger[i].used && finger[i].id == id) at = i;
   if (kind == 0 && at < 0) for (int i = 0; i < FINGERS && at < 0; i++) if (!finger[i].used) { at = i; finger[i].used = 1; finger[i].id = id; }

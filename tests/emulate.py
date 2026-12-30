@@ -224,6 +224,7 @@ class Car:
     log, played, mic_open, mic_add, ends = [], {}, 0, [], {}
     mode = 2                                           # of the display; 12: a picture is on the unit's video plane
     view, theme = 2, 0                                 # what the car's menu has the driver display show, and its look
+    asked = 0                                          # how often it was asked for its sound, the one that music has
     decodes = False                                    # on an IHU 3.0: the car's own decoder is at work, in another program, so its named events exist
 
 
@@ -241,6 +242,17 @@ class Usb:                                             # aoap.dll and the bus, a
     unheard, reset_at, talk_at = 0, 0, 0                # when an event nobody waits for goes to the car's app; when the accessory was last reset, and read from
     empties = False                                    # the car's app empties the driver's list when an accessory is reset, too (seen in the logs of 26 to 29 December)
     beside = None                                      # a phone in the other socket, DUM3:, which the driver does not care for: a reset does nothing
+
+
+class Dipo:                                            # the car's own CarPlay, which knows what plays; and the unit's audio manager
+    there, source, sent, code, box = False, 0x11, [], None, 0
+    def words():                                       # a program whose sum is the one that was looked at: the last word makes it so
+        s = 0x811C9DC5; w = [(i * 2654435761) & 0xFFFFFFFF for i in range(0x1A000 // 4 - 1)]
+        for v in w: s = (s ^ v) * 0x01000193 & 0xFFFFFFFF
+        return struct.pack("<%dI" % (len(w) + 1), *w, s ^ 0x4971FD1F * pow(0x01000193, -1, 1 << 32) & 0xFFFFFFFF)
+    def read(at, n):
+        if 0x1E000 <= at and at + n <= 0x38000: Dipo.code = Dipo.code or Dipo.words(); return Dipo.code[at - 0x1E000:at - 0x1E000 + n]
+        return {0xD03A4: struct.pack("<I", 0x50000), 0x5004C: struct.pack("<I", Dipo.source)}[at]
 
 
 class Air:                                             # the Wi-Fi network: what the phone's address answers
@@ -429,7 +441,16 @@ def on_call(_uc, at, _size, _):
         if wstr(arg(5)) == "AAProdigy_hud": assert arg(4) == 4096; Hud.at = Hud.at or alloc(4096); shared["AAProdigy_hud"] = Hud.at
         r = handle(None); maps[r] = shared.get(wstr(arg(5))); last_error = 183 if maps[r] else 0
     elif n == "MapViewOfFile": r = maps[arg(0)]; assert arg(1) == 4 or (arg(1) == 6 and r == Hud.at), "only for reading"
-    elif n == "OpenProcess": assert arg(2) == 0x777; r = handle("DIMManager")
+    elif n == "OpenProcess": assert arg(2) in (0x777, 0x779); r = handle("DIMManager" if arg(2) == 0x777 else "DiPO")
+    elif n == "ReadProcessMemory":
+        assert files[arg(0)] == "DiPO"; r = int(Dipo.there)
+        if r: uc.mem_write(arg(2), Dipo.read(arg(1), arg(3))); w32(arg(4), arg(3))
+    elif n.startswith("??0NProcMsgForwarder"): assert not Dipo.box; r = Dipo.box = arg(0)
+    elif n.startswith("?Connect@NProcMsgF"): assert arg(0) == Dipo.box and wstr(arg(1)) == "RN_Communication_2"; r = 1
+    elif n.startswith("?SendMsg@NProcMsgF"):
+        m = bytes(uc.mem_read(arg(1), arg(2))); assert arg(0) == Dipo.box and os.path.exists(os.path.join(DATA, "radio.try")) and arg(3) == 0
+        assert len(m) == 17 and m[:5] == b"\x40\x09\x24\0\0" and m[5] == len(Dipo.sent) and m[7:12] == b"\x09\x02\x01\0\x01" and m[13:] == bytes(4), m.hex(); Dipo.sent.append(m[12]); r = 0
+    elif n.startswith("?Disconnect@NProcMsgF"): r = 1
     elif n == "CeLoadLibraryInProcess":
         assert files[arg(0)] == "DIMManager"; Hud.loads.append(wstr(arg(1))); Hud.marked = os.path.exists(os.path.join(DATA, "hud.try")); Hud.runs = Hud.loadable; r = 0x5550000 if Hud.loadable else 0; last_error = 193
     elif n.startswith("?GetHeadUpDisplay"): Hud.asked += 1; r = Hud.kind
@@ -512,12 +533,13 @@ def on_call(_uc, at, _size, _):
     elif n in ("CreateToolhelp32Snapshot",): r = handle([arg(0)])
     elif n in ("Process32First", "Process32Next", "Module32First", "Module32Next"):
         s = files[arg(0)]
-        have = (["nk.exe", "QtArbiter.exe", "AAProdigy.exe"] + (["AndroidAuto.exe"] if Usb.stock else []) + (["DIMManager.exe"] if Hud.there else [])) if n[0] == "P" else ["AAProdigy.exe", "Qt5Core.dll"]
+        have = (["nk.exe", "QtArbiter.exe", "AAProdigy.exe"] + (["AndroidAuto.exe"] if Usb.stock else []) + (["DIMManager.exe"] if Hud.there else []) + (["DiPO.exe"] if Dipo.there else [])) if n[0] == "P" else ["AAProdigy.exe", "Qt5Core.dll"]
         i = 0 if n.endswith("First") else s[1]
         s[1:] = [i + 1]
         if i < len(have):
             a = arg(1); assert u32(a) == (564 if n[0] == "P" else 1076), u32(a); wput(a + (36 if n[0] == "P" else 32), have[i]); r = 1
             if have[i] == "DIMManager.exe": w32(a + 8, 0x777)
+            if have[i] == "DiPO.exe": w32(a + 8, 0x779)
     # the driver
     elif n == "DeviceIoControl" and files[arg(0)] in ("VDP1:", "CPM1:"): r = unit30.control(files[arg(0)], *[arg(i) for i in range(1, 6)])
     elif n == "DeviceIoControl" and files[arg(0)] == "dtd":
@@ -773,6 +795,7 @@ def on_call(_uc, at, _size, _):
     elif n.startswith("?AddEventCallback@QVICIFHUInfo"): Car.hu = arg(1); r = 1
     elif n.startswith(("?RequestAudioOutputE", "?RequestAudioOutputI", "?RequestAudioInputE")):       # it asks the listener, on the same thread, before it returns
         if "InputE" in n: Car.log.append(("claims", "microphone"))
+        if "OutputE" in n: Car.asked += 1
         slot, yes = (4, Car.sound_free) if "OutputE" in n else (1, Car.second_free) if "OutputI" in n else (10, Car.mic_free)
         uc.reg_write(R[0], Car.listener); uc.reg_write(R[1], int(yes)); uc.reg_write(UC_ARM_REG_PC, u32(u32(Car.listener) + 4 * slot))
         return
@@ -3584,6 +3607,133 @@ def story_158():
     p.message(0, 18, pb((1, 1))); advance(600); Car.sound_free = False; tell_car(6, 0); advance(400); check("a call takes the sound", p.last(0, 19)[0] == (1, 3), p.last(0, 19))
     p.message(0, 18, pb((1, 4))); advance(2000); Car.sound_free = True; tell_car(6, 1); advance(800)
     allowed, loud = direction(p); check("after the call: allowed and heard", allowed and loud > 1000, (allowed, loud, the_log()[-600:]))
+
+
+class Radio:                                             # for the stories of keep_radio: a phone that plays all the time, and what is heard of it
+    def __init__(self, keep):
+        os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("keep_radio = 1\r\n" * keep)
+        start(); place(4); advance(4000); self.connect(); every.append(self.flow)
+    def connect(self): self.p = new_phone(); plug(self.p); check("a picture", session(self.p)); self.p.message(4, 0x8001, pb((1, 1), (2, 0))); self.t0, self.sent = now, 0
+    def flow(self):
+        while Usb.connected and now - self.t0 > self.sent * 40: self.sent += 1; self.p.data(4, self.sent * 40000, struct.pack("<3840h", *[8000] * 3840))
+    def wants(self, what, ms=600): self.p.message(0, 18, pb((1, what))); advance(ms); return self.p.last(0, 19)      # 1: the sound, 4: gives it back
+    def heard(self, ms):
+        n = len(Car.played.get(5, b"")); advance(ms); b = Car.played.get(5, b"")[n:]
+        return sum(abs(v) == 8000 for v in struct.unpack("<%dh" % (len(b) // 2), b)) / 96      # ms of the music
+GAIN, LOSS, GAIN_ITSELF, LOSS_ITSELF = [(1, 1), (2, 0)], [(1, 3), (2, 0)], [(1, 1), (2, 1)], [(1, 3), (2, 1)]
+def touch(): emit("finger(int,int,int,int)", 0, 1, 5000, 5000); emit("finger(int,int,int,int)", 1, 1, 5000, 5000)
+
+
+def story_190():
+    """keep_radio: the phone gets the car's sound only if somebody has just asked for music in the car"""
+    r = Radio(1); wants, heard = r.wants, r.heard; check("the page shows it", props["keepRadio"] == 1)
+    a = wants(4); b = wants(1); check("a phone that wants to play as it connects is refused", (a, b) == (LOSS, LOSS), (a, b))
+    check("the car was not asked for its sound, and nothing is played", Car.asked == 0 and heard(1500) == 0 and not [x for x in Car.log if x[0] == "open"], (Car.asked, Car.log))
+    touch(); a = wants(1); b = heard(1000); check("a finger on its picture, and it gets the sound and is heard", a == GAIN and Car.asked > 0 and b > 900, (a, Car.asked, b))
+    advance(11000); n = Car.log.count(("close",)); p0 = len(Car.played[5]); t = now; a = wants(4, 200); b = wants(1, 200); advance(600); s = Car.played[5][p0:]; loud = sum(abs(v) == 8000 for v in struct.unpack("<%dh" % (len(s) // 2), s)) / 96
+    check("the next song, long after the touch: given, without a gap", (a, b) == (LOSS, GAIN) and Car.log.count(("close",)) == n and loud > now - t - 60, (a, b, loud, now - t))
+    # the driver picks the radio. The car would give the sound to anybody who asks for it: that is what silenced the radio
+    tell_car(6, 0); advance(300); check("the radio is picked: the phone is told", r.p.last(0, 19) == LOSS_ITSELF, r.p.last(0, 19)); advance(11000); n = Car.asked
+    a = wants(1); check("it wants to go on: refused, the radio plays on", a == LOSS and Car.asked == n and heard(500) == 0, (a, Car.asked - n))
+    window_event(6, 0x01000083); window_event(7, 0x01000083); a = wants(1); b = heard(500); check("the next key first: given", a == GAIN and Car.asked > n and b > 400, (a, b))
+    # a telephone call
+    advance(11000); tell_car(6, 0); advance(3000); n = Car.asked; tell_car(6, 1); advance(500); a = r.p.last(0, 19); check("after a call the car gives the sound back, and the phone is told", a == GAIN_ITSELF and heard(500) > 400, a)
+    tell_car(6, 0); advance(3000); a = wants(4), wants(1); tell_car(6, 1); advance(500); b = r.p.last(0, 19); check("also if it gave up its wish and was refused during the call", a == (LOSS, LOSS) and b == GAIN_ITSELF and heard(500) > 400, (a, b))
+    # by voice, with a question longer than the ten seconds
+    advance(11000); tell_car(6, 0); advance(300); r.p.message(7, 0x8005, pb((1, 1), (4, 2))); advance(15000); a = Car.mic_open; r.p.message(7, 0x8005, pb((1, 0))); b = wants(1)
+    check("music asked for by voice, right as the microphone closes: given", a and b == GAIN, (a, b))
+    tell_car(6, 0); advance(11000); check("and that is over after ten seconds too", wants(1) == LOSS)
+    touch(); check("and no phone is stuck: a tap on play is enough again", wants(1) == GAIN and heard(500) > 400)
+
+
+def story_191():
+    """keep_radio: what was done in the last session does not count in the next"""
+    r = Radio(1); touch(); check("a touch, and it plays", r.wants(1) == GAIN)
+    r.p.message(7, 0x8005, pb((1, 1), (4, 2))); advance(500); tell_car(6, 0); advance(300); touch(); advance(100); t = now; a = Car.mic_open; every.remove(r.flow); unplug(); advance(100); r.connect(); every.append(r.flow)
+    b = r.wants(1); check("the radio is picked, a last touch, the cable pulled while the phone listens: %d ms later the next session is refused" % (now - t), a and b == LOSS and now - t < 10000 and r.heard(500) == 0, (a, b, now - t))
+    touch(); check("its own first touch counts", r.wants(1) == GAIN and r.heard(500) > 400)
+
+
+def story_193():
+    """keep_radio: play pressed on the phone itself gets the sound, music that goes on by itself does not"""
+    r = Radio(1); wants, heard = r.wants, r.heard; plays = lambda on: r.p.message(10, 0x8001, pb((1, 2 if on else 3), (3, 7)))
+    plays(1); a = wants(1); check("music that goes on by itself at the connection: refused", a == LOSS and Car.asked == 0, a)
+    plays(0); advance(5000); plays(1); a = wants(1); check("also a few seconds later", a == LOSS and Car.asked == 0, a)
+    plays(0); advance(21000); check("it stands still: nothing is asked of the car", Car.asked == 0)
+    plays(1); a = wants(1); b = heard(500); check("play on the phone: it says so and asks, and is heard", a == GAIN and b > 400 and "play was pressed on it" in the_log(), (a, b))
+    tell_car(6, 0); advance(300); check("the radio is picked", r.p.last(0, 19) == LOSS_ITSELF); n = Car.asked; plays(0); advance(3500); a = wants(1)
+    check("the phone tries again at once: refused, the radio plays on", a == LOSS and Car.asked == n and heard(500) == 0, (a, Car.asked - n))
+    advance(8000); a = wants(1); plays(1); b = heard(500); check("play on the phone again, and this time it asks before it says so", a == GAIN and b > 400, (a, b))
+    tell_car(6, 0); advance(300); n = Car.asked
+    for i in range(12): plays(1); advance(1000)
+    a = wants(1); check("a phone that says all the time that it plays, whatever it is told: refused", a == LOSS and Car.asked == n and heard(500) == 0, (a, Car.asked - n))
+    plays(0); advance(1000); plays(1); a = wants(1); check("a short stop, as between two songs, does not count", a == LOSS and Car.asked == n, a)
+    plays(0); advance(4000); plays(1); check("a longer one does", wants(1) == GAIN)
+    every.remove(r.flow); unplug(); advance(100); r.connect(); every.append(r.flow); tell_car(6, 0); advance(300); n = Car.asked
+    plays(0); advance(6000); plays(1); a = wants(1); check("the next session begins anew: refused", a == LOSS and Car.asked == n, a)
+
+
+class Unit:                                              # as the firmware of a 3.2 does it: only the message changes the source; to ask as an app only tells whose it is
+    def __init__(self, playing, more="", first=0x11):
+        Dipo.there, Dipo.source, Car.sound_free = True, playing, playing == 0x92
+        os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("keep_radio = 1\r\n" + more)
+    def plays(self, s):
+        was, Dipo.source, Car.sound_free = Dipo.source, s, s == 0x92
+        if Car.listener and (was == 0x92) != (s == 0x92): tell_car(6, int(s == 0x92))
+    def follow(self, n, ms=3000):                        # the car does what the n-th message asks for, 300 ms later
+        if not until(lambda: len(Dipo.sent) >= n, ms): return 0
+        advance(300); self.plays(Dipo.sent[n - 1]); advance(700); return Dipo.sent[n - 1]
+
+
+def story_194():
+    """keep_radio: the unit gives its sound to the app that it opens. The source that played before is asked for again; a tap in the car asks for ours"""
+    u = Unit(0x11); start(); place(4); advance(300); u.plays(0x92); a = u.follow(1)
+    check("the app is opened, and the radio goes on", a == 0x11 and Dipo.sent == [0x11] and Dipo.source == 0x11, Dipo.sent)
+    check("no mark is left, and what played is remembered", not os.path.exists(os.path.join(DATA, "radio.try")) and "last_source = 17" in open(os.path.join(DATA, "settings.txt")).read())
+    r = Radio.__new__(Radio); r.connect(); every.append(r.flow)
+    a = r.wants(1); check("a phone whose music goes on by itself: refused, the radio plays on", a == LOSS and len(Dipo.sent) == 1 and r.heard(1000) == 0, (a, Dipo.sent))
+    touch(); r.wants(1); a = u.follow(2); b = r.p.last(0, 19); check("a tap on play: the car is asked for our source, and the phone is heard", a == 0x92 and b == GAIN and r.heard(500) > 400, (a, b, Dipo.sent))
+    advance(9000); check("and it stays so", len(Dipo.sent) == 2 and r.heard(500) > 400, Dipo.sent)
+    u.plays(0x12); advance(500); check("another station is picked: the phone is told", r.p.last(0, 19) == LOSS_ITSELF); place(1); advance(11000); a = r.wants(1); check("it wants to go on: refused", a == LOSS and len(Dipo.sent) == 2, (a, Dipo.sent))
+    place(4); u.plays(0x92); a = u.follow(3); b = r.p.last(0, 19); check("the app comes back to the screen, and that station goes on", a == 0x12 and b == LOSS and r.heard(500) == 0, (a, b, Dipo.sent))
+    advance(8000); u.plays(0x92); advance(500); a = r.p.last(0, 19); check("chosen in the car later on: the phone plays", a == GAIN_ITSELF and len(Dipo.sent) == 3 and r.heard(500) > 400, (a, Dipo.sent))
+
+
+def story_196():
+    """keep_radio: the unit was faster than the app: what played in the last run goes on. And a car that does not follow is not asked for ever"""
+    u = Unit(0x92, "last_source = 17\r\n"); start(); place(4); a = u.follow(1); check("what played before the app was started goes on", a == 0x11, Dipo.sent)
+    place(1); advance(1000); place(4); u.plays(0x92); advance(5500); check("asked for, and nothing changes", Dipo.sent == [0x11, 0x11] and Dipo.source == 0x92, Dipo.sent)
+    r = Radio.__new__(Radio); r.connect(); every.append(r.flow); check("the phone gets the sound then", r.wants(1) == GAIN and r.heard(500) > 400)
+    u.plays(0x11); advance(11000); touch(); a = r.wants(1, 5000); check("no answer from the car: refused", a == LOSS and Dipo.sent[2:] == [0x92], (a, Dipo.sent)); advance(1000)
+    touch(); a = r.wants(1, 5000); check("not asked again", a == LOSS and len(Dipo.sent) == 3, (a, Dipo.sent)); check("the log says so", "it does not follow" in the_log())
+
+
+def story_197():
+    """keep_radio: a car whose program is another one, and a run that ended while it asked, are left alone; so is everybody without the setting"""
+    u = Unit(0x11); Dipo.code = bytes(0x1A000); start(); place(4); advance(2000); u.plays(0x92); advance(4000); check("another program: nothing is sent", Dipo.sent == [] and "it is left alone" in the_log() and not Dipo.box, Dipo.sent)
+    r = Radio.__new__(Radio); r.connect(); every.append(r.flow); check("and the phone gets the sound that the app was given", r.wants(1) == GAIN and r.heard(500) > 400)
+
+
+def story_198():
+    """without keep_radio nothing of it is touched; and after a run that ended there it waits for the setting"""
+    Dipo.there = True; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "radio.try"), "w").close()
+    start(); place(4); advance(3000); check("off as it comes: the program is not even looked for", not [x for x in asked if "NProcMsg" in x[1]] and "[radio]" not in the_log())
+    emit("command(int,int)", 35, 1); advance(1500); check("the setting is chosen: it is dared anew", "plays its source 11" in the_log() and not os.path.exists(os.path.join(DATA, "radio.try")))
+    emit("command(int,int)", 35, 0); advance(1500); n = the_log().count("[radio]"); Dipo.source = 0x12; advance(3000); check("switched off: not looked at any more", the_log().count("[radio]") == n)
+
+
+def story_195():
+    """after a run that ended while the car was asked: left alone"""
+    Unit(0x92, "last_source = 17\r\n"); open(os.path.join(DATA, "radio.try"), "w").close(); start(); place(4); advance(5000); check("nothing is asked", Dipo.sent == [] and "left alone until the setting" in the_log(), Dipo.sent)
+
+
+def story_192():
+    """keep_radio as it comes: 0, the phone gets the sound whenever it asks; and switched on on the page"""
+    r = Radio(0); text = lambda: open(os.path.join(DATA, "settings.txt")).read(); check("off as it comes", props["keepRadio"] == 0)
+    a = r.wants(4), r.wants(1); b = r.heard(1000); check("no touch, and it gets the sound and is heard", a == (LOSS, GAIN) and Car.asked > 0 and b > 900, (a, Car.asked, b))
+    emit("command(int,int)", 35, 1); advance(300); check("switched on: kept, and the phone plays on", props["keepRadio"] == 1 and "keep_radio = 1" in text() and r.heard(500) > 400, text())
+    tell_car(6, 0); advance(300); check("the radio is picked: from now on it is refused", r.wants(1) == LOSS); emit("command(int,int)", 35, 0); advance(300)
+    check("switched off: at once as before", r.wants(1) == GAIN and "keep_radio = 0" in text())
 
 
 try:

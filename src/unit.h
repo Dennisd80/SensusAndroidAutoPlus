@@ -81,6 +81,8 @@ typedef struct {
   int car_position;                                    /* 1: the phone is offered the position from the car's own GPS (an IHU 3.2). 0, as it comes: the phone uses its own */
   char hotspot[20];                                    /* the address of the car's hotspot (its BSSID), typed in once; "": not known, see docs/WIRELESS.md */
   int live_touch;                                      /* 1: a test. The phone is told that the driver display takes fingers, and Map zoom on the settings page sends a pinch. settings.txt only */
+  int keep_radio;                                      /* 1: a phone that wants to play as it connects, without anybody having asked for it in the car, does not get the car's sound: a radio that plays goes on. 0, as it comes: it gets it. Not on an IHU 3.0 */
+  int last_source;                                     /* the number of the car's source that played last and was not a phone's, kept by radio.c */
 } settings;
 extern settings g_set;
 void settings_load(void);
@@ -215,12 +217,16 @@ extern volatile unsigned screen_drawn;
 void sound_start(void);
 void sound_data(int stream, const u8 *p, u32 n);
 void sound_aac(const u8 *p, u32 n);                    /* the music as AAC */
-void sound_way(int wireless);                          /* how much is kept in hand: through the air it comes in gusts */
+void sound_way(int wireless);                          /* a new session. How much is kept in hand: through the air it comes in gusts */
 void sound_stream(int stream, int on);
 void sound_focus(int wish);                            /* the phone's: AA_EV_AUDIO_FOCUS */
 void sound_quiet(void);                                /* the session is over */
 extern volatile int sound_ours;
 void sound_mic(int on);                                /* the phone listens, or no longer */
+void sound_runs(void);                                 /* the session is up */
+void sound_playing(int on);                            /* the phone says that its music plays, or stands still */
+int sound_claimed(void);                               /* the phone plays by right, or somebody has just asked for it */
+void sound_user(void);                                 /* the user has just done something in the car that may start music: see keep_radio */
 void mic_start(void);
 void mic_open(int on);
 
@@ -284,6 +290,12 @@ void hud_dare(void);
 void hud_start(void);                                  /* if the setting asks for it; once */
 void hud_end(void);
 
+/* ---- radio.c: the car's source of sound, with keep_radio ---- */
+void radio_start(void);
+void radio_dare(void);
+void radio_opened(int on);                             /* the app is on the screen, or not */
+int radio_unasked(void);                               /* 1: the sound came to us because the unit opened the app, and is being given back */
+int radio_take(void);                                  /* 1: the car is asked to make this app its source */
 /* ---- wheel.c: the voice button on the steering wheel ---- */
 void wheel_start(void);
 #ifdef __cplusplus
