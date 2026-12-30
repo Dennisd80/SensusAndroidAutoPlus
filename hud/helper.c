@@ -8,9 +8,9 @@
  * DIMManager.exe, for the 3.2 and for the 3.0, where it has not run yet.
  *
  * A mistake in here ends the driver display, so:
- *  - nothing is touched unless the build is one of the two that were read: the loader names it by the stamp in DIMManager's PE header (read
- *    across the process boundary, the only safe way on this CE), and before anything is drawn the car's window object must still carry that
- *    build's known vtable (find_handler);
+ *  - nothing is touched unless DIMManager's whole code is, to the last byte, one of the two that were read (src/hud.c sums it, from outside:
+ *    in here the reading of its header ended it), and before anything is drawn the car's window object must still carry that build's known
+ *    vtable (find_handler);
  *  - the car's functions are called on DIMManager's own thread for such things, by an event as its other parts send them, never from ours;
  *  - what is handed over is made, given and taken down within one such event, as the car's own handler does it: the car copies it;
  *  - a fault in there is caught (on_fault), and after one nothing more is done but to take away what is shown;
@@ -86,8 +86,9 @@ static void find_handler(void *unused)
   window = W(service + 48);
   if (!window || window & 3 || W(window) != car->window_table) return;
   h = W(window + 4);
+  if (!h || h & 3) return;                             /* before it is read: a fault would be the end of the helper */
   u32 hvt = W(h);
-  if (!h || h & 3 || (hvt != car->handler_table && hvt != share->fake_vt) || !W(h + 444)) return;      /* accept our verbatim vtable copy too: the redirect hooks this very object */
+  if ((hvt != car->handler_table && hvt != share->fake_vt) || !W(h + 444)) return;      /* accept our verbatim vtable copy too: the redirect hooks this very object */
   handler = h;
 }
 

@@ -216,6 +216,24 @@ static int identify_car(fn_rpm rpm, HANDLE proc)
   return -1;
 }
 
+/* The addresses are only right in the very two programs that were read, and a window's table at the same place does not say that the rest is.
+ * So their whole code is summed, from outside, as inside DIMManager the reading itself ended it. 0: it is another program. What cannot be read
+ * is no answer: then the tables have to do. */
+static int same_code(fn_rpm rpm, HANDLE proc, const program *c)
+{
+  static u32 table[256], some[1024];
+  if (!table[1]) for (u32 i = 0; i < 256; i++) { u32 v = i; for (int k = 0; k < 8; k++) v = v & 1 ? v >> 1 ^ 0xEDB88320u : v >> 1; table[i] = v; }
+  u32 s = 0xFFFFFFFFu;
+  for (u32 at = 0; at < c->code_size; ) {
+    u32 n = c->code_size - at < sizeof some ? c->code_size - at : (u32)sizeof some, got = 0;
+    if (!rpm(proc, (void *)(size_t)(HUD_CODE_LO + at), some, n, &got) || got != n) { LOG("[hud] DIMManager's code cannot be read at %x: only its tables are known to be right", HUD_CODE_LO + at); return 1; }
+    for (u32 i = 0; i < n; i++) s = s >> 8 ^ table[(s ^ ((const u8 *)some)[i]) & 255];
+    at += n;
+  }
+  if (~s != c->code_sum) { LOGE("[hud] DIMManager's code is not what was read (%x): nothing is touched", ~s); return 0; }
+  return 1;
+}
+
 static int coredll_shared(fn_rpm rpm, HANDLE proc)     /* is coredll at the same address in `proc` as in us? */
 {
   const u8 *ref = dll_function(dll_load("coredll.dll"), "ReadProcessMemory");
@@ -270,6 +288,7 @@ static u32 manual_map(HANDLE proc, const u8 *f, u32 n, u32 *base_out)
       p += blk;
     }
   }
+  int unbound = 0;
   if (impVA) {                                         /* bind the import table (coredll, shared) */
     u32 d = impVA;
     while (d + 0x14 <= sizeImg) {
@@ -280,6 +299,7 @@ static u32 manual_map(HANDLE proc, const u8 *f, u32 n, u32 *base_out)
       for (u32 k = 0; thunks + k + 4 <= sizeImg; k += 4) {
         u32 t = rd32(img, thunks + k); if (!t) break;
         void *fn = (t & 0x80000000u) ? 0 : dll_function(h, (const char *)(img + (t & 0x7fffffff) + 2));
+        if (!fn) unbound++;                            /* a call to nowhere would end DIMManager */
         if (ft + k + 4 <= sizeImg) wr32(img, ft + k, (u32)(size_t)fn);
       }
       d += 0x14;
@@ -289,6 +309,7 @@ static u32 manual_map(HANDLE proc, const u8 *f, u32 n, u32 *base_out)
    * relocated in our copy to kick's absolute address with the Thumb bit. Read it before the copy is freed. */
   u32 kaddr = entryRVA ? (rd32(img, (entryRVA & ~1u) + 0x14) | 1u) : 0;
   u32 got = 0;
+  if (unbound) { if (lfree) lfree(img); LOGE("[hud] %d of the helper's functions are not in this unit's coredll: nothing is changed", unbound); return 0; }
   int ok = wpm(proc, B, img, sizeImg, &got) && got == sizeImg;
   if (ok) fic(proc, B, sizeImg);
   if (lfree) lfree(img);
@@ -325,15 +346,22 @@ static int route1_vswap(HANDLE proc, const u8 *filebuf, u32 filelen, int ci)
   rpm(proc, (void *)(size_t)h, &hvt, 4, &got);           /* the window vtable above is the anchor; here just reject a plainly broken pointer (hvt is this build's table when fresh, or our own copy if already hooked) */
   if (!hvt || (hvt & 3)) { LOGE("[hud] the EventHandler's vtable pointer looks wrong (%x), nothing written", hvt); return 0; }
 
-  u32 base = 0, kaddr = manual_map(proc, filebuf, filelen, &base);
-  if (kaddr < 0x10000 || (kaddr >> 16) == 0 || kaddr >= 0x80000000u || !(kaddr & 1u)) { LOGE("[hud] kick was not mapped or resolved (%x), nothing written", kaddr); return 0; }
-
   u32 real[128], nslot = 0;                            /* read the real vtable until its 0xffffffff terminator */
   for (; nslot < 128; nslot++) {
     if (!rpm(proc, (void *)(size_t)(car->handler_table + nslot * 4), &real[nslot], 4, &got) || got != 4) { LOGE("[hud] could not read the EventHandler vtable, nothing written"); return 0; }
     if (real[nslot] == 0xFFFFFFFFu) break;
   }
   if (nslot == 0 || nslot >= 128) { LOGE("[hud] the EventHandler vtable has no end in 128 slots, nothing written"); return 0; }
+  /* another table than the known one is only ours from before, whose helper never came to life: all that is not code is the same in it. Any
+   * other object would have its calls sent to the wrong functions */
+  if (hvt != car->handler_table) for (u32 i = 0; i < nslot; i++) {
+    u32 v = 0;
+    if ((real[i] < code_lo || real[i] >= code_hi) && (!rpm(proc, (void *)(size_t)(hvt + i * 4), &v, 4, &got) || got != 4 || v != real[i])) { LOGE("[hud] the EventHandler's vtable is %x, neither this build's nor a copy of it: nothing written", hvt); return 0; }
+  }
+
+  u32 base = 0, kaddr = manual_map(proc, filebuf, filelen, &base);
+  if (kaddr < 0x10000 || (kaddr >> 16) == 0 || kaddr >= 0x80000000u || !(kaddr & 1u)) { LOGE("[hud] kick was not mapped or resolved (%x), nothing written", kaddr); return 0; }
+
   u32 rtti = 0; rpm(proc, (void *)(size_t)(car->handler_table - 4), &rtti, 4, &got);
 
   u32 tbase = 4 + nslot * 4, ncode = 0;
@@ -419,6 +447,7 @@ static const u32 hud_tbt_replay[] = {
 static u32 qrd(volatile u8 *b, u32 o) { return *(volatile u32 *)(b + o); }
 static void qwr(volatile u8 *b, u32 o, u32 v) { *(volatile u32 *)(b + o) = v; }
 
+static int have(HANDLE mutex) { DWORD r = WaitForSingleObject(mutex, 2000); return r == 0 || r == 0x80; }      /* 0x80: who had it has ended; it is ours all the same, and must be given back */
 static int trig_once(void)                             /* 1 if DIMManager dispatched it (kick ran) */
 {
   HANDLE hmap = CreateFileMappingW((HANDLE)(size_t)-1, 0, 4 /* PAGE_READWRITE */, 0, 0x10410, HUD_Q_NAME);
@@ -431,7 +460,7 @@ static int trig_once(void)                             /* 1 if DIMManager dispat
   for (int i = 0; i < HUD_NQWAKE; i++) { wake[i] = CreateEventW(0, 0, 0, HUD_Q_WAKE[i]); ex[i] = (wake[i] && GetLastError() == 183) ? 1 : 0; if (ex[i]) nex++; }
   if (!mtx || !fw) LOGE("[hud] the turn queue's mutex/flip event did not open, error %u", GetLastError());
   else if (!nex) LOGE("[hud] DIMManager's wake event does not exist; it would not pick up a turn");
-  else if (WaitForSingleObject(mtx, 2000) != 0) LOGE("[hud] could not take the turn-queue mutex in 2 s");
+  else if (!have(mtx)) LOGE("[hud] could not take the turn-queue mutex in 2 s");
   else {
     u32 sw = qrd(b, 0x10);
     if (sw != 0) { LOG("[hud] a turn is already pending in the queue (sync %u); leaving it, kick will fire on it", sw); ReleaseMutex(mtx); consumed = 1; }
@@ -444,12 +473,12 @@ static int trig_once(void)                             /* 1 if DIMManager dispat
       for (int i = 0; i < 1000; i++) {
         sw = qrd(b, 0x10);
         if (sw == 0) { consumed = 1; break; }            /* server dispatched it: kick ran on its thread */
-        if (sw == 4 && !released) { if (WaitForSingleObject(mtx, 2000) == 0) { if (qrd(b, 0x10) == 4) qwr(b, 0x10, 0); ReleaseMutex(mtx); } if (fw) SetEvent(fw); released = 1; consumed = 1; }
-        else if (sw == 2) { if (first2 < 0) first2 = i; else if (i - first2 > 200 && !released) { if (WaitForSingleObject(mtx, 2000) == 0) { if (qrd(b, 0x10) != 0) qwr(b, 0x10, 0); ReleaseMutex(mtx); } if (fw) SetEvent(fw); released = 1; consumed = 1; } }
-        else if (sw == 1 && i >= 200) { if (WaitForSingleObject(mtx, 2000) == 0) { if (qrd(b, 0x10) == 1) qwr(b, 0x10, 0); ReleaseMutex(mtx); } break; }
+        if (sw == 4 && !released) { if (have(mtx)) { if (qrd(b, 0x10) == 4) qwr(b, 0x10, 0); ReleaseMutex(mtx); } if (fw) SetEvent(fw); released = 1; consumed = 1; }
+        else if (sw == 2) { if (first2 < 0) first2 = i; else if (i - first2 > 200 && !released) { if (have(mtx)) { if (qrd(b, 0x10) != 0) qwr(b, 0x10, 0); ReleaseMutex(mtx); } if (fw) SetEvent(fw); released = 1; consumed = 1; } }
+        else if (sw == 1 && i >= 200) { if (have(mtx)) { if (qrd(b, 0x10) == 1) qwr(b, 0x10, 0); ReleaseMutex(mtx); } break; }
         Sleep(5);
       }
-      if (!consumed && qrd(b, 0x10) != 0) { if (WaitForSingleObject(mtx, 2000) == 0) { qwr(b, 0x10, 0); ReleaseMutex(mtx); } }
+      if (!consumed && qrd(b, 0x10) != 0) { if (have(mtx)) { qwr(b, 0x10, 0); ReleaseMutex(mtx); } }
       LOG("[hud] nudged DIMManager's turn queue to start the helper (fired %d, %s)", fired, consumed ? "dispatched" : "not confirmed in 5 s");
     }
   }
@@ -485,7 +514,7 @@ static int load_it(void)
   HANDLE process = open(0x1F0FFF /* PROCESS_ALL_ACCESS */, 0, id);
   if (!process) { LOGE("[hud] DIMManager cannot be opened, error %u", GetLastError()); ihu_free(a); return 0; }
   int ci = identify_car(rpm, process);
-  if (ci < 0) { CloseHandle(process); ihu_free(a); return 0; }
+  if (ci < 0 || !same_code(rpm, process, &programs[ci])) { CloseHandle(process); ihu_free(a); return 0; }
   memset(share, 0, sizeof *share);
   share->helper = HUD_HELPER;
   share->car_index = (u32)ci;
@@ -496,7 +525,7 @@ static int load_it(void)
   CloseHandle(process);
   ihu_free(a);
   if (!ok) { mark(0); return 0; }
-  trig_once();                                         /* fire kick now rather than wait for the car's own next event */
+  if (ci == 0) trig_once();                            /* fire kick now rather than wait for the car's own next event. The record is one of a 3.2: a 3.0's queue has not been read, so there it waits */
   return 1;
 }
 

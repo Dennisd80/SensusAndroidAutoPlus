@@ -3,7 +3,7 @@
  *
  * With mic_claim the car is asked for it, and for its noise canceler, as the unit's Qt does it for an app. That has a price: it is "information
  * source 12" then, and while an app has that one the car's HMI manager refuses a telephone call its sound: nobody hears anybody. So it is
- * given back as soon as the assistant's conversation is over, and after 12 seconds in any case; the microphone itself stays open for as long as the
+ * given back as soon as the assistant's conversation is over or the car takes its sound from us, and after 12 seconds in any case; the microphone itself stays open for as long as the
  * phone listens. What the car takes back or refuses is only opened, as without the setting, and as the car's own Android Auto does it. The noise
  * canceler sets the mode of the one microphone that calls have too, and nothing is known that sets it back. */
 #include "unit.h"
@@ -22,8 +22,8 @@ static int (*w_prepare)(HANDLE, wave_header *, UINT), (*w_unprepare)(HANDLE, wav
 static int (*w_start)(HANDLE), (*w_reset)(HANDLE), (*w_close)(HANDLE);
 
 static u32 claimed;                                    /* since when it is ours, 0: it is not */
-static int talked;
-static void claim(void) { talked = 0; claimed = sound_mic_claim() ? GetTickCount() | 1 : 0; }
+static int talked, lost_before;
+static void claim(void) { talked = 0; lost_before = sound_losses(); claimed = sound_mic_claim() ? GetTickCount() | 1 : 0; }
 static void unclaim(const char *why) { claimed = 0; sound_mic_give(why); }
 static void watch_claim(void)
 {
@@ -31,6 +31,7 @@ static void watch_claim(void)
   int talks = session_talking();
   if (talks) talked = 1;
   if (!sound_mic_ours()) unclaim("as it has taken it");
+  else if (sound_losses() != lost_before) unclaim("as the car has taken its sound: it may be a call");
   else if (talked && !talks) unclaim("as the assistant has finished");
   else if ((int)(GetTickCount() - claimed) > 12000) unclaim("after 12 s, so that a call has its sound");
 }

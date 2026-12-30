@@ -28,6 +28,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HERE, "tests"))
 from phone import Phone, one, pb, unpb  # noqa: E402
 import comes  # noqa: E402
+import dimmanager  # noqa: E402
 import second  # noqa: E402
 
 STORY = sys.argv[1] if len(sys.argv) > 1 else "1"
@@ -495,6 +496,7 @@ def on_call(_uc, at, _size, _):
             if name == "AAProdigy_view" and (STORY == "109" or STORY in COMES[3:]): pass
             elif name in Usb.events: events.pop(r); r = Usb.events[name]
             else: Usb.events[name] = r
+        elif arg(3) and wstr(arg(3)).startswith(("EVHANDLER_EVNAME_DIMM", "UI_FUNCDB_SERVER_FUNCWAIT_14")): last_error = 183 if wstr(arg(3)) != "EVHANDLER_EVNAME_DIMManager" else 0; Hud.wakes.append(r) if wstr(arg(3)).endswith("DIMManager.exe") else None
         elif arg(3): last_error = 0 if wstr(arg(3)).startswith("AVCDEC") and not Car.decodes else 183; Usb.events[wstr(arg(3))] = r; assert wstr(arg(3)) in ("AOA_DEVICEATTACH_EVENT", "AOA_DATA_RECV_EVENT", "AOA_AOAPCMD_COMPLETE_EVENT") or wstr(arg(3)).startswith("AVCDEC"), "the car's app needs to hear this one"
     elif n == "WaitForMultipleObjects":
         hs = [u32(arg(1) + 4 * i) for i in range(arg(0))]; ms = arg(3); assert not arg(2)
@@ -526,9 +528,20 @@ def on_call(_uc, at, _size, _):
     elif n == "CreateFileMappingW":                      # only what the unit has made may be opened; nothing new may stay
         assert arg(0) == 0xFFFFFFFF and arg(2) == 4
         if wstr(arg(5)) == "AAProdigy_hud": assert arg(4) == 4096; Hud.at = Hud.at or alloc(4096); shared["AAProdigy_hud"] = Hud.at
+        if wstr(arg(5)) == Hud.QUEUE and Hud.has_queue: assert arg(4) == 0x10410; Hud.queue = shared[Hud.QUEUE] = Hud.queue or alloc(0x10410)
         r = handle(None); maps[r] = shared.get(wstr(arg(5))); last_error = 183 if maps[r] else 0
-    elif n == "MapViewOfFile": r = maps[arg(0)]; assert arg(1) == 4 or (arg(1) == 6 and r == Hud.at), "only for reading"
-    elif n == "OpenProcess": assert arg(2) in (0x777, 0x779); r = handle("DIMManager" if arg(2) == 0x777 else "DiPO")
+    elif n == "MapViewOfFile": r = maps[arg(0)]; assert arg(1) == 4 or (arg(1) == 6 and r in (Hud.at, Hud.queue)), "only for reading"
+    elif n == "OpenProcess":
+        if arg(2) == 0x777 and not Hud.other: Hud.other = dimmanager.Other(os.path.join(HERE, "hud", "cars.h"), Hud.build, STUBS, lambda a: names[(a - STUBS) // 4] if (a - STUBS) // 4 < len(names) else "?"); Hud.before()
+        assert arg(2) in (0x777, 0x779); r = handle("DIMManager" if arg(2) == 0x777 else "DiPO")
+    elif n == "VirtualAllocEx": assert files[arg(0)] == "DIMManager" and arg(3) == 0x3000; r = Hud.other.alloc(arg(1), arg(2)) if Hud.loadable else 0; last_error = 0 if r else 8
+    elif n == "WriteProcessMemory":
+        assert files[arg(0)] == "DIMManager" and os.path.exists(os.path.join(DATA, "hud.try")), "without a mark on the disk"; Hud.other.write(arg(1), uc.mem_read(arg(2), arg(3))); w32(arg(4), arg(3)); r = 1
+        if arg(1) == dimmanager.HANDLER: Hud.loads.append(u32(arg(2)))
+    elif n == "FlushInstructionCache": r = 1
+    elif n == "ReadProcessMemory" and files[arg(0)] == "DIMManager":
+        b = bytes(uc.mem_read(arg(1), arg(3))) if STUBS <= arg(1) < STUBS + 0x100000 else Hud.other.read(arg(1), arg(3)); r = int(b is not None and not Hud.unread(arg(1))); last_error = 0 if r else 299
+        if r: uc.mem_write(arg(2), b); w32(arg(4), arg(3))
     elif n == "ReadProcessMemory":
         assert files[arg(0)] == "DiPO"; r = int(Dipo.there)
         if r: uc.mem_write(arg(2), Dipo.read(arg(1), arg(3))); w32(arg(4), arg(3))
@@ -538,8 +551,6 @@ def on_call(_uc, at, _size, _):
         m = bytes(uc.mem_read(arg(1), arg(2))); assert arg(0) == Dipo.box and os.path.exists(os.path.join(DATA, "radio.try")) and arg(3) == 0
         assert len(m) == 17 and m[:5] == b"\x40\x09\x24\0\0" and m[5] == len(Dipo.sent) and m[7:12] == b"\x09\x02\x01\0\x01" and m[13:] == bytes(4), m.hex(); Dipo.sent.append(m[12]); r = 0
     elif n.startswith("?Disconnect@NProcMsgF"): r = 1
-    elif n == "CeLoadLibraryInProcess":
-        assert files[arg(0)] == "DIMManager"; Hud.loads.append(wstr(arg(1))); Hud.marked = os.path.exists(os.path.join(DATA, "hud.try")); Hud.runs = Hud.loadable; r = 0x5550000 if Hud.loadable else 0; last_error = 193
     elif n.startswith("?GetHeadUpDisplay"): Hud.asked += 1; r = Hud.kind
     elif n == "UnmapViewOfFile": assert arg(0) in shared.values(); r = 1
     elif n == "GetLastError": r = last_error
@@ -923,13 +934,23 @@ def on_call(_uc, at, _size, _):
 
 
 class Map: dec, out, can_open, can_draw, takes, draws, got, drawn, last, answers, log, by = 0, 0, True, True, 5, 0, [], [], [], [], [], None
-class Hud:                                               # the car's head-up display, and the helper that DIMManager.exe is given (hud/helper.c); the helper itself is not run here
-    kind, there, loadable, runs, at, asked, loads, marked, answers, state = 0, True, True, False, 0, 0, [], False, True, 2
+class Hud:                                               # the car's head-up display, and its DIMManager.exe (dimmanager.py) that gets the helper (hud/helper.c). What the helper draws is not seen here
+    kind, there, loadable, runs, at, asked, loads, answers, state = 0, True, True, False, 0, 0, [], True, 2
+    QUEUE, has_queue, queue, wakes, nudges = "UI_FUNCDB_QUEUE_FUNCTION_14", True, 0, [], []
+    other, build, before, unread, all_through, helper = None, int(CPU == "A9"), lambda: None, lambda a: False, None, None
 
     def live():                                          # a round of it
-        if Hud.runs and Hud.at and u32(Hud.at) == 0x48554431:
+        if Hud.queue and u32(Hud.queue + 16) == 1 and any(events.get(e) for e in Hud.wakes): Hud.nudges.append((u32(Hud.queue + 8), u32(Hud.queue + 20))); w32(Hud.queue + 16, 0); Hud.starts()
+        if Hud.loads and not Hud.runs and Hud.other.car[-1] and Hud.build == 1 and Hud.moves: Hud.starts()      # a 3.0: with its own next event
+        if Hud.runs and Hud.at and u32(Hud.at) == 0x48554432:
             if Hud.answers: w32(Hud.at + 8, u32(Hud.at + 8) + 1, Hud.state)
             w32(Hud.at + 44, (2 if Hud.turn()["arrow"] else 1) if Hud.state == 2 and Hud.turn()["active"] else 0)
+    moves = True
+
+    def starts():                                        # the car calls its object: every one of its functions still runs as it did, and the helper begins, once
+        o = Hud.other; n = [o.virtual(i) for i, v in enumerate(o.real) if dimmanager.CODE <= v < dimmanager.CODE + o.code_size]
+        Hud.all_through = all(n) and len(n) > 70 and len(o.threads) == 1
+        after, calls = o.work(bytes(uc.mem_read(Hud.at, 4096))); Hud.helper = (struct.unpack_from("<5I", after, 0)[2:5], calls); Hud.runs = True
 
     def turn():                                          # as in hud/wire.h
         v = struct.unpack("<2I9i12s12s12s64s64s128s256s", uc.mem_read(Hud.at + 56, 592)); t = lambda b: b.decode("utf-16le").split("\0")[0]
@@ -3181,8 +3202,9 @@ def story_152():
     p.message(9, 0x8003, pb((1, 2))); emit("command(int,int)", 29, 1); advance(4000)
     check("switched on: kept. Before a phone guides nothing happens", "hud_guidance = 1" in open(os.path.join(DATA, "settings.txt")).read() and props["hudGuidance"] == 1 and not Hud.asked and not Hud.loads, (Hud.asked, Hud.loads))
     p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); advance(3500)
-    check("the first turn: DIMManager loads it, from memory and not from the disk", Hud.loads == ["\\Temp\\AAProdigyHud1.dll"], Hud.loads)
-    check("it is the file of the package", open(os.path.join(UNIT, "Temp", "AAProdigyHud1.dll"), "rb").read() == open(os.path.join(PKG, "AAProdigyHud.dll"), "rb").read()); check("with a mark on the disk by then", Hud.marked)
+    check("the first turn: the car's object has a table of ours, and nothing else of DIMManager is changed", len(Hud.loads) == 1 and Hud.other.read(dimmanager.HANDLER, 4) == struct.pack("<I", Hud.loads[0]), (Hud.loads, the_log()[-900:]))
+    check("all that the car calls still runs, with all that it was given, and the helper begins once", Hud.all_through, len(Hud.other.threads)); check("the helper knows the car and sends its first event", Hud.helper and Hud.helper[0][1:] == (1, 0) and Hud.helper[1][-2:] == [Hud.other.make, Hud.other.post], Hud.helper)
+    check("a 3.2 is woken over its queue, a 3.0's is not touched", Hud.nudges == ([] if CPU == "A9" else [(516, 0x000E0004)]) and bool(Hud.queue) == (CPU == "A15"), Hud.nudges)
     t = Hud.turn(); check("left, 350 m", (t["active"], t["arrow"], t["symbol"], t["direction"], t["route"], t["link"], t["plot"]) == (1, 1, 1, 6, 12, 19, 1) and (t["label"], t["far"], t["road"], t["line"]) == ("", "350 m", "Main Street", "350 m Main Street"), t)
     advance(6000); check("it has been seen for a while: the mark is gone", not hud_mark())
     p.message(9, 0x8005, pb((1, 300))); advance(500); n = Hud.turn(); check("another distance is no other sign", n["far"] == "300 m" and n["turn"] == t["turn"], n)
@@ -3203,7 +3225,7 @@ def story_152():
     t = steps(7, lane(-4, -1), lane(1)); check("two arrows to follow in one lane, which the car cannot draw: no lanes", t["arrow"] and t["lanes"] == 0 and not any(t["open"]), t); t = steps(7, lane(-4), lane(0)); check("a lane that is not known: no lanes", t["lanes"] == 0, t)
     p.message(9, 0x8004, pb((1, "Stra\u00dfe " + "\u0416" * 100), (2, 1), (3, 4))); advance(500); t = Hud.turn(); check("a long name in other letters is cut at its room", len(t["road"]) == 63 and t["road"].startswith("Stra\u00dfe \u0416") and len(t["line"]) <= 127, t)
     p.message(9, 0x8003, pb((1, 2))); advance(500); check("the route ends: nothing any more", Hud.turn()["active"] == 0)
-    p.message(9, 0x8004, pb((1, "Z"), (2, 2), (3, 4))); advance(500); a = Hud.turn()["active"]; emit("command(int,int)", 29, 0); advance(500); check("switched off while it guides: nothing any more", a == 1 and Hud.turn()["active"] == 0 and u32(Hud.at) == 0x48554431)
+    p.message(9, 0x8004, pb((1, "Z"), (2, 2), (3, 4))); advance(500); a = Hud.turn()["active"]; emit("command(int,int)", 29, 0); advance(500); check("switched off while it guides: nothing any more", a == 1 and Hud.turn()["active"] == 0 and u32(Hud.at) == 0x48554432)
     emit("command(int,int)", 29, 1); advance(500); check("and on again: there at once, by the same helper", Hud.turn()["active"] == 1 and len(Hud.loads) == 1)
     unplug(); advance(3000); check("the cable is pulled: nothing any more", Hud.turn()["active"] == 0); check("no street is in the log", not any(x in the_log() for x in ("Main Street", "350 m Main")))
     p = new_phone(); plug(p); session(p); p.message(9, 0x8004, pb((1, "Z"), (2, 2), (3, 4))); advance(1000); Hud.answers = False; advance(12000)
@@ -3214,9 +3236,9 @@ def story_153():
     """the head-up display in cars where nothing may happen: none fitted; and what goes wrong"""
     hud_on(); start(); place(4); every.append(Hud.live)
     p = new_phone(); plug(p); check("a picture", session(p)); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); advance(10000)
-    check("a car without one, with the setting on: asked, and nothing is touched", Hud.asked and not Hud.loads and not Hud.at and not hud_mark() and not os.path.exists(os.path.join(UNIT, "Temp", "AAProdigyHud1.dll")) and "it has none" in the_log(), (Hud.asked, Hud.loads))
+    check("a car without one, with the setting on: asked, and nothing is touched", Hud.asked and not Hud.loads and not Hud.at and not hud_mark() and "it has none" in the_log(), (Hud.asked, Hud.loads))
     check("and Android Auto goes on", props["turn"] == "Main Street" and props["projecting"] == 1); Hud.kind = 1; advance(3000); check("a kind that is not known: as none", not Hud.loads)
-    Hud.kind, Hud.loadable = 4, False; advance(5000); check("DIMManager does not load it: said so, once, and no mark stays", len(Hud.loads) == 1 and not hud_mark() and "DIMManager does not load it, error 193" in the_log(), Hud.loads); unplug(); advance(2500)
+    Hud.kind, Hud.loadable = 4, False; advance(5000); check("no memory in DIMManager: said so, and no mark stays", not Hud.loads and not Hud.other.wrote and not hud_mark() and the_log().count("VirtualAllocEx in DIMManager failed") == 1, the_log()[-600:]); unplug(); advance(2500)
 
 
 def story_154():
@@ -3228,9 +3250,41 @@ def story_154():
     Hud.state = 4; w32(Hud.at + 28, 0xC0000005, 0x1234); advance(1000); check("a fault in the helper: in the log, and a mark", "a fault in the helper, caught: c0000005 at 1234" in the_log() and hud_mark()); unplug(); advance(2500)
 
 
+def hud_of(what, patch=None, **more):                    # a car whose DIMManager is not as it should be
+    hud_on(); Hud.kind, Hud.before = 2, lambda: patch and patch(Hud.other)
+    for k, v in more.items(): setattr(Hud, k, v)
+    start(); place(4); every.append(Hud.live); p = new_phone(); plug(p); check("a picture", session(p)); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); advance(6000); return p
+
+
+def story_205():
+    """the head-up display: another DIMManager than the two that were read, by one byte"""
+    hud_of("code", lambda o: o.uc.mem_write(0x23456, b"\x01")); check("nothing is written into it, and no mark stays", "DIMManager's code is not what was read" in the_log() and not Hud.other.wrote and not Hud.other.regions and not Hud.loads and not hud_mark() and props["projecting"] == 1, the_log()[-500:]); unplug(); advance(2500)
+
+
+def story_206():
+    """the head-up display: the object has a table that nobody knows"""
+    hud_of("table", lambda o: (o.w(0xA0000, *[0x12000] * 100), o.w(dimmanager.HANDLER, 0xA0000))); check("it is left as it is", "neither this build's nor a copy of it" in the_log() and not Hud.other.wrote and not Hud.loads and not hud_mark(), the_log()[-500:]); unplug(); advance(2500)
+
+
+def story_207():
+    """the head-up display: one of the helper's functions is not in this unit"""
+    missing.add("CreateFileMappingW"); hud_of("import"); check("nothing is written into DIMManager", "are not in this unit's coredll" in the_log() and not Hud.other.wrote and not Hud.loads and not hud_mark(), the_log()[-500:]); unplug(); advance(2500)
+
+
+def story_208():
+    """the head-up display: its code cannot be read in full, and our table from an earlier run is still there"""
+    def old(o): v = [o.real[i] if not dimmanager.CODE <= x < dimmanager.CODE + o.code_size else 0x22F00000 + 32 * i for i, x in enumerate(o.real)]; o.w(0xA0000 - 4, 0xB50D4, *v, 0xFFFFFFFF); o.w(dimmanager.HANDLER, 0xA0000)
+    hud_of("again", old, unread=lambda a: 0x40000 <= a < 0x50000); check("the tables are right: it goes on, with a new copy", "only its tables are known to be right" in the_log() and len(Hud.loads) == 1 and Hud.all_through and Hud.turn()["active"] == 1, the_log()[-700:]); unplug(); advance(2500)
+
+
+def story_209():
+    """the head-up display: the car's object is not called, and there is no queue"""
+    hud_of("quiet", moves=False, has_queue=False); advance(9000); check("said so, and left alone from then on", len(Hud.loads) == 1 and not Hud.runs and hud_mark() and "nothing is heard of the helper" in the_log() and props["projecting"] == 1, the_log()[-500:]); unplug(); advance(2500)
+
+
 def story_155():
     """a helper from before is in DIMManager already"""
-    hud_on(); Hud.kind = 2; Hud.at = alloc(4096); Hud.runs = True; w32(Hud.at, 0x48554431, 9 if CPU == "A15" else 1); start(); place(4); every.append(Hud.live)
+    hud_on(); Hud.kind = 2; Hud.at = alloc(4096); Hud.runs = True; w32(Hud.at, 0x48554432, 9 if CPU == "A15" else 2); start(); place(4); every.append(Hud.live)
     p = new_phone(); plug(p); check("a picture", session(p)); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); advance(6000)
     if CPU == "A15": check("of another version: no second one beside it, and it is told nothing", not Hud.loads and not Hud.turn()["active"] and "another version (9)" in the_log())
     else: check("of this version: it is used as it is", not Hud.loads and Hud.turn()["active"] == 1 and "the helper is there already" in the_log(), Hud.turn())
@@ -4167,24 +4221,31 @@ def direction_heard(p):
     return allowed and max(struct.unpack("<%dh" % (len(new) // 2), new), default=0) > 2000
 
 
-def touch(p):
+def tap_on(p):
     n = len(p.touches); emit("finger(int,int,int,int)", 0, 1, 5000, 5000); emit("finger(int,int,int,int)", 1, 1, 5000, 5000); advance(150); return len(p.touches) - n
 
 
-def story_211():
+def story_216():
+    """the same calls, with the car's microphone asked for (Mic channel: Car's own): it is given back before a call, or at once when one comes"""
+    story_211(1)
+
+
+def story_211(own=0):
     """calls: one that is asked for by voice, one that comes in while the phone listens, one after the other, with music and the map on"""
-    start(); place(4); advance(2000); p = new_phone(); plug(p); check("up", session(p)); d = Drive(p); d.play()
+    start(); emit("command(int,int)", 37, own); place(4); advance(2000); p = new_phone(); plug(p); check("up", session(p)); d = Drive(p); d.play()
     check("music and pictures", heard()[0] > .8 and moves() > 8)
 
     def call(what, listens):
         opened = len(Car.log)
         if listens != "no": p.message(7, 0x8005, pb((1, 1), (4, 2))); advance(1500); check(what + ": the phone listens", Car.mic_open)
         if listens == "until the call": p.message(7, 0x8005, pb((1, 0))); advance(300); check(what + ": the microphone is free before the call begins", not Car.mic_open)
-        Car.sound_free = Car.second_free = False; tell_car(6, 0); advance(300)
+        Car.sound_free = Car.second_free = False; before = [x[0] for x in Car.log[opened:]]; tell_car(6, 0); advance(150); after = [x[0] for x in Car.log[opened:]]; advance(150)
+        if own and listens == "until the call": check(what + ": the microphone was claimed, and given back before the call", before.count("claims") == 1 and "gives" in before, before)
+        if own and listens == "into the call": check(what + ": claimed as the call comes, and given back at once, while the phone still listens", "gives" not in before and "gives" in after and Car.mic_open, (before, after))
         if listens == "into the call": p.message(7, 0x8005, pb((1, 0))); advance(300); check(what + ": the microphone is free a moment after the phone has let go of it", not Car.mic_open)
         s = heard(3000); check(what + ": we are silent while it lasts", s == (0, 0), s)
-        check(what + ": the car's microphone was never claimed, nor its mode set: the call would have no sound", not [x for x in Car.log[opened:] if x[0] in ("claims", "mode")], Car.log[opened:])
-        check(what + ": the map goes on and can be touched", moves() > 8 and touch(p) == 2)
+        if not own: check(what + ": the car's microphone was never claimed, nor its mode set: the call would have no sound", not [x for x in Car.log[opened:] if x[0] in ("claims", "mode")], Car.log[opened:])
+        check(what + ": the map goes on and can be touched", moves() > 8 and tap_on(p) == 2)
         Car.sound_free = Car.second_free = True; tell_car(6, 1); advance(1000)
         s = heard(); check(what + ": the music is back after it", p.last(0, 19)[0] == (1, 1) and s[0] > .8, (p.last(0, 19), s))
         check(what + ": and a direction is heard", direction_heard(p)); p.message(0, 18, pb((1, 1))); advance(300)
@@ -4200,7 +4261,7 @@ def story_212():
         d.play(); p.message(10, 0x8003, pb((1, song), (2, "Band of " + song))); p.message(10, 0x8001, pb((1, 2)))
         p.message(9, 0x8004, pb((1, "Street of " + song), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); advance(500)
         check(song + ": its own song and turn", (props["songTitle"], props["turn"], props["guiding"]) == (song, "Street of " + song, 1), (props["songTitle"], props["turn"]))
-        check(song + ": its pictures, its music, a finger", moves() > 8 and heard()[0] > .8 and touch(p) == 2)
+        check(song + ": its pictures, its music, a finger", moves() > 8 and heard()[0] > .8 and tap_on(p) == 2)
     a, b = new_phone(), new_phone(); drive(a, "R58M12345", 0x04E8, "One"); unplug(); every.clear(); advance(4000); n = len(a.touches), len(a.got)
     check("the first is gone: the app waits for a phone, and shows no turn", props["head"] == "Connect your phone" and not props["guiding"] and not props["projecting"], (props["head"], props["guiding"]))
     drive(b, "PX8-0001", 0x18D1, "Two"); check("nothing goes to the first one any more", (len(a.touches), len(a.got)) == n)
@@ -4236,7 +4297,7 @@ def story_214():
         if left: unplug(); every.clear()
         advance(800); place(4); advance(1500); p = new_phone(); plug(p); ok = session(p)
         check("day %d, the phone %s: connected by itself" % (day + 2, "stayed in the car" if left else "was taken along"), ok, (p.stage, props["head"], the_log()[-900:])); Drive(p).play()
-        check("day %d: pictures, music, directions, a finger" % (day + 2), moves() > 8 and heard()[0] > .8 and direction_heard(p) and touch(p) == 2)
+        check("day %d: pictures, music, directions, a finger" % (day + 2), moves() > 8 and heard()[0] > .8 and direction_heard(p) and tap_on(p) == 2)
         if day == 2: h0 = lives()
     check("no memory is lost from day to day: %d kB more" % ((lives() - h0) >> 10), lives() - h0 < 64 << 10)
     check("one decoder at a time, each given back", [x[0] for x in Decoder.log].count("freed") >= 7, [x for x in Decoder.log if x[0] != "picture"][-8:])
@@ -4255,7 +4316,7 @@ def story_215():
         at = (10, 1024 - 56 - 856, 748, 856) if then == 4 else (8, 1024 - 499 - 397, 748, 397)
         check("%s, another page, %s: the map is there and moves, in its right place" % ({3: "small", 4: "large"}[first], {3: "small", 4: "large"}[then]), moves() > 8 and drawn.get("at") == at and focus() == (1, 1), (drawn.get("at"), focus()))
         if first == 3 and then == 3: place(4); advance(1200); check("small, then large, as from the small view's button", moves() > 8 and drawn.get("at") == (10, 1024 - 56 - 856, 748, 856), drawn.get("at"))
-    check("a finger still reaches the phone, and the music has gone on", touch(p) == 2 and heard()[0] > .8)
+    check("a finger still reaches the phone, and the music has gone on", tap_on(p) == 2 and heard()[0] > .8)
 
 
 try:

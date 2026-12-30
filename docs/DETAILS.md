@@ -73,7 +73,7 @@ still the car's own voice control. This does not work in every car yet. In the l
 whether the phone listened.
 
 ## The microphone
-*Settings, Advanced, Mic channel: Car's own* (`mic_claim = 1`, as it comes) asks the car for its microphone and its noise canceler before it is opened, as the unit's Qt does for an app. While an app has it, the car refuses a telephone call its sound, so it is given back as soon as the assistant's conversation is over, and after 12 seconds in any case; the phone goes on hearing. *Shared* (`mic_claim = 0`) only opens it, as the car's own Android Auto does and as 3.8.2 to 3.8.15 did: choose that if calls have no sound. If the car refuses it or takes it back, it is only opened as well. An IHU 3.0 has none of this. With *Voice channel: Car's own* the car's second output is asked for beside its source for directions, and its muting switched off. None of it has been tried in a car.
+*Settings, Advanced, Mic channel: Car's own* (`mic_claim = 1`, as it comes) asks the car for its microphone and its noise canceler before it is opened, as the unit's Qt does for an app. While an app has it, the car refuses a telephone call its sound, so it is given back as soon as the assistant's conversation is over or the car takes its sound from the app, and after 12 seconds in any case. A call that comes in while the assistant listens may still be refused in that moment; the phone goes on hearing. *Shared* (`mic_claim = 0`) only opens it, as the car's own Android Auto does and as 3.8.2 to 3.8.15 did: choose that if calls have no sound. If the car refuses it or takes it back, it is only opened as well. An IHU 3.0 has none of this. With *Voice channel: Car's own* the car's second output is asked for beside its source for directions, and its muting switched off. None of it has been tried in a car.
 
 ## The radio beside Android Auto
 The car's home screen has four places: navigation, media, telephone and other. The app is in the media place, which is the radio's own (`Category = 1` in `app.conf`), so the
@@ -153,9 +153,10 @@ how exact the position is are not told yet. The log says that a position came (`
 
 ## The head-up display
 With **Settings → Driver display → Head-up display** (`hud_guidance = 1`; as it comes it is off, and then nothing below happens) the next turn of the phone's route is shown on the windscreen and in the driver display's own guidance:
-the sign, the distance, the road and the lanes, drawn by the car. **It has not been tried in a car yet.** It was tested on a PC with the car's own `DIMManager.exe` of an IHU 3.2 and of an IHU 3.0.
+the sign, the distance, the road and the lanes, drawn by the car. Before #56 the library never started in a car. It was tested on a PC with the car's own `DIMManager.exe` of an IHU 3.2 and of an IHU 3.0.
 
-It works by loading a small library of ours, `AAProdigyHud.dll`, into the car's `DIMManager.exe`. For that reason it is careful:
+It works by putting a small library of ours, `AAProdigyHud.dll`, into the memory of the car's `DIMManager.exe`, and by giving one object there a copy of its table of functions that starts the library on the way (by elliotnash, #56; seen in a 3.2 car by the author, not on a 3.0). Nothing of the car's own code is changed, and all is gone after a restart of the unit. For that reason it is careful:
+- Nothing is written if the whole code of `DIMManager.exe` is not, to the last byte, that of one of the two programs that were read, or if the object has a table that is not known. `tests/dimmanager.py` has the way in run on a PC.
 - The car is first asked for its head-up display. Without one (or with a kind that is not known) `DIMManager.exe` is not touched.
 - The library is loaded only when the phone guides for the first time, and it calls the car's functions only if the program is, byte for byte, one of the two that are known. With any other software version it does nothing.
 - If the app ends or falls silent, the turn is taken away after about three seconds. A fault inside the library is caught, and it then does nothing until the unit is restarted.

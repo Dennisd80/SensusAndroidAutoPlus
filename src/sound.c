@@ -131,7 +131,9 @@ CALL(2, "second output given back", info_ours = 0)
 CALL(3, "second output has changed", info_ours = a)
 static void call4(void *self, int a) { static int before = -1; (void)self; a &= 0xFF; if (a != before) LOGD("[sound] the car: its sound: %d", a); before = a; sound_ours = a; }
 CALL(5, "its sound given back", sound_ours = 0)
-CALL(6, "its sound has changed", int was = sound_ours; sound_ours = a; if (a && !was) returned = 1; if (wake) SetEvent(wake))      /* ours first: who sees `returned` must find the sound ours */
+static volatile int losses;                            /* how often the car has taken its sound from us, for a call say */
+int sound_losses(void) { return losses; }
+CALL(6, "its sound has changed", int was = sound_ours; sound_ours = a; if (a && !was) returned = 1; if (was && !a) losses++; if (wake) SetEvent(wake))      /* ours first: who sees `returned` must find the sound ours */
 CALL(7, "first microphone", mic_ours = a; mic_told = 1)
 CALL(8, "first microphone given back", mic_ours = 0)
 CALL(9, "first microphone has changed", mic_ours = a)

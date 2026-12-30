@@ -226,6 +226,7 @@ void sound_quiet(void);                                /* the session is over */
 extern volatile int sound_ours;
 int sound_mic_claim(void);                             /* with mic_claim: the car is asked for its microphone. 1: it is ours */
 int sound_mic_ours(void);
+int sound_losses(void);                                /* counts how often the car has taken its sound from us */
 void sound_mic_give(const char *why);
 void sound_mic(int on);                                /* the phone listens, or no longer */
 void sound_runs(void);                                 /* the session is up */
