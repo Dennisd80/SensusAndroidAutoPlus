@@ -72,6 +72,9 @@ Hold the voice button on the steering wheel for about a second, and the phone's 
 still the car's own voice control. This does not work in every car yet. In the log, `[wheel]` lines say whether the button was noticed, and `[aa]` lines after it
 whether the phone listened.
 
+## The microphone
+*Settings, Advanced, Mic channel: Car's own* (`mic_claim = 1`, as it comes) asks the car for its microphone and its noise canceler before it is opened, as the unit's Qt does for an app. While an app has it, the car refuses a telephone call its sound, so it is given back as soon as the assistant's conversation is over, and after 12 seconds in any case; the phone goes on hearing. *Shared* (`mic_claim = 0`) only opens it, as the car's own Android Auto does and as 3.8.2 to 3.8.15 did: choose that if calls have no sound. If the car refuses it or takes it back, it is only opened as well. An IHU 3.0 has none of this. With *Voice channel: Car's own* the car's second output is asked for beside its source for directions, and its muting switched off. None of it has been tried in a car.
+
 ## The radio beside Android Auto
 The car's home screen has four places: navigation, media, telephone and other. The app is in the media place, which is the radio's own (`Category = 1` in `app.conf`), so the
 two take turns there. Only the tests 3.8.9 and 3.8.10 were in the place for other apps. The unit remembers which app was open in each place: an update that changes the place makes the home screen wait for an app that never comes, so remove the app and restart the unit before such a one.

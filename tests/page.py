@@ -131,8 +131,8 @@ check("the voice volume: a slide to 200%, in steps of five", a == "200%" and com
 commands.clear(); QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, _at(50)); QTest.mouseMove(view, _at(100) + QPoint(60, 0)); QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, _at(100) + QPoint(60, 0)); check("no further than 300%", commands == [(23, 300)], commands); root.setProperty("voiceVolume", 100)
 _k = lambda: root.findChild(QObject, "keepRadio"); _kp = lambda pc: _k().mapToScene(QPointF(_k().property("width") - 16 - 480 * (100 - pc) / 100, _k().property("height") / 2)).toPoint()
 check("keep the radio on: off, as it comes", root.property("keepRadio") == 0 and _k().property("texts") is not None); commands.clear(); QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, _kp(75)); root.setProperty("keepRadio", 1); QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, _kp(25)); check("on, and off again: command 35", commands == [(35, 1), (35, 0)], commands); root.setProperty("keepRadio", 0)
-root.setProperty("oldUnit30", 1); check("an IHU 3.0 does not have it", find("Car audio") is None and find("Voice channel") is None); root.setProperty("oldUnit30", 0)
-check("the names on the advanced screen are whole", all(_whole(n) for n in ("Voice channel", "Car audio")) and not _whole_would("Voice on its own volume"))
+root.setProperty("oldUnit30", 1); check("an IHU 3.0 does not have it", find("Mic channel") is None and find("Car audio") is None and find("Voice channel") is None); root.setProperty("oldUnit30", 0)
+check("the names on the advanced screen are whole", all(_whole(n) for n in ("Voice channel", "Car audio", "Mic channel")) and not _whole_would("Voice on its own volume"))
 low = lambda: rows_of("advancedRows"); check("the advanced screen fits, and the roundabouts are there; no live map without the map", low() <= 56 + 856 and find("Roundabouts") is not None and find("Live map") is None and find("Turn by turn") is None, low()); shot("2-advanced")
 tap(*find("Back")); check("back closes the advanced screen", root.property("advanced") is False)
 

@@ -83,6 +83,7 @@ typedef struct {
   int live_touch;                                      /* 1: a test. The phone is told that the driver display takes fingers, and Map zoom on the settings page sends a pinch. settings.txt only */
   int keep_radio;                                      /* 1: a phone that wants to play as it connects, without anybody having asked for it in the car, does not get the car's sound: a radio that plays goes on. 0, as it comes: it gets it. Not on an IHU 3.0 */
   int last_source;                                     /* the number of the car's source that played last and was not a phone's, kept by radio.c */
+  int mic_claim;                                       /* 1, as it comes: the car is asked for its microphone and for its noise canceler, as the unit's own Qt does it; 0: it is only opened. Not on an IHU 3.0 */
 } settings;
 extern settings g_set;
 void settings_load(void);
@@ -142,6 +143,7 @@ void session_driving(int restricted);
 void session_night(int night);
 void session_location(int lat_e7, int lon_e7);         /* where the car is, in degrees x 10^7 */
 void session_key(int code);                            /* down and up */
+int session_talking(void);                             /* 1: the phone's assistant is in a conversation */
 int session_voice(void);                               /* see aa_voice */
 void session_touch_tick(void);                          /* now and then: fingers that went are told */
 void session_touch(int kind, int id, int x, int y);    /* kind 0 down, 1 up, 2 moved, 3: that was all of a move; x, y within the picture on the screen, in 1/10000 */
@@ -222,6 +224,9 @@ void sound_stream(int stream, int on);
 void sound_focus(int wish);                            /* the phone's: AA_EV_AUDIO_FOCUS */
 void sound_quiet(void);                                /* the session is over */
 extern volatile int sound_ours;
+int sound_mic_claim(void);                             /* with mic_claim: the car is asked for its microphone. 1: it is ours */
+int sound_mic_ours(void);
+void sound_mic_give(const char *why);
 void sound_mic(int on);                                /* the phone listens, or no longer */
 void sound_runs(void);                                 /* the session is up */
 void sound_playing(int on);                            /* the phone says that its music plays, or stands still */

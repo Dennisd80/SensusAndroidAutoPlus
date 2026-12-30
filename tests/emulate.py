@@ -1834,7 +1834,7 @@ def story_16():
 def story_17():
     """what is switched off, taken away or broken off in the middle"""
     start(); place(4); advance(2500)
-    emit("command(int,int)", 7, 0); advance(200)
+    emit("command(int,int)", 7, 0); emit("command(int,int)", 37, 0); advance(200)      # and the microphone shared: only opened, never asked for
     p = new_phone(); plug(p); check("a phone is connected", session(p), p.stage)
     # the microphone switched off: a phone hangs up on a unit that has none
     check("switched off, the microphone is offered all the same", 7 in p.services, sorted(p.services))
@@ -3813,8 +3813,23 @@ def story_201():
         return sum(v != 0 for v in s) / 16, sum(v == 0 for v in s[a:z]) / 16, sum(max(0, t2 - t1 - len(b) / 16) for (t1, b), (t2, _) in zip(w, w[1:]) if t2 < t0 + ms)      # ms heard, ms of silence within, ms in which the device had nothing
     a = says(3000); check("three seconds, whole, without a gap", a[0] > 2950 and a[1] == 0 and a[2] == 0, a); check("asked for once, and given back", (Guide.asked, Guide.given_back) == (1, 1), (Guide.asked, Guide.given_back))
     a = says(3000, lambda k: 60 if k % 25 in (0, 1, 2) else 0); check("some of it 60 ms late: still whole", a[0] > 2950 and a[1] == 0 and a[2] == 0, a)
+    n = [x for x in Car.log if x[0] == "gives"]; check("the second output is asked for beside it, and given back; not played on", "asked the car for its second output beside it" in the_log() and len(n) == 2 and not [x for x in Car.log if x[0] == "open" and x[1] == 3], (n, Car.log[-6:]))
     a = says(200); check("a word of 0.2 s is played to its end", a[0] > 190 and a[1] == 0, a)
     Guide.granted = False; a = says(1000); check("refused: it is in the music, as ever", a[0] == 0 and "refused" in the_log(), a)
+
+
+def story_202():
+    """the car's own microphone: asked for with its noise canceler, and never kept from a telephone call for long"""
+    start(); place(4); advance(2500); check("as it comes", props["micClaim"] == 1, props.get("micClaim")); p = new_phone(); plug(p); check("a phone is connected", session(p), p.stage)
+    ask = lambda on: p.message(7, 0x8005, pb((1, on), (4, 2))); talk = lambda on: p.message(0, 17, pb((1, 1 if on else 2))); what = lambda: [x[0] for x in Car.log if x[0] in ("claims", "mode", "gives", "mic")]
+    def hears(ms=600): n = len(p.mic); advance(ms); return Car.mic_open == 1 and any(p.mic[n:])
+    Car.log.clear(); talk(1); ask(1); advance(600); check("a question: asked for, the noise canceler, then opened", what() == ["claims", "mode", "mic"] and hears(), what())
+    ask(0); advance(300); check("heard enough: closed and given back", what()[3:] == ["gives"] and not Car.mic_open, what())
+    Car.log.clear(); ask(1); advance(600); talk(0); advance(300); check("the conversation is over, and the microphone still open, as when a call begins: given back at once, the phone goes on hearing", what() == ["claims", "mode", "mic", "gives"] and hears(), what()); ask(0); advance(300)
+    check("given back once", what().count("gives") == 1, what()); Car.log.clear(); ask(1); advance(11500); a = what(); advance(1500); check("a call in an app of the phone, without the assistant: 12 s at most", a == ["claims", "mode", "mic"] and what()[3:] == ["gives"] and hears(), (a, what())); ask(0); advance(300)
+    Car.log.clear(); ask(1); advance(600); tell_car(12, 0); advance(300); check("the car takes it: the phone goes on hearing", "as it has taken it" in the_log() and hears(), what()); ask(0); advance(300)
+    Car.mic_free = False; Car.log.clear(); ask(1); advance(900); check("refused: asked once more, given back, and only opened", what() == ["claims", "claims", "gives", "mic"] and hears(), what()); ask(0); advance(300); Car.mic_free = True
+    emit("command(int,int)", 37, 0); Car.log.clear(); ask(1); advance(600); check("shared: only opened", what() == ["mic"] and hears() and "mic_claim = 0" in open(os.path.join(DATA, "settings.txt")).read(), what()); ask(0); advance(300)
 
 
 def story_192():

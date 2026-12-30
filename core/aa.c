@@ -1104,6 +1104,8 @@ static int key(aa *s, int code, int down, int held)
 }
 void aa_key(aa *s, int code, int down) { key(s, code, down, 0); }
 
+int aa_talking(const aa *s) { return live(s) && s->talking; }
+
 /* The unit's own Android Auto sends just this one message: the search key, down, as a long press. No "up" follows.
  * If the phone does not listen after that, aa_tick asks in other ways. */
 int aa_voice(aa *s)
