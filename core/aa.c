@@ -46,6 +46,8 @@ struct aa {
   identity id;
   tls tls;
   int stage, tls_on, plain_done, greeted_again, talking, voice_try;
+  u8 flight[8192];                                     /* what TLS says in one go, see push_tls */
+  u32 flight_n;
   u32 voice_at;
   /* coming in */
   u8 frame[8 + 65536];
@@ -187,7 +189,23 @@ static void post(aa *s, int ch, int flags, int id, const u8 *p, int n)
   s->host.wake(s->host.ctx);
 }
 static void send_pb(aa *s, int ch, int id, const pbw *w) { post(s, ch, F_CRYPT, id, w->b, w->n); }
-static void send_tls(void *ctx, const u8 *p, u32 n) { post(ctx, CH_CONTROL, 0, M_TLS, p, (int)n); }
+static void flush_tls(aa *s) { if (s->flight_n) post(s, CH_CONTROL, 0, M_TLS, s->flight, (int)s->flight_n); s->flight_n = 0; }
+static void send_tls(void *ctx, const u8 *p, u32 n)
+{
+  aa *s = ctx;
+  if (n > sizeof s->flight - s->flight_n) flush_tls(s);
+  if (n > sizeof s->flight) { post(s, CH_CONTROL, 0, M_TLS, p, (int)n); return; }
+  memcpy(s->flight + s->flight_n, p, n);
+  s->flight_n += n;
+}
+/* What TLS says in one go is one message, however many records it is: an ATOTO CB6A (a box that is a phone to the car) answered the first of
+ * three with status -3, seen on a cable. */
+static int push_tls(aa *s, const u8 *p, u32 n, void (*got)(void *, const u8 *, u32))
+{
+  int bad = tls_push(&s->tls, p, n, send_tls, got);
+  flush_tls(s);
+  return bad;
+}
 static void discard(void *ctx, const u8 *p, u32 n);
 static void send_int(aa *s, int ch, int flags, int id, int field, int v)
 {
@@ -423,12 +441,13 @@ static void on_control(aa *s, int ch, int id, const u8 *p, u32 n)
     if (!s->id.key_type) say(s, AA_ERROR, "[aa] we have no certificate to show");
     set_stage(s, AA_TLS, 0);
     tls_start(&s->tls, &s->id, s->conf.seed, tls_log, s);
-    if (tls_push(&s->tls, 0, 0, send_tls, discard) < 0) set_stage(s, AA_FAILED, tls_error(&s->tls, t, sizeof t));
+    s->flight_n = 0;
+    if (push_tls(s, 0, 0, discard) < 0) set_stage(s, AA_FAILED, tls_error(&s->tls, t, sizeof t));
     return;
   }
   case M_TLS:
     if (s->stage != AA_TLS) { say(s, AA_ERROR, "[aa] TLS data at the wrong time"); return; }
-    if (tls_push(&s->tls, p, n, send_tls, discard) < 0)      /* what a phone sends encrypted right behind its handshake is not sent back to it in the open */ { set_stage(s, AA_FAILED, tls_error(&s->tls, t, sizeof t)); return; }
+    if (push_tls(s, p, n, discard) < 0)      /* what a phone sends encrypted right behind its handshake is not sent back to it in the open */ { set_stage(s, AA_FAILED, tls_error(&s->tls, t, sizeof t)); return; }
     if (!tls_ready(&s->tls)) return;
     say(s, AA_INFO, "[tls] encrypted: %s; our certificate was %s", tls_cipher(&s->tls, t, sizeof t), s->tls.asked ? "asked for" : "NOT asked for");
     pb_int(&w, 1, 0);
@@ -897,7 +916,7 @@ static void on_frame(aa *s, int ch, int flags, u32 total, const u8 *p, u32 n)
   }
   if (flags & F_CRYPT) {
     if (!s->tls_on) { s->n.foreign++; say(s, AA_ERROR, "[aa] an encrypted frame before TLS is up: is another program talking to the phone as well?"); return; }
-    if (tls_push(&s->tls, p, n, send_tls, drop ? discard : collect) < 0) { set_stage(s, AA_FAILED, tls_error(&s->tls, t, sizeof t)); return; }
+    if (push_tls(s, p, n, drop ? discard : collect) < 0) { set_stage(s, AA_FAILED, tls_error(&s->tls, t, sizeof t)); return; }
   } else if (!drop) collect(s, p, n);
   if (drop || !live(s) || !(flags & F_LAST)) return;
   channel *c = &s->ch[ch];
