@@ -3019,7 +3019,7 @@ def story_158():
     allowed, loud = direction(p); check("after the call: allowed and heard", allowed and loud > 1000, (allowed, loud, the_log()[-600:]))
 
 
-def story_180():
+def story_196():
     """a map that is black after the view has changed: the phone is made to draw it anew, by itself, and a picture that is dark anyway is left alone"""
     global map_lost
     foci = lambda: [m[0][1] for c, _, k, m in p.got if (c, k) == (1, 0x8008)]; i = [0]
@@ -3041,7 +3041,7 @@ def story_180():
     map_lost = False; draw(500); place(3); draw(3000); n = len(foci()); map_lost = True; place(4); draw(4000); check("nor again with this connection", len(foci()) == n, foci()[n:])
 
 
-def story_181():
+def story_197():
     """only the lower half of the map is lost, the bar at the bottom is there: the same. A narrow black strip, and one that was there before, are left alone"""
     global map_lost
     foci = lambda: [m[0][1] for c, _, k, m in p.got if (c, k) == (1, 0x8008)]; i = [0]
