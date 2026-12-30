@@ -4,11 +4,13 @@
 > **This is an unofficial fork of [aaayd/SensusAndroidAutoPlus](https://github.com/aaayd/SensusAndroidAutoPlus), and a trial version.** It is not made or supported by the makers of Android Auto+.
 > For normal use, take the original. Please do not report problems with this fork there.
 >
-> It is based on the 3.8.3 beta (commit [`4129878`](https://github.com/aaayd/SensusAndroidAutoPlus/commit/4129878)) and was made with an LLM too. Earlier builds (hud3 to hud5) were tried in one car, a Volvo V60 of 2020 with an IHU 3.2; of the present one, hud6, only the test arrows and their lanes have been seen in that car, standing still.
+> It is based on the 3.8.3 beta (commit [`4129878`](https://github.com/aaayd/SensusAndroidAutoPlus/commit/4129878)) and was made with an LLM too. Earlier builds (hud3 to hud5) were tried in one car, a Volvo V60 of 2020 with an IHU 3.2; so was the present one, hud6.
+>
+> **Known fault in hud6: leave *Waze exits* off** (as it comes). With it on, the arrow for a roundabout in Waze can be wrong: in the car it pointed right where the route went straight on.
 
 What is different here:
 
-- **Head-up display:** the next turn is sent to the car's own `DIMManager.exe` over its message queue, after the work of [Elliot Nash (icanflyit)](https://github.com/elliotnash/SensusAndroidAutoPlus/tree/feat/hud), instead of by a library that is loaded into that program. With the lanes below the arrow, if the phone tells them, and for Waze the direction of a roundabout read from the picture it sends.
+- **Head-up display:** the next turn is sent to the car's own `DIMManager.exe` over its message queue, after the work of [Elliot Nash (icanflyit)](https://github.com/elliotnash/SensusAndroidAutoPlus/tree/feat/hud), instead of by a library that is loaded into that program. With the lanes below the arrow, if the phone tells them, and, as a test that is off as it comes and **does not work right yet**, for Waze the direction of a roundabout read from the picture it sends.
 - **FM with the map:** when the car closes the app because the radio is chosen, a small second program (`behind/main.c`) takes over the phone and keeps the live map on the driver display. Opening the app again stops the radio.
 - **Logs**, and the pictures of turns that a navigation app sends, are also copied to a USB stick that is in the car.
 
