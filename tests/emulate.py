@@ -1903,7 +1903,7 @@ def story_187():
     unplug(); advance(3000); Plane.kind = 2
 
 
-def story_198():
+def story_203():
     """the car starts the app and drives off: made small while it drives, it is not made large again"""
     global resume
     resume = 1; start(2); advance(1000); place(3); asks = lambda: len(full_asked)
@@ -1913,7 +1913,7 @@ def story_198():
     place(4); advance(1000); check("by hand it can be large", asks() == 1 and "full screen stays" not in the_log()); place(3); advance(20000); check("and small", asks() == 1, asks())
 
 
-def story_199():
+def story_204():
     """the same, but the car drives off a moment after the app was made small"""
     global resume
     resume = 1; start(2); advance(1000); place(3); asks = lambda: len(full_asked)
