@@ -164,7 +164,7 @@ Made small, the app goes on showing Android Auto over the whole width, at the sa
 (*Open Android Auto* leads back) and make it full screen. The phone is asked to lay itself out for the smaller place; one that does not do it shows the upper part of its picture there. In the log, `[session] small view` says which. When the app is not on the screen at all, the phone stops sending pictures.
 
 **Full screen by itself** (*Settings*, on by default): the app goes to full screen a second after it is opened. When the car starts it, the unit puts it on the home screen collapsed and may take
-full screen back while it is still starting, in some cars for a minute or two; so the app asks for it during two minutes, until it stays or you touch something in the small view. Off, it opens as the car opens it.
+full screen back while it is still starting, in some cars for a minute or two; so the app asks for it during two minutes, until it stays or you touch something in the small view. Once it has been large and is made small while the car drives, it stays small, whoever made it so. Off, it opens as the car opens it.
 
 ## The certificate
 A phone only talks to a car that shows a head unit certificate signed for Android Auto. Android Auto+ ships with the public one

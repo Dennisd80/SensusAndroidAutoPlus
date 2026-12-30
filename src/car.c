@@ -20,6 +20,8 @@ void *qvi(const char *name)
  * until the car says otherwise, which it does within moments of moving off. ---- */
 static void hu_other(void *self, int a, int b) { (void)self; static int told; if (told++ < 30) LOGD("[car] another message: %x %x", a, b); }
 static void hu_gone(void *self) { (void)self; }
+static volatile int driving;
+int car_driving(void) { return driving; }
 static void hu_speed(void *self, int level, int r)
 {
   static int before = -1;
@@ -27,6 +29,7 @@ static void hu_speed(void *self, int level, int r)
   r = (r & 0xFF) != 0;
   if (before != level * 2 + r) LOG("[car] speed level %d, the driver is %s", level, r ? "restricted" : "free to use everything");
   before = level * 2 + r;
+  driving = r;
   session_driving(r);
 }
 static void *const hu_calls[20] = { (void *)hu_gone, (void *)hu_other, (void *)hu_speed, (void *)hu_other, (void *)hu_other, (void *)hu_other, (void *)hu_other, (void *)hu_other, (void *)hu_other, (void *)hu_other,

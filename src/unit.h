@@ -239,6 +239,7 @@ void mic_open(int on);
 /* ---- car.c ---- */
 void car_start(void);
 int  car_known(void);                                  /* 1: day or night and the kind of the driver display have been asked for: a session can begin */
+int  car_driving(void);                                /* 1: the car has said that it drives, and that the driver's use of the screen is restricted */
 void car_processes(int all);                           /* writes to the log what runs, and looks for the car's own Android Auto */
 extern volatile int car_stock_app;
 u32 car_process_id(const char *name);                  /* 0: it does not run, or more than once */
