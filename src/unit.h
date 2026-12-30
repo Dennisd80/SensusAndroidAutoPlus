@@ -89,7 +89,8 @@ extern volatile u32 settings_taken;                    /* how often settings cam
 int settings_text(const char *text, u32 n);            /* takes over what is in it; how many lines were understood */
 
 /* ---- usb.c ---- */
-void usb_start(void);
+void usb_start(void);                                  /* looks for the phone, and does no more until usb_go(): the page and all that a session needs are there */
+void usb_go(void);
 void usb_end(void);                                    /* the app leaves */
 void usb_retry(void);                                  /* the user wants another try */
 void usb_wake(void);                                   /* there is something to send */
@@ -225,6 +226,7 @@ void mic_open(int on);
 
 /* ---- car.c ---- */
 void car_start(void);
+int  car_known(void);                                  /* 1: day or night and the kind of the driver display have been asked for: a session can begin */
 void car_processes(int all);                           /* writes to the log what runs, and looks for the car's own Android Auto */
 extern volatile int car_stock_app;
 u32 car_process_id(const char *name);                  /* 0: it does not run, or more than once */
@@ -252,6 +254,7 @@ void map_end(void);                                    /* the app closes */
 typedef struct { const u8 *y, *u, *v; int y_row, uv_row, w, h; } cluster_picture;     /* 4:2:0 in three planes, limited range */
 void row_to_bgra(u32 *to, const u8 *y, const u8 *u, const u8 *v, int n);     /* convert.c */
 u64 row_differs(const u32 *a, const u32 *b, int n);
+u64 row_moved(const u32 *a, const u32 *b, int n, u32 *any);
 void plane_check(void);                                /* at the start, as video_check */
 void plane_dare(void);
 int plane_held(void);                                  /* 1: left alone, as the last run ended while it was starting */
@@ -280,7 +283,6 @@ void hud_check(void);                                  /* at the start, as guide
 void hud_dare(void);
 void hud_start(void);                                  /* if the setting asks for it; once */
 void hud_end(void);
-void plane_fade(void);                                  /* a day<->night change: dip the live map through black, so it does not flash the driver */
 
 /* ---- wheel.c: the voice button on the steering wheel ---- */
 void wheel_start(void);

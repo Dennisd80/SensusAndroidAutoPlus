@@ -7,10 +7,11 @@ t = time.time()
 first = subprocess.run([sys.executable, os.path.join(HERE, "tests", "core_test.py")], capture_output=True, text=True, errors="replace")     # it makes the certificates the others use
 jobs = {"core": first}
 if subprocess.call([sys.executable, os.path.join(HERE, "build.py"), "test"], stdout=subprocess.DEVNULL): sys.exit("the program for the test of the map cannot be built")
-STORIES = [*range(1, 47), *range(101, 132), *range(132, 157), *range(160, 182)]     # from 101 on: an IHU 3.0, the service, and what a 3.2 has from them; 121 to 131, 160 to 179: phones without a cable
+STORIES = [*range(1, 49), *range(101, 188)]                  # from 101 on: an IHU 3.0, the service, and what a 3.2 has from them; 121 to 131, 160 to 179: phones without a cable
 run = {"%s story %d" % (cpu, i): [os.path.join(HERE, "tests", "emulate.py"), str(i)] for cpu in ("A9", "A15") for i in STORIES}
 run["bluetooth"] = [os.path.join(HERE, "tests", "join_test.py")]
 run["page"] = [os.path.join(HERE, "tests", "page.py")]
+run["bands"] = [os.path.join(HERE, "tests", "bands.py")]
 run["3.0 picture"] = [os.path.join(HERE, "tests", "graph30.py")]
 run["page on 5.1"] = [os.path.join(HERE, "tests", "page51.py")]
 run["surface"] = [os.path.join(HERE, "tests", "clusterout.py")]
