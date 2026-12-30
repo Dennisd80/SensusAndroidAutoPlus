@@ -3043,7 +3043,7 @@ def story_170():
     advance(3000); t = Hud.turn(); check("the head-up display says the same", t["label"] == "%s, %s" % (w["Roundabout"], e), t)
 
 
-def story_171():
+def story_176():
     """another language than there is a file for, and files that are damaged"""
     app = os.path.join(UNIT, "HDD3", "Qt", "0x000000da", "app", "lang"); Car.tongue = "sv"
     if CPU == "A15":
