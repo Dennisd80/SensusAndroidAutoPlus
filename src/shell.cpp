@@ -379,6 +379,7 @@ private:
    * it is open a second later, and every five seconds until it is given. Given and taken back again (seen in a car, 4.6 s later) it is asked
    * for four times more at most, the last two after a wait of 15 s: the unit is not told from somebody who makes it small. If it lasts
    * ten seconds, or with a finger or a button in the small view, that is the end of it: somebody wants it so.
+   * Also once it has been large and is small while the car drives: the picture must not change its size by itself in front of the driver then.
    * In the logs of one 3.2 the unit never answered while the app was collapsed (69 times), and nearly always within a second when it was open. */
   void fullByItself()
   {
@@ -391,6 +392,7 @@ private:
       if (!by_car || held >= 10 * SECOND) { done = true; if (by_car) LOG("[view] full screen stays"); }
     } else if (at == 3) {
       opened = true;
+      if (by_car && given && car_driving()) { done = true; LOG("[view] made small while the car drives: full screen is not asked for again"); return; }
       if (!allowed || now < SECOND || held < SECOND || (asked_open && quiet < 5 * SECOND) || (given >= 3 && held < 15 * SECOND)) return;
       if (asked_open && (!by_car || given >= 5 || now >= LONG)) { done = true; LOG("[view] full screen is not asked for again"); return; }
       asked_open++; last_ask = beats;
