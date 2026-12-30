@@ -243,6 +243,7 @@ typedef struct { const u8 *y, *u, *v; int y_row, uv_row, w, h; } cluster_picture
 void row_to_bgra(u32 *to, const u8 *y, const u8 *u, const u8 *v, int n);     /* convert.c */
 u64 row_differs(const u32 *a, const u32 *b, int n);
 u64 row_moved(const u32 *a, const u32 *b, int n, u32 *any);
+u32 row_put(u8 *to, u32 *was, const u32 *line, int n, u32 *any, int all);
 void plane_check(void);                                /* at the start, as video_check */
 void plane_dare(void);
 int plane_held(void);                                  /* 1: left alone, as the last run ended while it was starting */
@@ -254,6 +255,10 @@ int plane_busy(void);                                  /* 1: it has not been giv
 int plane_draw(const cluster_picture *p, int turn);   /* turn: with strip.c's card over it. 0: it does not work */
 void plane_close(void);
 void plane_forget(void);
+enum { WAY_PLAIN, WAY_ONE, WAY_SMOOTH };                /* how the live map is painted. WAY_PLAIN: not on an IHU 3.0. WAY_SMOOTH: an IHU 3.0. WAY_ONE: one too, without the memory or the thread for that */
+void plane_way(int way);                               /* for the next time it opens; cluster.c's */
+u32 plane_wrote(void);                                 /* how much of the picture was written since the last question, in percent */
+u32 worked_ms(void);                                   /* how long this thread has had a processor */
 /* ---- guide.c: the car's own source for spoken directions, with a volume of its own ---- */
 void guide_check(void);                                /* at the start: a run that ended while it was starting is not followed by another try */
 void guide_dare(void);                                 /* the setting is chosen anew */

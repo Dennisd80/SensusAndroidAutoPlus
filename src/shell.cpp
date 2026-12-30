@@ -355,11 +355,11 @@ private:
    * and sixty of them a second can be shown. The beat of 20 ms, a coarse one, let through fifty at best */
   void onPicture()
   {
-    if (allowed && shown == 1 && seen != video_pictures) { seen = video_pictures; view->quickWindow()->update(); }
+    if (allowed && shown == 1 && !video_plane() && seen != video_pictures) { seen = video_pictures; view->quickWindow()->update(); }
   }
   void onBeat()
   {
-    bool fast = allowed && shown == 1;
+    bool fast = allowed && shown == 1 && !video_plane();      /* on the unit's video plane, an IHU 3.0, the picture does not go through the window: drawing it for each picture was work for nothing */
     if (fast && !quick) quick = startTimer(5, Qt::PreciseTimer);
     else if (!fast && quick) { killTimer(quick); quick = 0; }
     onPicture();

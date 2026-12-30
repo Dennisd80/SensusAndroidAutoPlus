@@ -94,12 +94,12 @@ static void on_wake(void *c) { (void)c; usb_wake(); }
 static void on_video(void *c, const u8 *p, u32 n, u32 ts, int config) { (void)c; video_push(p, n, ts, config); }
 static volatile int map_pic;                           /* this session's live map in a size of its own: width * 65536 + height, or 0 */
 static volatile int map_wide;                          /* this session's map has the live one's size */
-static void on_map(void *c, const u8 *p, u32 n, int config)
+static void on_map(void *c, const u8 *p, u32 n, u32 ts, int config)
 {
   (void)c;
   if (!map_ours) map_push(p, n, config);
   else if (map_over) aa_map_done(core, 1);
-  else cluster_push(p, n, 0, config);
+  else cluster_push(p, n, ts, config);
 }
 static void on_cover(void *c, const u8 *p, u32 n) { (void)c; dim_cover(p, n); }
 static void on_turn_picture(void *c, const u8 *p, u32 n) { (void)c; dim_turn_picture(p, n); }
