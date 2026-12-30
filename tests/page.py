@@ -259,6 +259,12 @@ commands.clear(); at = find("Try again"); tap(*at) if at else 0; check("the butt
 put(connected=1); put(stage=1); put(stage=3, head="Waiting for the phone's consent"); shot("4-connecting")
 put(stage=8, head="It did not work", detail="The phone did not accept the certificate from your USB stick. The log has its answer."); shot("5-failed")
 put(detail="The phone does not answer. In its Android Auto settings, menu: Stop head unit server, then Start head unit server. Then press Try again."); shot("5-silent")
+# The distance and the exit share a line. Beside the sign on the tile there are only 428 pixels for both.
+for layout, name in ((SMALL, "tile"), (FULL, "full screen")):
+    for distance in ("60 m, 第 2 個出口", "10.2 km, 第 10 個出口"):
+        put(stage=6, guiding=1, sign=13, distance=distance, **layout); view.grabWindow()
+        label = _item(distance)
+        check("the whole exit on the %s: %s" % (name, distance), label is not None and not label.property("truncated") and label.property("contentWidth") <= label.width())
 put(stage=6, head="Android Auto", detail="", phone="A phone", guiding=1, sign=2, distance="350 m", turn="Turn left onto a street with quite a long name in the old town", songTitle="A song with a long name that does not fit", songArtist="Somebody", playing=1); shot("6-left")
 commands.clear(); at = find("Back to Android Auto"); tap(*at) if at else 0; check("back to Android Auto", commands == [(2, 0)], commands)
 commands.clear(); tap(10 + 748 - 24 - 16 - 126, 56 + 856 - 116 - 62); tap(10 + 748 - 24 - 16 - 42, 56 + 856 - 116 - 62); check("pause and next", commands == [(10, 85), (10, 87)], commands)
