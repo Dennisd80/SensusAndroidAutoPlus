@@ -214,6 +214,7 @@ gl_calls = {}
 
 
 class Car:
+    tongue = "en"                                      # the language the unit reports
     sound_free, second_free, mic_free, mic_works, mic_flows, listener, hu, night = True, False, True, True, True, 0, 0, 0
     place, place_asked = 0, 0                          # who hears the position; whether it was asked for
     signal, signals = 0, False                         # day or night as the car tells it: 0 not yet, 1 day, 2 night; whether anybody listens
@@ -493,6 +494,8 @@ def on_call(_uc, at, _size, _):
     elif n == "CeSetThreadPriority": r = 1
     elif n == "CeGetIdleTimeEx": r = int(arg(0) <= 2); w32(arg(1), int(now * (.6 if arg(0) == 1 else .25))) if r else None
     elif n == "AddVectoredExceptionHandler": Car.crash = arg(1); r = 1
+    elif n == "GetUserDefaultUILanguage": r = {"en": 0x409, "pl": 0x415, "lt": 0x427, "sv": 0x41D}[Car.tongue]
+    elif n == "GetLocaleInfoW": assert arg(1) == 0x59 and arg(0) & 0x3FF == {"en": 9, "pl": 0x15, "lt": 0x27, "sv": 0x1D}[Car.tongue]; wput(arg(2), Car.tongue); r = 3
     elif n == "LoadLibraryW": name = wstr(arg(0)); r = 0 if name in missing else handle(name); last_error = 126 if not r else 0
     elif n == "GetProcAddressW":
         name = wstr(arg(1)); r = 0 if name in missing else stub(name); asked.add((files.get(arg(0)), name))
@@ -3013,6 +3016,47 @@ def story_158():
     p.message(0, 18, pb((1, 1))); advance(600); Car.sound_free = False; tell_car(6, 0); advance(400); check("a call takes the sound", p.last(0, 19)[0] == (1, 3), p.last(0, 19))
     p.message(0, 18, pb((1, 4))); advance(2000); Car.sound_free = True; tell_car(6, 1); advance(800)
     allowed, loud = direction(p); check("after the call: allowed and heard", allowed and loud > 1000, (allowed, loud, the_log()[-600:]))
+
+
+def story_170():
+    """the words of the turns in the user's language: by the unit, by Homebrew, by settings.txt, and what is wrong with a file"""
+    def words(folder):                                 # as the program is to read it
+        t = open(os.path.join(HERE, "lang", folder + ".txt"), encoding="utf-8").read(); return dict([x.strip() for x in l.split("=", 1)] for l in t.splitlines() if l[:1] != ";" and "=" in l)
+    names = re.search(r"words\[AA_SIGNS\] = \{(.*?)\}", open(os.path.join(HERE, "src", "dim.c"), encoding="utf-8").read(), re.S).group(1); names = set(re.findall(r'"([^"]*)"', names)) - {""} | {"exit %d"}
+    for f in sorted(os.listdir(os.path.join(HERE, "lang"))):
+        w = words(f[:-4]); check("%s: every word of a turn (tests/lang.py looks at the rest)" % f, names <= set(w), names - set(w))
+        check("%s: with an exit it fits the head-up display, which takes 31 letters" % f, all(len("%s, %s" % (w[k], w["exit %d"] % 10)) <= 31 for k in ("Roundabout", "Merge")))
+    own = "\\HDD3\\Qt\\0x000000C1\\data\\language"; app = os.path.join(UNIT, "HDD3", "Qt", "0x000000da", "app", "lang"); how = {"A9": "Homebrew", "A15": "the unit"}[CPU]
+    Car.tongue = "pl"
+    if CPU == "A9": Car.tongue = "sv"; os.makedirs(os.path.dirname(real(own)), exist_ok=True); open(real(own), "w").write("lt")
+    w = words("lt" if CPU == "A9" else "pl")
+    Hud.kind = 2; hud_on(); start(); place(4); every.append(Hud.live); advance(1500); check("the log says which, and by whom", "[lang] %s, by %s: there, %d texts" % ("lt" if CPU == "A9" else "pl", how, len(w)) in the_log(), the_log()[-400:])
+    said = props["wording"].split("\n"); check("the pages get all of it", dict(zip(said[::2], said[1::2])) == w, len(said))
+    check("what the app says is in that language too, and the log in English", props["head"] == w["Starting"] and "[ui] Starting" in the_log(), props["head"])
+    p = new_phone(); plug(p); check("a phone", session(p)); last = lambda: Dim.shown[-1][1] if Dim.shown else None
+    p.message(9, 0x8003, pb((1, 1)))
+    for sides, word in (((2, 4), "Right"), ((1, 4), "Left"), ((1, 3), "Slight left"), ((2, 5), "Sharp right"), ((1, 6), "U-turn left"), ((3, 14), "Straight on")):
+        p.message(9, 0x8004, pb((1, "Main Street"), (2, sides[0]), (3, sides[1]))); p.message(9, 0x8005, pb((1, 350))); advance(3000)
+        check("the driver display: %s" % w[word], last()[:2] == [w[word] + ", 350 m", "Main Street"], last())
+    p.message(9, 0x8004, pb((1, "Ring Road"), (2, 2), (3, 13), (5, 2), (6, 90))); p.message(9, 0x8005, pb((1, 60))); advance(3000); e = w["exit %d"] % 2
+    check("a roundabout: %s, %s" % (w["Roundabout"], e), last()[0] == "%s, %s, 60 m" % (w["Roundabout"], e) and props["distance"] == "60 m, " + e, (last(), props["distance"]))
+    advance(3000); t = Hud.turn(); check("the head-up display says the same", t["label"] == "%s, %s" % (w["Roundabout"], e), t)
+
+
+def story_171():
+    """another language than there is a file for, and files that are damaged"""
+    app = os.path.join(UNIT, "HDD3", "Qt", "0x000000da", "app", "lang"); Car.tongue = "sv"
+    if CPU == "A15":
+        os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("language = xx-Yy\r\n")
+        open(os.path.join(app, "xx.txt"), "wb").write(b"\xef\xbb\xbfRight = Rechts\r\n= nothing\r\nLeft =\r\nno equals sign\r\nexit %d = %s Ausfahrt %d\r\nMerge = %n\r\nRoundabout = Kreis = rund" + b"\r\nword = " + b"x" * 5000 + b"".join(b"\r\nn%d = m" % i for i in range(300)))
+    start(); place(4); advance(1500); p = new_phone(); plug(p); check("a phone", session(p)); last = lambda: Dim.shown[-1][1] if Dim.shown else None
+    p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "Main Street"), (2, 2), (3, 4))); p.message(9, 0x8005, pb((1, 350))); advance(3000)
+    there = CPU == "A15"; check("a word that is there", last()[0] == ("Rechts" if there else "Right") + ", 350 m", last())
+    p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); advance(3000); check("one without a translation stays English", last()[0] == "Left", last())
+    p.message(9, 0x8004, pb((1, "Ring Road"), (2, 2), (3, 13), (5, 2), (6, 90))); advance(3000)
+    check("an exit whose number is not in its place stays English", last()[0] == ("Kreis = rund" if there else "Roundabout") + ", exit 2" and props["distance"] == "Exit 2", (last(), props["distance"]))
+    if there: check("the log names what was left out, and settings.txt keeps the choice", the_log().count("[lang] left out") == 2 and "[lang] xx, by settings.txt: there, 256 texts" in the_log(), the_log()[-900:]); emit("command(int,int)", 11, 2); check("  after a change of another", "language = xx-Yy" in open(os.path.join(DATA, "settings.txt")).read())
+    else: check("the log says that there is none", "[lang] sv, by the unit: English, 0 texts" in the_log())
 
 
 try:

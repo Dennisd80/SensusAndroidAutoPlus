@@ -36,6 +36,7 @@ extern "C" int ihu_main(void)
   args_get(&args);
   LOG("[view] AAProdigy " APP_VERSION " in %S, %d arguments: %S; ihu_main at %x", dir, args.argc - 1, ihu_cmdline ? ihu_cmdline : L"(none)", (unsigned)ihu_main);
   settings_load();
+  lang_load();
   video_check();
   plane_check();
   log_run();

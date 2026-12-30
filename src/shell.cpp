@@ -125,10 +125,10 @@ public:
   void set(const char *name, int v) { if (root()) root()->setProperty(name, QVariant(v)); }
   void set(const char *name, const char *utf8)
   {
-    static wchar_t w[4096];
+    static wchar_t w[16384];                             /* the pages' words in another language are the longest */
     if (!root()) return;
-    int n = MultiByteToWideChar(65001, 0, utf8, -1, w, 4096);
-    if (n <= 0) for (n = 0; n < 4095 && (w[n] = (wchar_t)(unsigned char)utf8[n]); n++) ;
+    int n = MultiByteToWideChar(65001, 0, utf8, -1, w, 16384);
+    if (n <= 0) for (n = 0; n < 16383 && (w[n] = (wchar_t)(unsigned char)utf8[n]); n++) ;
     else n--;
     root()->setProperty(name, QVariant(QString::fromWCharArray((const ushort_t *)w, n)));
   }
@@ -464,6 +464,7 @@ private:
     told_size = resolution(); told_taken = settings_taken;
     set("resolution", resolution()); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", plane_held() || (old_unit() && clusterout_held())); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full); set("transparency", g_set.card_transparency); set("picturesAhead", g_set.unacked); set("mapArea", g_set.live_area); set("voiceSource", g_set.guidance_source); set("voiceVolume", g_set.voice_volume); set("turnPictures", g_set.turn_pictures); set("carPosition", g_set.car_position); set("hudGuidance", g_set.hud_guidance); set("turnCard", g_set.map_card); set("oldUnit30", old_unit()); set("fixedPicture", video_plane()); set("mapWidth", g_set.live_w); set("mapHeight", g_set.live_h);
     set("version", APP_VERSION);
+    if (!words_said) { words_said = true; set("wording", lang_words()); }
     set("mapSong", g_set.map_song); set("songAlone", g_set.song_alone); set("mapZoom", (g_set.live_dpi * 100 + 70) / 140); set("mapTouch", g_set.live_touch);
   }
 
@@ -493,6 +494,7 @@ private:
   unsigned beats, seen;
   int described;                                       /* the tile: 0 to be given, 1 name and picture, 2 empty */
   unsigned told_keys, logs_seen;
+  bool words_said = false;
   int pressed;
   bool touches;
   int mouse_only, shown, told_size;

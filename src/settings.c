@@ -43,6 +43,7 @@ int settings_text(const char *t, u32 n)
     if (!b) continue;
     if (str_eq(name, "bluetooth_address") && b < 20) { memcpy(g_set.bluetooth, value, (size_t)b + 1); known++; continue; }
     if (str_eq(name, "phone_address") && b < 20) { memcpy(g_set.phone_address, value, (size_t)b + 1); known++; continue; }
+    if (str_eq(name, "language") && b < 16) { memcpy(g_set.language, str_eq(value, "auto") ? "" : value, str_eq(value, "auto") ? 1 : (size_t)b + 1); known++; continue; }
     for (k = 0; k < COUNT; k++) if (str_eq(name, all[k].name)) {
       int v = str_int(value, -1);
       if (v >= all[k].from && v <= all[k].to) { *all[k].at = v; known++; } else LOGE("[settings] %s = %s is not possible (%d to %d)", name, value, all[k].from, all[k].to);
@@ -102,6 +103,7 @@ void settings_save(void)
   for (int k = 0; k < COUNT; k++) o += fmt(t + o, (int)sizeof t - o, "%s = %d\r\n", all[k].name, *all[k].at);
   if (g_set.bluetooth[0]) o += fmt(t + o, (int)sizeof t - o, "bluetooth_address = %s\r\n", g_set.bluetooth);
   if (g_set.phone_address[0]) o += fmt(t + o, (int)sizeof t - o, "phone_address = %s\r\n", g_set.phone_address);
+  if (g_set.language[0]) o += fmt(t + o, (int)sizeof t - o, "language = %s\r\n", g_set.language);
   if (o < 0) o = 0;
   if (o > (int)sizeof t) o = (int)sizeof t;
   path_of(w);

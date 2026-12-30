@@ -29,10 +29,12 @@ static void put(char *to, int cap, const char *t) { fmt(to, cap, "%s", t ? t : "
 void ui_link(int connected, const char *head, const char *detail)
 {
   lock_in(&ui_lk);
-  int news = !str_eq(ui.head, head);
+  static const char *last = "";                       /* they are literals; the log keeps to English */
+  int news = !str_eq(last, head);
+  last = head;
   ui.connected = connected;
-  put(ui.head, sizeof ui.head, head);
-  put(ui.detail, sizeof ui.detail, detail);
+  put(ui.head, sizeof ui.head, tr(head));
+  put(ui.detail, sizeof ui.detail, tr(detail ? detail : ""));
   lock_out(&ui_lk);
   if (news) LOG("[ui] %s%s%s", head, detail[0] ? ": " : "", detail);
 }
@@ -47,9 +49,10 @@ void session_ui(ui_state *u)
 
 void ui_far(char *to, int cap, const ui_state *u)
 {
-  char e[16] = "";
-  if (u->exit > 0) fmt(e, sizeof e, u->distance[0] ? ", exit %d" : "Exit %d", u->exit);
-  fmt(to, cap, "%s%s", u->distance, e);
+  char e[60] = "";
+  if (u->exit > 0) fmt(e, sizeof e, tr("exit %d"), u->exit);
+  if (!u->distance[0] && e[0] >= 'a' && e[0] <= 'z') e[0] = (char)(e[0] - 32);      /* it begins the line: "Exit 2" */
+  fmt(to, cap, "%s%s%s", u->distance, u->distance[0] && e[0] ? ", " : "", e);
 }
 
 void ui_video_bad(int bad) { lock_in(&ui_lk); ui.video_bad = bad; lock_out(&ui_lk); }
@@ -66,12 +69,12 @@ int session_silent(void) { return silent; }
 static void show_stage(int stage, const char *why)
 {
   static const char *const heads[] = { "", "Greeting the phone", "Securing the connection", "Waiting for the phone's consent", "Telling the phone about this screen", "Opening the channels", "Android Auto" };
-  char d[260];
+  char d[400];
   if (stage >= AA_VERSION && stage <= AA_RUNNING) { ui_link(1, heads[stage], stage == AA_VERSION ? "Look at the phone: it may ask for permission." : ""); goto out; }
   if (stage == AA_ENDED) { ui_link(1, "Disconnected", why); goto out; }
   if (stage != AA_FAILED) goto out;
   if (has(why, "alert 4") || has(why, "authenti") || has(why, "certificate"))
-    fmt(d, sizeof d, "The phone did not accept the %s. The log has its answer.", session_built_in() ? "app's own certificate" : "certificate from your USB stick");
+    fmt(d, sizeof d, "%s", session_built_in() ? "The phone did not accept the app's own certificate. The log has its answer." : "The phone did not accept the certificate from your USB stick. The log has its answer.");
   else if (by_air && has(why, "no answer to our greeting")) {   /* its server is still busy with a visitor that has gone */
     silent = 1;
     fmt(d, sizeof d, "The phone does not answer. In its Android Auto settings, menu: Stop head unit server, then Start head unit server. Then press Try again.");

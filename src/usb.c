@@ -498,7 +498,7 @@ static DWORD reader(void *unused)
 {
   static aoap_device known[20];
   static plugged now, before;
-  char air[200];
+  char air[260];
   u32 air_at = 0;
   int held = 0;                                         /* over Wi-Fi: not again by itself */
   int told = 0;                                         /* over Wi-Fi: how it ended is on the screen, until the next try */

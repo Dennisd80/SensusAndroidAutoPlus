@@ -164,7 +164,19 @@ phone the app cannot find on its own — not the network's gateway, not a usual 
 `from_car_start` 0/1/2 (only the [build for the 3.0](#beside-the-cars-own-android-auto): the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off),
 `pictures_ahead` 1-10, `decoder_30` 0/1 (an IHU 3.0; 1: the test decoder `vdp.c`), `protocol` 1-7 (version 1.x; with the live map see above), `map_card` 0/1 (1: the phone draws the next turn into the live map itself), `card_transparency` 0-100 (percent, of our card there; also *Transparency* on the settings page), `song_alone` 0/1 (1: with `map_song`, the song without the map), `map_song` 0/1 (1: the song with its cover below the live map; also *Music* on the settings page. With the next connection the phone keeps its map above it. Until the phone names a song the map has the whole height; a song that is paused stays there. If `live_map_edge_top` and `live_map_edge_bottom` leave no room for it, it is not shown, and the log says so),
 `live_map_dpi` 80-240 (how large the phone draws things on the live map, 140 unless set; smaller is smaller, with more road on the map; also *Map zoom* on the settings page, where 140 is 100%; our card with the turn keeps its size), `live_map_touch` 0/1 (1: a test. The phone is told that the driver display takes fingers, and *Map zoom* has the buttons − and + that send it a pinch at once; whether a phone's map answers is not known), `map_theme` 0/1/2 (the driver display's map by day and night as the car, always light, always dark; seen to work with a Pixel 10, other phones have not been tried),
-`hide_clock` 0/1, `right_hand_drive` 0/1, `bluetooth_address`, `keep_pictures` 0/1, `full_screen` 0/1, `small_layout` 0/1 (0: the phone is not asked to fit into the small view)
+`language` (such as `pl`, `en` for English, `auto`: by itself; see below), `hide_clock` 0/1, `right_hand_drive` 0/1, `bluetooth_address`, `keep_pictures` 0/1, `full_screen` 0/1, `small_layout` 0/1 (0: the phone is not asked to fit into the small view)
+
+## Other languages
+The app is there in English, Lithuanian and Polish: its pages, what it says while it connects, and the words of the turns on the driver display and the head-up display
+("Right", "Roundabout, exit 2"). Streets and distances come from the phone, in its language. The log is always in English.
+
+Each language is one file, `lang/<id>.txt`, UTF-8, with lines `English = translation`. To add one, copy `lang/pl.txt` to a file with the two letters of the new language and
+translate what is right of the `=`; nothing else has to be changed. `%d` and `%s` stand for a number and a word and have to stay, in their order. What is missing stays
+English. `python tests/lang.py pt` then looks at every page in that language, and names each text that is missing or too long for its place; its pictures are in
+`build/page/`. With an exit, "Roundabout" and "Merge" have to fit into 31 letters (`CPU=A15 python tests/emulate.py 170`).
+
+Which one is used: `language` in `settings.txt`, else the one chosen in Homebrew's settings, else the one the unit reports. **Not tried in a car yet**: whether what the
+unit reports follows the language in the car's own menu is not known; the log says what was found, in the line `[lang]`. A change shows when the app is opened the next time.
 
 ## Logs
 `\HDD3\homebrew\logs\AAProdigy\view.log`, the folder all homebrew apps share. Nothing is written to a USB stick. The service writes a few lines per drive to
