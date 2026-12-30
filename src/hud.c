@@ -22,9 +22,11 @@
  *     head-up display are from. The setting hud_lanes = 0 leaves them out;
  *   - what is shown is taken away when the app closes, and by the stand-in (behind/main.c) when the unit has ended the app;
  *   - the keys start higher in each run: one that was used before would show the picture of then;
- *   - a roundabout has the arrow of its real exit. Waze does not say where that is, only that one comes and then when to leave it. In the older messages (see
- *     old_turns) it sends its own picture, and the exit is read from that (core/turnpic.c). Without one there is a word for it, and the arrow to the side once one
- *     is in it. Its picture is drawn ahead, as that moment lasts some four seconds;
+ *   - a roundabout has the arrow of its real exit. Waze does not say where that is, only that one comes and then when to leave it. The picture
+ *     that comes with the older messages does not tell it either: it is Android Auto's own for any roundabout, the same one each time, an arrow to the right. So
+ *     there is a word for it, and the arrow to the side once one is in it. Its picture is drawn ahead, as that moment lasts some four seconds;
+ *   - what Waze draws on its card on the live map does show the real way out. For now that is only kept as a picture beside the log, to find out on a PC
+ *     whether it can be read. Nothing is shown from it;
  *   - where there is no arrow, the frame has no key at all. There, and here up to hud4, the key of the last turn stayed, with its arrow off the head-up display only:
  *     the driver display went on showing it beside the new words, in a car for two minutes, over two roundabouts of Waze;
  *   - a mark on the disk (hudqueue.try; hud.try is that of the other way in 3.8.x, which says nothing about this one) until something has been shown for some seconds: after a run that ended before that, all of this is left alone until
@@ -34,7 +36,6 @@
  *   - a test arrow for a car that stands, for 30 s, from the settings page, with or without a phone. */
 #include "unit.h"
 #include "round.h"
-#include "../core/turnpic.h"
 
 #define LANES_MAX 12
 typedef struct { DWORD symbol, route, direction, keep_left, plot; DWORD lanes, lanes_left; u8 open[LANES_MAX], take[LANES_MAX], best[LANES_MAX]; } glyph;
@@ -528,54 +529,28 @@ static void mark(int on)
   HANDLE f = CreateFileW(w, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | 0x80000000u, 0);
   if (f != INVALID_HANDLE_VALUE) { FlushFileBuffers(f); CloseHandle(f); }
 }
-/* ---- the way out of a roundabout, from the navigation app's own picture of it: Waze says it nowhere else ---- */
-static lock pic_lk;
-static u8 *pic;
-static u32 pic_n, pic_sum, pic_no;
-u32 hud_turn_picture(const u8 *p, u32 n)               /* on the phone's thread: only a copy */
+/* ---- the phone's card on the live map, kept to look at on a PC: in Waze it is the only thing that shows the way out of a roundabout ---- */
+static void card_look(const ui_state *u, DWORD now)
 {
-  if (!n || n > 65536 || !g_set.hud_guidance) return 0;
-  u32 sum = n;
-  for (u32 i = 0; i < n; i++) sum = sum * 31 + p[i];
-  if (pic_no && n == pic_n && sum == pic_sum) return pic_no;      /* the same again, every few seconds. Only this thread writes them */
-  u8 *b = ihu_alloc(n);
-  if (!b) return 0;
-  memcpy(b, p, n);
-  lock_in(&pic_lk);
-  u8 *old = pic;
-  pic = b; pic_n = n; pic_sum = sum; pic_no++;
-  u32 no = pic_no;
-  lock_out(&pic_lk);
-  if (old) ihu_free(old);
-  return no;
-}
-static int picture_way(u32 no, int cw)                 /* degrees from the way in to the way out, 0: it does not tell */
-{
-  static u32 done;
-  static int was_cw, way;
-  if (!no) return 0;
-  if (no == done && cw == was_cw) return way;
-  lock_in(&pic_lk);
-  u32 n = no == pic_no ? pic_n : 0, sum = pic_sum;     /* it may have made place for the next one already */
-  u8 *b = n ? ihu_alloc(n) : 0;
-  if (b) memcpy(b, pic, n);
-  lock_out(&pic_lk);
-  if (!b) return no == done ? way : 0;
-  done = no; was_cw = cw; way = 0;
-  u8 *room = ihu_alloc(TURNPIC_WORK);
-  int w = 0, h = 0, r = 0;
-  if (room && turnpic_read(b, n, room, TURNPIC_WORK, &w, &h)) r = turnpic_way(room, w, h, cw, room + w * h * 4, TURNPIC_WORK - (u32)(w * h * 4));
-  if (room) ihu_free(room);
-  LOG("[hud] the navigation app's picture %08x, %dx%d: %s %d", sum, w, h, r > 0 ? "the way out is at" : "no way out found,", r);
-  log_picture(b, n, sum);
-  ihu_free(b);
-  return way = r > 0 ? r : 0;
+  static int in, step, asked;
+  static DWORD at;
+  static char road[sizeof u->turn];
+  int round = (u->sign == AA_SIGN_ROUND_LEFT || u->sign == AA_SIGN_ROUND_RIGHT) && !u->leaving;
+  if (round && (!in || !str_eq(road, u->turn))) { at = now; step = 0; fmt(road, sizeof road, "%s", u->turn); }
+  in = round;
+  if (round && step < 2 && now - at >= (step ? 7000 : 1500)) { step++; asked = 1; map_top_ask(); }      /* the first when the phone has surely drawn it, and one from nearer by */
+  int w, h;
+  u8 *y = asked ? map_top_take(&w, &h) : 0;
+  if (!y) return;
+  asked = 0;
+  int no = log_card(y, w, h);
+  ihu_free(y);
+  if (no) LOG("[hud] the top of the live map is kept beside the log, number %d: sign %d, angle told %d", no, u->sign, u->exit_angle);
 }
 
 void hud_check(void)
 {
   wchar_t w[320];
-  lock_init(&pic_lk);
   marker(w);
   if (!ihu_file_exists(w)) return;
   hold = 1;
@@ -621,7 +596,7 @@ void hud_test(void)
 {
   if (!g_set.hud_guidance) return;
   hud_dare(); hud_start();                             /* asked for by hand: a try that ended badly is forgotten */
-  test_way = test_way % 4 + 1;                         /* right, left, and a roundabout that is left to the left, twice: with the number that aaayd read for that picture, and with icanflyit's. They differ, and one look tells */
+  test_way = test_way % 3 + 1;                         /* right, left, and a roundabout that is left to the left. Up to hud6 that one came twice, in steps of 30 degrees (aaayd's) and of 22.5: in a car those of 30 are right */
   __atomic_store_n(&test_at, GetTickCount() | 1, __ATOMIC_RELEASE);
   LOG("[hud] test arrow %d is asked for", test_way);
 }
@@ -631,9 +606,9 @@ static int testing(ui_state *u, DWORD now)
   if (!at || closing) return 0;
   if (!g_set.hud_guidance) { __atomic_store_n(&test_at, 0, __ATOMIC_RELEASE); return 0; }      /* switched off: the test is over too */
   if ((int)(now - at) >= (int)HUD_TEST_MS) { __atomic_compare_exchange_n(&test_at, &at, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE); LOG("[hud] the test arrow has had its time"); return 0; }
-  static const char *const name[5] = { "", "Test right", "Test left", "Test A", "Test B" };
+  static const char *const name[4] = { "", "Test right", "Test left", "Test rotonde" };
   int way = test_way;
-  u->stage = AA_RUNNING; u->guiding = 1; u->leaving = 0; u->sign = way == 1 ? AA_SIGN_RIGHT : way == 2 ? AA_SIGN_LEFT : AA_SIGN_ROUND_RIGHT; u->exit = 0; u->exit_angle = way > 2 ? 270 : 0; u->picture = 0; u->distance_m = 100;
+  u->stage = AA_RUNNING; u->guiding = 1; u->leaving = 0; u->sign = way == 1 ? AA_SIGN_RIGHT : way == 2 ? AA_SIGN_LEFT : AA_SIGN_ROUND_RIGHT; u->exit = 0; u->exit_angle = way > 2 ? 270 : 0; u->distance_m = 100;
   fmt(u->lanes, sizeof u->lanes, "%s", way == 1 ? "4 1 F" : way == 2 ? "E 1 5" : "");      /* three lanes: to the left, straight on, to the right; the one to take is lit */
   fmt(u->distance, sizeof u->distance, "100 m"); fmt(u->turn, sizeof u->turn, "%s", name[way]);
   return 1;
@@ -644,7 +619,7 @@ static DWORD hud_thread(void *unused)
   static ui_state u;
   static char road[176];
   glyph g, was, ahead;                                 /* ahead: picture `top` was drawn before its turn, and has not been shown. symbol 0: there is none */
-  int active = 0, arrow = 0, had = -1, had_exit = 0, stays = 0, kept = 0, pending = 0, reap = 0, ending = 0, kind = -1, ready = 0, missing = 0, round_way = 0;      /* stays: only the lanes are others, and the arrow stays where it is. kept: how many pictures have been drawn since old ones were dropped. round_way: where the roundabout ahead is left, from its picture */
+  int active = 0, arrow = 0, had = -1, had_exit = 0, stays = 0, kept = 0, pending = 0, reap = 0, ending = 0, kind = -1, ready = 0, missing = 0;      /* stays: only the lanes are others, and the arrow stays where it is. kept: how many pictures have been drawn since old ones were dropped. round_way: where the roundabout ahead is left, from its picture */
   DWORD top = HUD_ROUTE + GetTickCount() / 1000, guide_at = 0, frame_at = 0, switch_at = 0, end_at = 0, good = 0, ran_at = 0;      /* top: the highest key so far. It starts above those of the runs before */
   (void)unused;
   memset(&was, 0, sizeof was); memset(&ahead, 0, sizeof ahead);
@@ -681,21 +656,11 @@ static DWORD hud_thread(void *unused)
     }
     if (deaf >= 5) { LOGE("[hud] DIMManager does not answer: given up, until the setting is chosen anew"); hold = 1; state = 2; return 0; }
 
-    if (u.sign != AA_SIGN_ROUND_LEFT && u.sign != AA_SIGN_ROUND_RIGHT) { round_way = 0; if (u.picture) picture_way((u32)u.picture, 0); }      /* kept beside the log all the same */
-    else if (!u.exit_angle) {                          /* once in it the arrow stays as it was */
-      int way = picture_way((u32)u.picture, u.sign == AA_SIGN_ROUND_LEFT);
-      if (!u.leaving) round_way = way;
-      u.exit_angle = round_way;
-    }
+    if (!test && !session_turn_ours()) card_look(&u, now);
     int turning = glyph_of(&g, u.sign, u.exit_angle, u.leaving), speed = car_speed_kmh();
-    if (test && test_way == 4) g.route = 12;
     if (turning && (g_set.hud_lanes || test)) lanes_of(&g, u.lanes);
     if (kept >= HUD_LANES_KEPT && turning && arrow && had > 0 && memcmp(&g, &was, sizeof g) && same_arrow(&g, &was)) { g = was; if (cm_lanes) cm_lanes = 2; }      /* lanes that change every second: none for a moment */
-    if (!turning && (u.sign == AA_SIGN_ROUND_LEFT || u.sign == AA_SIGN_ROUND_RIGHT)) {      /* the number alone gives no arrow: aaayd found that Waze's is not the exit, mib2h-cluster-map that it is. It is shown, so that a drive can tell */
-      char said[16] = "";
-      if (u.exit_said > 0) fmt(said, sizeof said, " %d", u.exit_said);
-      fmt(road, sizeof road, "Rotonde%s%s%s", said, u.turn[0] ? ", " : "", u.turn);
-    }
+    if (!turning && (u.sign == AA_SIGN_ROUND_LEFT || u.sign == AA_SIGN_ROUND_RIGHT)) fmt(road, sizeof road, "Rotonde%s%s", u.turn[0] ? ", " : "", u.turn);
     else if (u.exit > 0) fmt(road, sizeof road, "exit %d%s%s", u.exit, u.turn[0] ? ", " : "", u.turn); else fmt(road, sizeof road, "%s", u.turn);
 
     if (reap && now - switch_at >= HUD_REAP_MS) {
@@ -713,8 +678,8 @@ static DWORD hud_thread(void *unused)
     }
     if (good > 1 && (int)(now - good) > 8000) { good = 1; mark(0); }      /* it has been there for a while, and all goes on. `| 1` may put these a moment ahead of now: up to hud4 the mark went at once then */
 
-    if (had < 0 || turning != arrow || (turning && memcmp(&g, &was, sizeof g)) || u.exit_said != had_exit) {      /* another turn */
-      LOG("[hud] sign %d%s, exit %d, angle %d: symbol %u, route %u, lanes %u (%s); %d m, %d km/h%s", u.sign, u.leaving ? ", the way out" : "", u.exit_said, u.exit_angle, g.symbol, g.route, g.lanes, u.lanes, u.distance_m, speed, turning ? "" : ", no arrow");
+    if (had < 0 || turning != arrow || (turning && memcmp(&g, &was, sizeof g)) || u.exit != had_exit) {      /* another turn */
+      LOG("[hud] sign %d%s, exit %d, angle %d: symbol %u, route %u, lanes %u (%s); %d m, %d km/h%s", u.sign, u.leaving ? ", the way out" : "", u.exit, u.exit_angle, g.symbol, g.route, g.lanes, u.lanes, u.distance_m, speed, turning ? "" : ", no arrow");
       reap = 0;                                        /* what is shown may still need its picture; the next one drops them all */
       if (turning && ahead.symbol && !memcmp(&g, &ahead, sizeof g)) {      /* it is there already, or almost: guide_at is when it was asked for */
         LOG("[hud] picture %u was drawn ahead", top - HUD_ROUTE);
@@ -735,7 +700,7 @@ static DWORD hud_thread(void *unused)
         glyph out;
         if ((u.sign == AA_SIGN_ROUND_LEFT || u.sign == AA_SIGN_ROUND_RIGHT) && !ahead.symbol && glyph_of(&out, u.sign, 0, 1) && hud_guide(&out, top + 1)) { top++; kept++; ahead = out; guide_at = now; LOG("[hud] picture %u is being drawn ahead, for the way out", top - HUD_ROUTE); }
       }
-      had = 1; arrow = turning; was = g; had_exit = u.exit_said; frame_at = now;
+      had = 1; arrow = turning; was = g; had_exit = u.exit; frame_at = now;
       continue;
     }
 

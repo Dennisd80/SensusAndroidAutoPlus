@@ -4,15 +4,16 @@
 > **This is an unofficial fork of [aaayd/SensusAndroidAutoPlus](https://github.com/aaayd/SensusAndroidAutoPlus), and a trial version.** It is not made or supported by the makers of Android Auto+.
 > For normal use, take the original. Please do not report problems with this fork there.
 >
-> It is based on the 3.8.3 beta (commit [`4129878`](https://github.com/aaayd/SensusAndroidAutoPlus/commit/4129878)) and was made with an LLM too. Earlier builds (hud3 to hud5) were tried in one car, a Volvo V60 of 2020 with an IHU 3.2; so was the present one, hud6.
+> It is based on the 3.8.3 beta (commit [`4129878`](https://github.com/aaayd/SensusAndroidAutoPlus/commit/4129878)) and was made with an LLM too. Earlier builds (hud3 to hud6) were tried in one car, a Volvo V60 of 2020 with an IHU 3.2; the present one, hud7, has been tested on a PC only.
 >
-> **Known fault in hud6: leave *Waze exits* off** (as it comes). With it on, the arrow for a roundabout in Waze can be wrong: in the car it pointed right where the route went straight on.
+> **Privacy:** at a roundabout this trial build keeps a gray picture of the top of the live map, with the name of the street, beside its log and on a USB stick that is in the car. Look at them before you share your logs.
 
 What is different here:
 
-- **Head-up display:** the next turn is sent to the car's own `DIMManager.exe` over its message queue, after the work of [Elliot Nash (icanflyit)](https://github.com/elliotnash/SensusAndroidAutoPlus/tree/feat/hud), instead of by a library that is loaded into that program. With the lanes below the arrow, if the phone tells them, and, as a test that is off as it comes and **does not work right yet**, for Waze the direction of a roundabout read from the picture it sends.
+- **Head-up display:** the next turn is sent to the car's own `DIMManager.exe` over its message queue, after the work of [Elliot Nash (icanflyit)](https://github.com/elliotnash/SensusAndroidAutoPlus/tree/feat/hud), instead of by a library that is loaded into that program. With the lanes below the arrow, if the phone tells them. Waze does not tell the exit of a roundabout, so there is a word for it instead of an arrow.
 - **FM with the map:** when the car closes the app because the radio is chosen, a small second program (`behind/main.c`) takes over the phone and keeps the live map on the driver display. Opening the app again stops the radio.
-- **Logs**, and the pictures of turns that a navigation app sends, are also copied to a USB stick that is in the car.
+- **Music on the live map** can be switched while the phone is connected: the phone lays its map out anew at once, an idea from [mib2q-carplay](https://github.com/kamgurgul/mib2q-carplay).
+- **Logs**, and the pictures of the map named above, are also copied to a USB stick that is in the car.
 
 The rest of this page is that of the original.
 
@@ -57,6 +58,7 @@ A big thank you to **Joker**, for his IHU 3.0 and 3.1 implementation and for bri
 
 - [Android Auto+](https://github.com/aaayd/SensusAndroidAutoPlus) by aaayd and its contributors: the app itself, which this fork only changes in a few places
 - [Elliot Nash (icanflyit)](https://github.com/elliotnash): the way to the head-up display, from [their fork](https://github.com/elliotnash/SensusAndroidAutoPlus/tree/feat/hud) and [sensus-hud-research](https://github.com/elliotnash/sensus-hud-research)
+- [mib2q-carplay](https://github.com/kamgurgul/mib2q-carplay) by kamgurgul (GPL 3.0): the idea, and the proof in a car, that the phone can be told of other edges for its map while it runs (message 0x8009). No code of theirs
 - [SensusCarPlay](https://github.com/klusekP/SensusCarPlay-Source) by klusekP: showed in a car that a second program goes on when the unit ends the app, and how a car gives its sound
 - [OpenAuto Prodigy](https://github.com/mrmees/openauto-prodigy) and [open-android-auto](https://github.com/mrmees/open-android-auto) by mrmees, which this app is made after, and whose head unit certificate it reuses
 - [aasdk](https://github.com/opencardev/aasdk) and [openauto](https://github.com/opencardev/openauto) by opencardev

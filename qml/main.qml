@@ -69,10 +69,10 @@ Item {
         else { songNext = false; if (oldUnit) asking = 3; else mapsOn(); }
     }
     function pickSong(on) {
-        if (on && mapThere && map === 3) { if (songAlone) command(27, 0); command(26, 1); }      // at once, over the map's lower edge; from the next connection on the phone draws its map higher
+        if (on && mapThere && map === 3) { if (songAlone) command(27, 0); command(26, 1); }      // at once; the phone lays its map out anew, above the song
         else if (on && mapThere) { command(26, 1); command(12, 3); askAnew(); }      // the old still map: the live one takes its place
         else if (on) { songNext = true; if (oldUnit) asking = 3; else mapsOn(); }
-        else if (mapThere) command(26, 0);         // at once; the phone keeps the song's place free until the next connection
+        else if (mapThere) command(26, 0);         // at once, and the phone uses all of the map's place again
         else command(12, 0);                       // no more: the song taken away first would show the map for a moment
     }
     function mapsOn() {                            // the phone is told of the map at the start as well
@@ -104,7 +104,6 @@ Item {
     property int turnCard: 1                        // the next turn on the live map: 0 our card, 1 the one the phone draws itself
     property int mapZoom: 100                       // of the live map, in percent: more is nearer
     property int mapTouch: 0                        // 1: a test, the zoom is two buttons that send a pinch to the phone at once
-    property int oldTurns: 0                        // 1: a test, the phone tells its turns in the older messages
     property int hudGuidance: 0                     // 1: the next turn on the windscreen's head-up display, in a car that has one
     property int carPosition: 0                     // 1: the phone is offered the position from the car's own GPS; not on an IHU 3.0
     property int turnPictures: 1                    // 1: a roundabout is shown with the navigation app's own picture
@@ -390,9 +389,9 @@ Item {
                 }
                 Flip { objectName: "hudGuidance"; width: parent.width; height: 84; name: "Head-up display"; hint: "The next turn, in a car that has one"; now: plane.hudGuidance; onPicked: plane.command(29, value) }
                 Card {
-                    objectName: "hudTest"; visible: plane.hudGuidance === 1; width: parent.width; height: 80      // one row for both: there is no more room above the bar
-                    Press { anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter } width: (parent.width - 44) / 2; height: 60; label: "Test arrow, 30 s"; onHit: plane.command(32, 0) }
-                    Press { anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter } width: (parent.width - 44) / 2; height: 60; label: plane.oldTurns ? "Waze exits: on" : "Waze exits: off"; onHit: plane.command(33, 1 - plane.oldTurns) }
+                    objectName: "hudTest"; visible: plane.hudGuidance === 1; width: parent.width; height: 80
+                    Text { x: 24; height: parent.height; verticalAlignment: Text.AlignVCenter; text: "Test arrow (parked)"; color: plane.ink; font.pixelSize: 27 }
+                    Press { anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter } width: 270; height: 60; label: "Show for 30 s"; onHit: plane.command(32, 0) }
                 }
             }
         }

@@ -63,6 +63,7 @@ struct aa {
   int below, below_told, layout_trouble, theme_told, theme_trouble;   /* aa_layout */
   u32 video_at, sent_at, theme_at;                     /* when the picture started, when the last layout went, when one with another theme did */
   u32 layout_at;
+  u32 map_at; int map_edges;                           /* since when the driver display's map runs, 0: it does not; aa_map_edges: 1 told, 2 the phone has answered */
   char lanes[64];                                      /* as last told */
   int exit;                                            /* the same: of the roundabout ahead, 0: none */
   int exit_angle;                                      /* and the angle that came with it */
@@ -256,7 +257,7 @@ static int map_wide(const aa_config *c) { return c->map_pic_w ? c->map_pic_w : c
 static int map_high(const aa_config *c) { return c->map_pic_w ? c->map_pic_h : AA_MAP_H; }
 
 /* What of a picture is not to be used, in the newer way. A phone that finds this no longer looks at the two margins beside it, so they are in it again. */
-static void more_of_it(pbw *v, int margin_w, int margin_h, int edge_x, int edge_top, int edge_y, int ours, int theme)     /* ours: what the phone leaves out as we show it. 1 the clock, 5 the next turn */
+static void more_of_it(pbw *v, int field, int margin_w, int margin_h, int edge_x, int edge_top, int edge_y, int ours, int theme)     /* ours: what the phone leaves out as we show it. 1 the clock, 5 the next turn */
 {
   u8 a[80], b[24]; pbw all, side;
   pb_init(&all, a, sizeof a);
@@ -268,7 +269,13 @@ static void more_of_it(pbw *v, int margin_w, int margin_h, int edge_x, int edge_
   }
   if (theme >= 0) pb_int(&all, 4, theme);              /* 0 as the night sensor says, 1 light, 2 dark; -1: not named at all */
   if (ours) pb_int(&all, 5, ours);
-  pb_sub(v, 11, &all);
+  pb_sub(v, field, &all);
+}
+static void more_of_map(const aa_config *c, pbw *v, int field)      /* the same for the driver display's map: at the connection, and when its edges change */
+{
+  int cw = AA_MAP_W, ch = AA_MAP_H;
+  if (c->map_pic_w) aa_map_coded(c->map_pic_w, c->map_pic_h, &cw, &ch);
+  more_of_it(v, field, cw - map_wide(c), c->map_pic_w ? ch - c->map_pic_h : 0, c->map_edge_x, c->map_edge_top, c->map_edge_y, 5, c->map_theme ? c->map_theme : -1);      /* the turns are shown by us: the phone need not draw them on it */
 }
 
 static int theme(aa *s) { return (s->conf.ui_theme == 1 || s->conf.ui_theme == 2) && s->conf.protocol >= 43 ? s->night ? 2 : 1 : 0; }
@@ -291,7 +298,7 @@ static void send_services(aa *s)
   pb_int(&v, 9, c->dpi);
   pb_int(&v, 10, 3);                                   /* H.264, for phones that look here */
   s->theme_told = theme(s);
-  if (c->protocol >= 43 && (c->hide_clock || c->ui_theme)) more_of_it(&v, c->margin_w, c->margin_h, 0, 0, 0, c->hide_clock ? 1 : 0, themed(s) ? s->theme_told : -1);      /* its bars light or dark: seen in a car, a phone told day drew its map light and its bars dark */
+  if (c->protocol >= 43 && (c->hide_clock || c->ui_theme)) more_of_it(&v, 11, c->margin_w, c->margin_h, 0, 0, 0, c->hide_clock ? 1 : 0, themed(s) ? s->theme_told : -1);      /* its bars light or dark: seen in a car, a phone told day drew its map light and its bars dark */
       /* from 4.3 on the clock is left out for this, and no longer for field 13 below */
   pb_init(&w, b, sizeof b);
   pb_int(&w, 1, 3);                                    /* H.264 */
@@ -310,7 +317,7 @@ static void send_services(aa *s)
     pb_int(&v, 5, c->map_dpi);
     if (c->map_beside) { pb_int(&v, 7, 800); pb_int(&v, 9, c->map_dpi); } else pb_int(&v, 8, 10000);
     pb_int(&v, 10, 3);
-    more_of_it(&v, beside, above, c->map_edge_x, c->map_edge_top, c->map_edge_y, 5, c->map_theme ? c->map_theme : -1);      /* the turns are shown by us: the phone need not draw them on it */
+    more_of_map(c, &v, 11);
     pb_init(&w, b, sizeof b);
     pb_int(&w, 1, 3);
     pb_sub(&w, 4, &v);
@@ -551,6 +558,23 @@ static void map_focus(aa *s)
 }
 void aa_map(aa *s, int on) { s->map_on = on; if (live(s)) map_focus(s); }
 void aa_map_again(aa *s) { if (!live(s) || !s->map_on) return; s->map_on = 0; map_focus(s); s->map_on = 1; map_focus(s); }
+/* Other edges for a map that runs: the song below it comes or goes. The same message as for the big picture, on the map's channel. mib2q-carplay (kamgurgul) sends it in a
+ * car when the driver display changes its view, and found that all else in it has to be as it was at the connection: another theme, and the phone breaks off two seconds
+ * later. The phone answers with what it uses now, as it does for the big picture. */
+int aa_map_edges(aa *s, int x, int top, int y)         /* 1: told, 0: not now */
+{
+  u8 b[100]; pbw w;
+  u32 now = s->host.ms(s->host.ctx);
+  if (!live(s) || !s->map_at || now - s->map_at < 3000) return 0;
+  s->conf.map_edge_x = x; s->conf.map_edge_top = top; s->conf.map_edge_y = y;
+  pb_init(&w, b, sizeof b);
+  more_of_map(&s->conf, &w, 1);
+  s->map_edges = 1;
+  send_pb(s, CH_MAP, S_LAYOUT, &w);
+  say(s, AA_INFO, "[aa] other edges for the map: %d at each side, %d above, %d below", x, top, y);
+  return 1;
+}
+int aa_map_edges_taken(const aa *s) { return s->map_edges == 2; }
 void aa_map_done(aa *s, int frames) { if (live(s) && s->ch[CH_MAP].open && frames > 0) ack(s, CH_MAP, frames); }
 
 static u32 time_ms(const u8 *p)                        /* microseconds, 8 bytes -> ms, without a 64-bit division */
@@ -601,13 +625,13 @@ static void on_stream(aa *s, int ch, int id, const u8 *p, u32 n)
     s->session[ch] = (int)pb_get(p, n, 1, 0);
     say(s, AA_INFO, "[aa] %s: start, session %d, setting %d", channel_name[ch], s->session[ch], (int)pb_get(p, n, 2, 0));
     if (ch == CH_VIDEO) { s->video_started = 1; s->video_at = s->host.ms(s->host.ctx); event(s, AA_EV_VIDEO, 1, 0, 0); send_layout(s); }
-    else if (ch == CH_MAP) event(s, AA_EV_MAP, 1, 0, 0);
+    else if (ch == CH_MAP) { s->map_at = s->host.ms(s->host.ctx) | 1; event(s, AA_EV_MAP, 1, 0, 0); }
     else if (stream >= 0 && stream < AA_STREAMS) event(s, AA_EV_AUDIO, stream, 1, 0);
     return;
   case S_STOP:
     say(s, AA_INFO, "[aa] %s: stop", channel_name[ch]);
     if (ch == CH_VIDEO) { s->video_started = 0; event(s, AA_EV_VIDEO, 0, 0, 0); }
-    else if (ch == CH_MAP) event(s, AA_EV_MAP, 0, 0, 0);
+    else if (ch == CH_MAP) { s->map_at = 0; event(s, AA_EV_MAP, 0, 0, 0); }
     else if (stream >= 0 && stream < AA_STREAMS) event(s, AA_EV_AUDIO, stream, 0, 0);
     return;
   case S_ACK: if (ch == CH_MIC) { s->mic_acked = 1; int k = (int)pb_get(p, n, 2, 1); s->mic_unacked = s->mic_unacked > k ? s->mic_unacked - k : 0; } return;
@@ -631,6 +655,7 @@ static void on_stream(aa *s, int ch, int id, const u8 *p, u32 n)
     send_video_focus(s, 0);
     return;
   }
+  case S_LAYOUT_PHONE: if (ch == CH_MAP && s->map_edges == 1) s->map_edges = 2; return;
   case S_THEME: if (ch == CH_VIDEO || ch == CH_MAP) send_int(s, ch, F_CRYPT, S_THEME_ANSWER, 1, 1); return;     /* its colours: taken note of */
   }
 }
@@ -968,7 +993,7 @@ void aa_start(aa *s, const aa_config *c)
   s->conf = *c;
   s->have = 0; s->tls_on = 0; s->plain_done = 0; s->greeted_again = 0; s->talking = 0; s->voice_try = 0; s->ping_open = 0; s->first = s->last = 0;
   s->kinds = 0;
-  s->map_on = 1; s->map_set = 0; s->map_told = -1;
+  s->map_on = 1; s->map_set = 0; s->map_told = -1; s->map_at = 0; s->map_edges = 0;
   s->below = s->below_told = 0; s->layout_at = 0; s->theme_at = s->sent_at = s->video_at = 0;
   s->video_started = -1; s->mic_open = 0; s->want_driving = s->want_night = s->want_location = s->placed = 0; s->location = c->location; s->focus_wanted = 0; s->mic_window = 2; s->lanes[0] = 0; s->exit = s->exit_angle = 0;
   for (int i = 0; i < CHANNELS; i++) { s->ch[i].n = 0; s->ch[i].open = s->ch[i].busy = 0; s->session[i] = 0; s->told[i] = 0; }

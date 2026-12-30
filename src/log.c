@@ -9,6 +9,7 @@
 #define ROOM (512 * 1024u)
 #define FILE_MOST (6u * 1024 * 1024)                   /* then only what matters, and nothing after twice that */
 #define RUNS 12
+#define CARDS 20                                       /* pictures of one run, 160 KB each; those of the last three runs are there */
 #define SAMPLE_MOST (1024u * 1024)
 const wchar_t *g_data;
 const wchar_t *g_app;
@@ -215,26 +216,28 @@ void log_sample(const u8 *p, u32 n)
   if (sampled > SAMPLE_MOST) { CloseHandle(sample); LOG("[frame] the first %u bytes of the pictures are kept in %S", sampled, sample_file); }
 }
 
-/* a navigation app's picture of a turn: an arrow, with no name or place in it. It goes to the stick with the logs, as its name begins as theirs does */
-void log_picture(const u8 *p, u32 n, u32 sum)
+/* a picture beside the log, 8 bits of gray in a BMP. It goes to the stick with the log, whose number it has; it is not in the folder that all apps share, as it names a street */
+int log_card(const u8 *gray, int w, int h)
 {
-  WIN32_FIND_DATAW r;
-  wchar_t w[340];
+  static int no;
+  wchar_t name[340];
+  u32 row = ((u32)w + 3) & ~3u, size = 1078 + row * (u32)h;
   DWORD put = 0;
-  int count = 0;
-  if (!started) return;
-  wsprintfW(w, L"%s", pattern);                        /* ...\view-* */
-  wsprintfW(w + ihu_wcslen(w) - 1, L"turn-*");
-  HANDLE h = FindFirstFileW(w, &r);
-  if (h != INVALID_HANDLE_VALUE) { do count++; while (FindNextFileW(h, &r)); FindClose(h); }
-  if (count >= 40) return;
-  wsprintfW(w + ihu_wcslen(w) - 1, L"%08x.png", sum);
-  if (ihu_file_exists(w)) return;
-  h = CreateFileW(w, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
-  if (h == INVALID_HANDLE_VALUE) return;
-  WriteFile(h, p, n, &put, 0);
-  CloseHandle(h);
-  LOG("[log] a picture of a turn is kept beside the log: %08x, %u bytes", sum, put);
+  if (!started || no >= CARDS) return 0;
+  u8 *b = ihu_alloc(size);
+  if (!b) return 0;
+  memset(b, 0, size);
+  const u32 head[] = { size, 0, 1078, 40, (u32)w, (u32)h, 1 | 8 << 16, 0, row * (u32)h, 2835, 2835, 256, 0 };
+  b[0] = 'B'; b[1] = 'M';
+  memcpy(b + 2, head, sizeof head);
+  for (int i = 0; i < 256; i++) b[54 + i * 4] = b[55 + i * 4] = b[56 + i * 4] = (u8)i;
+  for (int r = 0; r < h; r++) memcpy(b + 1078 + (u32)(h - 1 - r) * row, gray + r * w, (u32)w);
+  wsprintfW(name, L"%s", file);                        /* ...\view-0007.log */
+  wsprintfW(name + ihu_wcslen(name) - 4, L"-card-%02d.bmp", no + 1);
+  HANDLE f = CreateFileW(name, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+  if (f != INVALID_HANDLE_VALUE) { WriteFile(f, b, size, &put, 0); CloseHandle(f); }
+  ihu_free(b);
+  return put == size ? ++no : 0;
 }
 
 typedef struct { void *base, *first; u32 first_protect, size, state, protect, type; } vmem_info;
@@ -323,7 +326,7 @@ void log_start(const wchar_t *program)
     do {
       int n = number_of(r.cFileName);
       if (n > last) last = n;
-      if (pass && n >= 0 && n <= last - RUNS) { wsprintfW(file, L"%s\\%s", dir, r.cFileName); DeleteFileW(file); }
+      if (pass && n >= 0 && n <= last - (r.cFileName[stem + 4] == '-' ? 2 : RUNS)) { wsprintfW(file, L"%s\\%s", dir, r.cFileName); DeleteFileW(file); }
     } while (FindNextFileW(h, &r));
     FindClose(h);
   }

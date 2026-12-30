@@ -19,7 +19,7 @@ void log_line(int level, const char *f, ...);          /* AA_ERROR, AA_INFO, AA_
 #define LOGD(...) log_line(AA_DETAIL, __VA_ARGS__)
 int log_tail(char *out, int cap, int lines);           /* the last lines that matter, for the screen */
 extern volatile unsigned log_count;                    /* grows with each of them */
-void log_picture(const u8 *p, u32 n, u32 sum);         /* a picture of a turn as a file beside the log, once, for looking at it on a PC */
+int  log_card(const u8 *gray, int w, int h);           /* a picture as a file beside the log, for looking at it on a PC: its number, 0: not kept. It names a street, so it never goes to the folder that all apps share */
 void log_sample(const u8 *p, u32 n);                   /* the first megabytes of the pictures' stream, as a file beside the log */
 extern const wchar_t *g_data;                          /* "...\0x000000DA\data\" */
 extern const wchar_t *g_app;                           /* "...\0x000000DA\app\": where the app and its built-in certificate sit */
@@ -81,7 +81,6 @@ typedef struct {
   int hud_guidance;                                    /* 1: the next turn on the head-up display and in the driver display's own place for it (hud.c), in a car that has a head-up display. Off as it comes */
   int car_position;                                    /* 1: the phone is offered the position from the car's own GPS (an IHU 3.2). 0, as it comes: the phone uses its own */
   int live_touch;                                      /* 1: a test. The phone is told that the driver display takes fingers, and Map zoom on the settings page sends a pinch. settings.txt only */
-  int old_turns;                                       /* 1: a test. The phone is asked for version 1.5 instead of 1.6, and tells its turns in the older messages: in those, it is said, Waze names the exit of a roundabout */
   int hud_lanes;                                       /* 1, as it comes: with hud_guidance, the lanes too, below the arrow on the head-up display. settings.txt only */
 } settings;
 extern settings g_set;
@@ -176,7 +175,7 @@ void session_screen(int ours);                         /* the picture can be see
 void session_part(int part);                           /* how much of its height, from the top, in 1/10000: the small view is wide, and the phone is asked to fit into it */
 
 enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
-typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, leaving /* 1: the turn is the way out of the roundabout one is in */, playing, exit, exit_angle, picture /* the number of the navigation app's own picture of this turn, see hud_turn_picture; 0: none */, exit_said /* the number of the exit, also when it came without an angle */, distance_m;      /* exit: of the roundabout, 0: none. exit_angle: the angle its exit is drawn at, 1..360, the phone's; 0: it gave none, and then no exit is named or drawn. distance_m: metres to the turn, -1: not known */
+typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, leaving /* 1: the turn is the way out of the roundabout one is in */, playing, exit, exit_angle, distance_m;      /* exit: of the roundabout, 0: none. exit_angle: the angle its exit is drawn at, 1..360, the phone's; 0: it gave none, and then no exit is named or drawn. distance_m: metres to the turn, -1: not known */
                  char head[80], detail[260], turn[170], distance[60], title[170], artist[170], album[170], phone[120], lanes[64]; } ui_state;
 void session_ui(ui_state *u);
 void ui_far(char *to, int cap, const ui_state *u);     /* how far, and the exit of a roundabout: "350 m, exit 2" */
@@ -255,6 +254,8 @@ void map_start(int start);
 void map_push(const u8 *p, u32 n, int config);
 int map_shown(void);
 int map_take(u8 *to);                                  /* 1: a new one, MAP_BYTES */
+void map_top_ask(void);                                /* the upper part of the next live picture is wanted */
+u8  *map_top_take(int *w, int *h);                     /* only its brightness, a byte a point: the caller's to free. 0: not there (yet) */
 void map_end(void);                                    /* the app closes */
 
 /* ---- plane.c: the live map, on the driver display itself. All on map.c's thread, on an IHU 3.0 cluster.c's, but for the first two. ---- */
@@ -291,7 +292,6 @@ void hud_dare(void);
 void hud_start(void);                                  /* if the setting asks for it; once */
 void hud_test(void);                                   /* an arrow for 30 s, for a car that stands */
 void hud_end(void);
-u32  hud_turn_picture(const u8 *p, u32 n);             /* the navigation app's own picture of the next turn, before the turn itself: the way out of a roundabout is read from it. Its number, 0: none */
 void hud_clear(void);                                  /* for the stand-in: takes away what the app left there */
 int  car_speed_kmh(void);                              /* -1: not known */
 

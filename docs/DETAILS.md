@@ -78,7 +78,7 @@ it changes at once.
 The app hands four lines and a picture to the car through the call meant for that, `RequestSetNowPlayingInfo`. The car picks what to show by the source of the
 sound, so with the radio on it probably shows the radio. An **8-inch driver display** shows the text only: there the car leaves out the picture of every app. An IHU 3.0 takes the lines but no picture. In the log, lines with `[dim]` say what was given, whether the car took it, and whose sound it was.
 
-*Settings* has a page for each display. On that of the driver display, *Map* is the turns and the live map (`driver_display = 2`, `driver_display_map = 3`), and *Music* the song: below the map, with the map kept 96 points off the gauges at each side, or, with the map off, alone in the middle (`song_alone = 1`; the phone goes on drawing its map, which is painted over). The song is on light or dark as the theme is. With both off the display is the car's. How large the live map is and how roundabouts are drawn is under *Advanced*. On an IHU 3.1 or 3.2 it is on from the start, on a 3.0 off, where it warns first that the hardware is weak for it. What was saved before stays as it was. The still map below is only in the settings file.
+*Settings* has a page for each display. On that of the driver display, *Map* is the turns and the live map (`driver_display = 2`, `driver_display_map = 3`), and *Music* the song: below the map, with the map kept 96 points off the gauges at each side (switched on or off while a phone is connected, the phone is told at once and lays its map out anew; one that does not answer to that is connected anew by the app), or, with the map off, alone in the middle (`song_alone = 1`; the phone goes on drawing its map, which is painted over). The song is on light or dark as the theme is. With both off the display is the car's. How large the live map is and how roundabouts are drawn is under *Advanced*. On an IHU 3.1 or 3.2 it is on from the start, on a 3.0 off, where it warns first that the hardware is weak for it. What was saved before stays as it was. The still map below is only in the settings file.
 
 **The still map** (`driver_display_map` 1 or 2): a small map from the phone takes the place of the cover, as a still every 2.5 seconds. 1: only while the phone does not guide, then the turn's sign is there as before. 2: also during a route, instead of the sign; the turn stays there in words. It is no moving map:
 the car shrinks every picture there to 100 x 100 points and takes them one by one. Android Auto has a second, small screen for driver displays, and the app offers the phone that
@@ -134,14 +134,14 @@ and in the driver display's own guidance: the arrow, the lanes, the distance and
 The original loads a small library into `DIMManager.exe` for this. Here nothing is loaded into it: the app writes to the message queue over which the car's own software asks for turns. That way, its messages and the order in which arrows change were found by
 Elliot Nash (icanflyit): [feat/hud](https://github.com/elliotnash/SensusAndroidAutoPlus/tree/feat/hud), [sensus-hud-research](https://github.com/elliotnash/sensus-hud-research). What was changed after that is told at the top of `src/hud.c`.
 
-**How far it has been tried:** builds hud3 and hud4 showed turns of Google Maps and Waze on the head-up display of one car, a Volvo V60 of 2020 with an IHU 3.2. Of the present build, hud6, the test arrows were seen there with the car standing still: the lanes are below the arrow, and the arrow of a roundabout points the right way in the scale that the code uses (*Test A*, 30 degrees a step; *Test B*, 22.5, does not). On the road the lanes and the roundabouts of Google Maps were right. **The roundabouts of Waze were not, with *Waze exits* on:** the arrow pointed right where the route went straight on. Another software version may behave differently.
+**How far it has been tried:** in one car, a Volvo V60 of 2020 with an IHU 3.2. With hud3 to hud6 turns of Google Maps and Waze were on its head-up display, and with hud6 the lanes and the roundabouts of Google Maps were right. The present build, hud7, has been tested on a PC only. Another software version may behave differently.
 
 - The car is first asked for its head-up display. Without one, nothing is touched.
 - If the unit or the app stops before something has been shown for some seconds, the file `hudqueue.try` stays in the data folder, and the next run leaves the head-up display alone until the setting is chosen anew.
 - Google Maps gives the exit of a roundabout, so that has an arrow. Waze only says that a roundabout comes: then there is a word, and the arrow to the side when it is time to leave it.
-- *Waze exits* (`old_turns = 1`, off as it comes) is a test, and **in hud6 it can show a wrong arrow: leave it off**. The phone is asked for the older messages. In a car Waze gave no number of the exit in them either, but a picture of its own, and `core/turnpic.c` reads the direction from that. It counts from the next connection.
+- To find out whether the way out can be read from what Waze draws on the live map, the top 200 rows of that map are kept at a roundabout as a gray picture, `view-NNNN-card-NN.bmp`. **They show the name of a street.** Nothing on the displays is made from them.
 - The lanes are below the arrow if the phone tells them; `hud_lanes = 0` leaves them out.
-- *Test arrow, 30 s* shows an arrow in a car that stands.
+- *Test arrow (parked)* shows an arrow for 30 s in a car that stands: right, left and a roundabout, in turn.
 
 While the car's own navigation guides too, both write to the same place, so use one of them. In the [log](#logs) look for `[hud]`.
 
@@ -179,8 +179,8 @@ phone the app cannot find on its own — not the network's gateway, not a usual 
 `hide_clock` 0/1, `right_hand_drive` 0/1, `bluetooth_address`, `keep_pictures` 0/1, `full_screen` 0/1, `small_layout` 0/1 (0: the phone is not asked to fit into the small view)
 
 ## Logs
-`\HDD3\homebrew\logs\AAProdigy\view.log`, the folder all homebrew apps share. **In this fork the logs are also copied to a USB stick** that is in the car, into the folder `AAProdigy`, and with them up to 40 pictures of turns that a navigation app sent (`turn-*.png`: an arrow, no name or place). The service writes a few lines per drive to
-`view-service.log` in the app's own folder. No names, numbers, titles, streets, addresses or positions are in them.
+`\HDD3\homebrew\logs\AAProdigy\view.log`, the folder all homebrew apps share. **In this fork the logs are also copied to a USB stick** that is in the car, into the folder `AAProdigy`, and with them the [pictures of the live map at roundabouts](#the-head-up-display). The service writes a few lines per drive to
+`view-service.log` in the app's own folder. No names, numbers, titles, streets, addresses or positions are in the logs themselves, but **the pictures beside them show the name of a street**.
 
 For a connection that breaks off: `[link]` tells every five seconds how the cable is doing, and every second how a phone that has gone quiet looks to the car's driver; `[box]` lists the last 96
 transfers before the end (time, size and first bytes, which are encrypted); `[aa] at the end` says when each kind of message was last seen; `[car] processors busy` how busy the unit is.

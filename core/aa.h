@@ -121,6 +121,8 @@ void aa_video_done(aa *s, int frames);                 /* so many have been deco
 void aa_map(aa *s, int on);                            /* 0: the phone stops drawing it; it is on after aa_start */
 void aa_map_again(aa *s);                              /* asks for a whole picture */
 void aa_map_done(aa *s, int frames);
+int aa_map_edges(aa *s, int x, int top, int y);        /* map_edge_x, _top and _y anew, in a map that has run for a while: 1 the phone is told, 0 not now */
+int aa_map_edges_taken(const aa *s);                   /* 1: and it has answered */
 void aa_audio_focus(aa *s, int state, int by_itself);  /* AA_FOCUS_..., by_itself: not the answer to a wish of the phone */
 void aa_driving(aa *s, int bits);
 void aa_night(aa *s, int night);
