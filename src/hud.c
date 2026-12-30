@@ -518,6 +518,7 @@ static void lanes_of(glyph *g, const char *s)
 
 /* ---- the mark, as in guide.c ---- */
 static volatile int hold, closing, state;              /* state 0: not begun, 1: the thread runs, 2: it has given up in this run */
+static volatile int kind_told = -1, absent;            /* for hud_trouble: what the car says it has, -1: not asked yet; its queue was not there when it was looked for last */
 static volatile int on_show;                           /* something of ours may be on the displays */
 static void marker(wchar_t *w) { wsprintfW(w, L"%shudqueue.try", g_data); }
 static void mark(int on)
@@ -575,6 +576,16 @@ static int fitted(void)                                /* 2, 4 and 5 are head-up
   if (!make || !asks || !drop) return 0;
   make(room); int k = asks(room) & 0xFF; drop(room);
   return k;
+}
+
+int hud_on_show(void) { return on_show && state == 1 && g_set.hud_guidance; }      /* given up: what the car shows may be old */
+int hud_trouble(void)
+{
+  if (!g_set.hud_guidance) return HUD_FINE;
+  if (state == 2) return HUD_DEAF;
+  if (hold) return HUD_HELD;
+  if (kind_told >= 0 && kind_told != 2 && kind_told != 4 && kind_told != 5) return HUD_NONE;
+  return absent ? HUD_ABSENT : HUD_FINE;
 }
 
 static void showing(int on) { behind_area *a = behind_shared(); on_show = on; if (a) a->hud = (u32)on; }
@@ -647,10 +658,11 @@ static DWORD hud_thread(void *unused)
     if (!ready) {
       if (i % 7) continue;
       int k = fitted();
-      hud_kind = k;
+      hud_kind = kind_told = k;
       if (k != kind) { kind = k; LOG("[hud] the car says head-up display %d%s", k, k == 2 || k == 4 || k == 5 ? "" : ": it has none, and nothing is touched"); }
       if (k != 2 && k != 4 && k != 5) continue;
-      if (!hud_open()) { if (!missing++) LOG("[hud] the car's queue for turns is not there (yet)"); continue; }
+      absent = !hud_open();
+      if (absent) { if (!missing++) LOG("[hud] the car's queue for turns is not there (yet)"); continue; }
       ready = 1;
       mark(1);
     }

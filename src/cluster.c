@@ -79,11 +79,11 @@ void cluster_push(const u8 *p, u32 n, u32 ts, int is_config)
 int cluster_turn(void)                                 /* our own sign, when the phone has been told to leave its card out */
 {
   static ui_state u;
-  static int told, played;
+  static int told, played, arrives;
   static u32 art[SONG_ART * SONG_ART], number;
   session_ui(&u);
   char far[80] = "";
-  int alone = g_set.song_alone && g_set.map_song, on = u.guiding && session_turn_ours() && !alone;
+  int alone = g_set.song_alone && g_set.map_song, on = u.guiding && session_turn_ours() && !alone && !(g_set.map_card == 2 && hud_on_show());      /* "Car's": the car shows the turn below the map, and once is enough. Ours is there while it does not */
   strip_alone(alone);
   if (on) ui_far(far, sizeof far, &u);
   int w = strip_set(on ? u.sign : 0, on ? car_sign(u.sign) : 0, on ? u.exit_angle : 0, far, on ? u.turn : "", on ? u.lanes : "", g_set.card_transparency);
@@ -91,9 +91,11 @@ int cluster_turn(void)                                 /* our own sign, when the
   int song = g_set.map_song && (alone || session_song_fits());
   strip_light(session_map_light());
   if (song) number = dim_art(art, number);
-  int plays = strip_song(song ? u.title : "", song ? u.artist : "", number ? art : 0, number);
+  const char *when = u.guiding && g_set.arrival ? u.arrival : "";
+  int plays = strip_song(song ? u.title : "", song ? u.artist : "", when, number ? art : 0, number), there = strip_when(plays ? "" : when) || (plays && when[0]);
+  if (there != arrives) { arrives = there; LOG("[cluster] the arrival is %s", there ? "shown" : "taken away"); }
   if (plays != played) { played = plays; LOG("[cluster] the song is %s", !plays ? "taken away" : alone ? "there without the map" : "below the map"); }
-  return w || plays || alone;
+  return w || plays || alone || there;
 }
 static volatile int decoding, showing, tried;          /* what is open, set by the thread only. tried: the display was asked for */
 static int shared;                                     /* memory of its own does not work here: the map goes into the car's two buffers */

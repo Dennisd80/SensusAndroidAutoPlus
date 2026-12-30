@@ -11,6 +11,8 @@
 
 enum { BACK = 0x1A2444, INK = 0xFFFFFF, SOFT = 0xB8C0D0, DARK = 0x06080E, PAPER = 0xF1F3F6, PRINT = 0x14181E, FAINT = 0x4A515C, EDGE = 18, ROUND = 16 };
 static u32 turn_dot[STRIP_H][STRIP_W], song_dot[SONG_H][STRIP_W];      /* colour, and in the top byte how much of it covers the map */
+static u32 when_dot[WHEN_H][STRIP_W];                   /* its first `when_w` columns are used */
+static int when_w;
 static u32 (*dot)[STRIP_W] = turn_dot;                 /* the one that is written on */
 static int high = STRIP_H, there, plays, turn_waits, song_waits;      /* waits: the unit has yet to draw a line of it */
 typedef struct { const letter *l; int n, high; const u8 *shade; int size, stands; } font;      /* the last two as in tools/make-letters.py */
@@ -188,30 +190,63 @@ static u32 look;                                       /* counts how often what 
 static int light;
 void strip_light(int on) { if (light != on) song_waits = 1; light = on; }      /* written anew in the other colours */
 
-int strip_song(const char *title, const char *artist, const u32 *art, u32 number)
+static int alone;
+
+/* The phone writes both as people read them there, and a narrow space may stand before "PM". Writing that letters.h lacks is not shown at all: it is only a time */
+static void spaces(char *t) { char *o = t; for (; *t; t++) if (t[0] == (char)0xE2 && t[1] == (char)0x80 && t[2] == (char)0xAF) { *o++ = ' '; t += 2; } else *o++ = *t; *o = 0; }
+int strip_when(const char *arrival)
 {
-  static char t[170], a[170];
+  static char was[64];
+  static int was_light = -1;
+  if (str_eq(was, arrival) && light == was_light) return when_w != 0;
+  fmt(was, sizeof was, "%s", arrival); was_light = light;
+  when_w = 0;
+  char at[64], *far = 0;
+  fmt(at, sizeof at, "%s", arrival); spaces(at);
+  if (!at[0] || !ours(&road_font, at)) return 0;
+  for (char *c = at; *c; c++) if (c[0] == ' ' && c[1] == (char)0xC2 && c[2] == (char)0xB7 && c[3] == ' ') { *c = 0; far = c + 4; break; }
+  int w = length(&road_font, at), w2 = far ? length(&road_font, far) : 0, tall = far ? WHEN_H : SMALL_H + 6;
+  w = (w > w2 ? w : w2) + 28;
+  if (w > WHEN_W) w = WHEN_W;
+  dot = when_dot; high = WHEN_H;
+  for (int j = 0; j < WHEN_H; j++) for (int i = 0; i < w; i++) {
+    int k = j - (WHEN_H - tall), cx = i < ROUND ? ROUND - i : i >= w - ROUND ? i - (w - ROUND - 1) : 0, cy = k < ROUND ? ROUND - k : k >= tall - ROUND ? k - (tall - ROUND - 1) : 0;
+    dot[j][i] = (k < 0 || (cx && cy && cx * cx + cy * cy > ROUND * ROUND) ? 0 : 0xD8000000u) | (light ? PAPER : DARK);
+  }
+  print(&road_font, at, 14, WHEN_H - tall + 3, w - 10, light ? PRINT : INK);
+  if (far) print(&road_font, far, 14, WHEN_H - SMALL_H - 3, w - 10, light ? FAINT : SOFT);
+  when_w = w;
+  return 1;
+}
+
+int strip_song(const char *title, const char *artist, const char *arrival, const u32 *art, u32 number)
+{
+  static char t[170], a[170], e[64];
   static u32 was;
+  static int was_alone;
   if (!art) number = 0;
-  if (!song_waits && number == was && str_eq(t, title) && str_eq(a, artist)) return plays;
+  if (!song_waits && number == was && str_eq(t, title) && str_eq(a, artist) && str_eq(e, arrival) && alone == was_alone) return plays;
   was = number; look++;
-  fmt(t, sizeof t, "%s", title); fmt(a, sizeof a, "%s", artist);
-  plays = t[0] || a[0];
+  fmt(t, sizeof t, "%s", title); fmt(a, sizeof a, "%s", artist); fmt(e, sizeof e, "%s", arrival); was_alone = alone;
+  char at[64];
+  fmt(at, sizeof at, "%s", e); spaces(at);
+  if (!ours(&road_font, at)) at[0] = 0;
+  plays = t[0] || a[0] || (at[0] && alone);
   song_waits = 0;
   if (!plays) return 0;
   dot = song_dot; high = SONG_H;
   for (int j = 0; j < SONG_H; j++) for (int i = 0; i < STRIP_W; i++) dot[j][i] = 0xFF000000u | (light ? PAPER : DARK);
-  int x = SONG_IN, y = (SONG_H - SMALL_H - (t[0] && a[0] ? 38 : 0)) / 2;
+  int lines = (t[0] != 0) + (a[0] != 0) + (at[0] != 0), step = lines > 2 ? 30 : 38, x = SONG_IN, y = lines > 2 && !alone ? 2 : (SONG_H - SMALL_H - (lines - 1) * step) / 2;      /* three end at row 368: from 374 on the car's own line for the next turn may cover them, see strip.h */
   if (number) {
     for (int j = 0; j < SONG_ART; j++) for (int i = 0; i < SONG_ART; i++) dot[(SONG_H - SONG_ART) / 2 + j][SONG_IN + i] = 0xFF000000u | (art[j * SONG_ART + i] & 0xFFFFFF);
     x += SONG_ART + 14;
   }
-  if (t[0]) { song_waits |= write_line(2, &road_font, t, x, y, STRIP_W - SONG_IN, light ? PRINT : INK, 0); y += 38; }
-  if (a[0]) song_waits |= write_line(3, &road_font, a, x, y, STRIP_W - SONG_IN, light ? FAINT : SOFT, 0);
+  if (t[0]) { song_waits |= write_line(2, &road_font, t, x, y, STRIP_W - SONG_IN, light ? PRINT : INK, 0); y += step; }
+  if (a[0]) song_waits |= write_line(3, &road_font, a, x, y, STRIP_W - SONG_IN, light ? FAINT : SOFT, 0), y += step;
+  if (at[0]) print(&road_font, at, x, y, STRIP_W - SONG_IN, light ? PRINT : INK);
   return 1;
 }
 
-static int alone;
 void strip_alone(int on) { if (alone != on) look++; alone = on; }
 int strip_solid(int y) { return alone || (plays && y >= SONG_Y); }
 u32 strip_look(void) { return look + 1; }                /* never 0 */
@@ -220,6 +255,14 @@ void strip_row(int y, u32 *line, int from, int to)
 {
   int at = alone ? ALONE_Y : SONG_Y, below = strip_solid(y);      /* there the map ends */
   if (below) for (int x = from; x < to; x++) line[x] = 0xFF000000u | (light ? PAPER : DARK);
+  if (!below && when_w && y >= WHEN_Y && y < WHEN_Y + WHEN_H) {
+    const u32 *s = when_dot[y - WHEN_Y];
+    for (int i = 0, x = WHEN_X; i < when_w; i++, x++) {
+      u32 a = s[i] >> 24;
+      if (a && x >= from && x < to) line[x] = 0xFF000000u | mix(line[x] & 0xFFFFFF, s[i] & 0xFFFFFF, a + (a >> 7));
+    }
+    return;
+  }
   if (below ? !plays || y < at || y >= at + SONG_H : !there || y < STRIP_Y || y >= STRIP_Y + STRIP_H) return;
   const u32 *s = below ? song_dot[y - at] : turn_dot[y - STRIP_Y];
   for (int i = 0, x = STRIP_X; i < STRIP_W; i++, x++) {

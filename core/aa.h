@@ -28,9 +28,10 @@ enum aa_event {
   AA_EV_LANES,                                         /* text: the lanes before the next turn, from the left, a space between them. Of a lane each arrow, 1 to 9 (LaneShape:
                                                           straight, then left and right of slight, normal, sharp, U-turn; 0 unknown), and 'A' + this if it is one to take: "4 B1 B".
                                                           "": none. Only when it changes; an AA_EV_TURN with b 0 ends them too. */
-  AA_EV_EXIT                                           /* a: the next turn is a roundabout that is left at this exit, 0: it is not, or the phone does not say. b: the angle the phone gave
+  AA_EV_EXIT,                                          /* a: the next turn is a roundabout that is left at this exit, 0: it is not, or the phone does not say. b: the angle the phone gave
                                                           with it, 1 to 360, 0: none, as with most. Before its AA_EV_TURN,
                                                           and only when it changes; an AA_EV_TURN with b 0 ends it too */
+  AA_EV_ARRIVAL                                       /* text: when one is there and how far that is yet, as the phone writes both: "19:34 · 5,2 km". a: the seconds until then. Only when the text changes; an AA_EV_TURN with b 0 ends it too */
 };
 enum aa_sign { AA_SIGN_NONE, AA_SIGN_STRAIGHT, AA_SIGN_LEFT, AA_SIGN_RIGHT, AA_SIGN_SLIGHT_LEFT, AA_SIGN_SLIGHT_RIGHT, AA_SIGN_SHARP_LEFT, AA_SIGN_SHARP_RIGHT,
                AA_SIGN_U_LEFT, AA_SIGN_U_RIGHT, AA_SIGN_FORK_LEFT, AA_SIGN_FORK_RIGHT, AA_SIGN_MERGE, AA_SIGN_ROUND_LEFT, AA_SIGN_ROUND_RIGHT, AA_SIGN_FERRY,

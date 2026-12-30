@@ -91,7 +91,7 @@ out:
   if (stage == AA_VERSION) dim_cover(0, 0);            /* the last song belongs to the last session */
   lock_in(&ui_lk);
   ui.stage = stage;
-  if (stage != AA_RUNNING) ui.projecting = ui.guiding = ui.playing = ui.exit = ui.exit_angle = ui.lanes[0] = 0, ui.distance_m = -1;
+  if (stage != AA_RUNNING) ui.projecting = ui.guiding = ui.playing = ui.exit = ui.exit_angle = ui.lanes[0] = ui.arrival[0] = 0, ui.distance_m = -1;
   if (stage == AA_VERSION) ui.title[0] = ui.artist[0] = ui.album[0] = 0;
   lock_out(&ui_lk);
 }
@@ -160,12 +160,13 @@ static void on_event(void *c, int e, int a, int b, const char *t)
     if ((a != ui.sign || other_exit || ui.leaving != b >> 1 || !str_eq(ui.turn, t)) && GetTickCount() - far_at > 100) ui.distance[0] = 0, ui.distance_m = -1;
     other_exit = 0;
     put(ui.turn, sizeof ui.turn, t); ui.sign = a; ui.guiding = b & 1; ui.leaving = b >> 1;
-    if (!b) ui.distance[0] = ui.lanes[0] = 0, ui.exit = ui.exit_angle = 0, ui.distance_m = -1;
+    if (!b) ui.distance[0] = ui.lanes[0] = ui.arrival[0] = 0, ui.exit = ui.exit_angle = 0, ui.distance_m = -1;
     lock_out(&ui_lk);
     break;
   case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); ui.distance_m = a; far_at = GetTickCount(); lock_out(&ui_lk); break;
   case AA_EV_SONG: lock_in(&ui_lk); if (a == 2) put(ui.album, sizeof ui.album, t); else if (a) put(ui.artist, sizeof ui.artist, t); else put(ui.title, sizeof ui.title, t); lock_out(&ui_lk); break;
   case AA_EV_LANES: lock_in(&ui_lk); put(ui.lanes, sizeof ui.lanes, t); lock_out(&ui_lk); break;
+  case AA_EV_ARRIVAL: lock_in(&ui_lk); put(ui.arrival, sizeof ui.arrival, t); lock_out(&ui_lk); break;
   case AA_EV_PLAYING: lock_in(&ui_lk); ui.playing = a; lock_out(&ui_lk); break;
   }
 }
@@ -320,7 +321,8 @@ void session_open(int wireless)
     if (c.map_edge_x > 300) c.map_edge_x = 300;        /* something of 640x480 stays */
     if (c.map_edge_top + c.map_edge_y > 400) { c.map_edge_top = 44; c.map_edge_y = 72; }
     LOG("[session] the live map: %d dpi; the phone is told that %d points at each side, %d above and %d below are covered on the driver display (area %d)", c.map_dpi, c.map_edge_x, c.map_edge_top, c.map_edge_y, g_set.live_area);
-    t_ours = !g_set.map_card && !turn_refused;
+    t_ours = g_set.map_card != 1 && !turn_refused;
+    int kept = t_ours && !(g_set.map_card == 2 && g_set.hud_guidance);      /* room for our card. With the car's own line for the turn ours is only there while that is not */
     int pw = g_set.live_w, ph = g_set.live_h, coded_w = 0, coded_h = 0, card = STRIP_Y + STRIP_H + 6, tight = 120, under = H_PLANE - SONG_Y + 6, high = H_PLANE;      /* card: the lowest that leaves our card out, in rows of the plane. With a song below the map less than that, tight: what is left is high enough to drive by. under: what the song takes */
     if (g_set.live_area == 3 && (g_set.live_w || g_set.live_h)) {      /* "Custom": a picture of another size, for a driver display that shows more than the car's own theme does */
       for (int k = 2; k <= 8 && pw >= 200 && ph >= 200 && !aa_map_coded(pw, ph, 0, 0); k++) {      /* larger than a phone sends, as a display of 2400x700: the same shape, a half, a third... of it */
@@ -346,7 +348,7 @@ void session_open(int wireless)
     for (int i = 0; i < 2; i++) {                      /* without the song and with it: Music may be switched while the phone is connected */
       int least = i ? tight : card;
       e[i].x = i && !g_set.live_area && g_set.live_edge_x < 0 ? 96 : c.map_edge_x;      /* what the phone writes in the lower corners is with a song where the gauges are widest: with 80 the last letter of "Google Maps" was cut (on photographs of an IHU 3.0) */
-      e[i].top = t_ours && c.map_edge_top < least ? least : c.map_edge_top;
+      e[i].top = kept && c.map_edge_top < least ? least : c.map_edge_top;
       e[i].below = i && c.map_edge_y < under ? under : c.map_edge_y;
     }
     fits = e[1].top + e[1].below <= high * 3 / 4;

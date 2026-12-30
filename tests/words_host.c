@@ -32,7 +32,7 @@ void *dll_function(HANDLE dll, const char *name)
 }
 static char **line; static int sheet;
 static void put(FILE *f) { static u32 row[640]; for (int y = 0; y < 480; y++) { memset(row, 0, sizeof row); strip_row(y, row, 0, 640); fwrite(row, 4, 640, f); } sheet++; }
-static int says(char **l) { int lanes = !strncmp(l[3], "lanes ", 6); return strip_set(atoi(l[0]), 0, 0, l[1], l[2], lanes ? l[3] + 6 : "", 20) | strip_song(lanes ? "" : l[3], "", 0, 0); }
+static int says(char **l) { int lanes = !strncmp(l[3], "lanes ", 6); return strip_set(atoi(l[0]), 0, 0, l[1], l[2], lanes ? l[3] + 6 : "", 20) | strip_song(lanes ? "" : l[3], "", "", 0, 0); }
 int main(int n, char **a)
 {
   static int one = 1; static char *self[] = { "words", 0 }; static u32 app[64], text[4]; int beat = !strcmp(a[4], "beat");

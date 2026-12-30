@@ -92,7 +92,7 @@ static void *resources, *media;
 static member ask, stopped, give, ask_info, give_info;
 static unsigned char (*listen_again)(void *, const void *);
 static unsigned char (*device_id)(void *, int, DWORD *), (*mute)(void *, int);
-static volatile int info_ours, returned, wish, wish_new, quiet;
+static volatile int info_ours, returned, wish, wish_new, quiet, taken;      /* taken: the car itself has said, in this run, that the sound went to another source */
 static volatile int mic_on;                            /* the phone listens: the car's source for directions is not asked for meanwhile */
 
 /* AbstractQVICIFResourceStatCallBack: a destructor and 13 calls, each with one answer. They may come on any thread; the answers
@@ -102,9 +102,9 @@ CALL(0, "?", (void)a)
 CALL(1, "second output", info_ours = a)
 CALL(2, "second output given back", info_ours = 0)
 CALL(3, "second output has changed", info_ours = a)
-static void call4(void *self, int a) { static int before = -1; (void)self; a &= 0xFF; if (a != before) LOGD("[sound] the car: its sound: %d", a); before = a; sound_ours = a; }
+static void call4(void *self, int a) { static int before = -1; (void)self; a &= 0xFF; if (a != before) LOGD("[sound] the car: its sound: %d", a); before = a; sound_ours = a; if (a) taken = 0; }
 CALL(5, "its sound given back", sound_ours = 0)
-CALL(6, "its sound has changed", int was = sound_ours; sound_ours = a; if (a && !was) returned = 1; if (wake) SetEvent(wake))      /* ours first: who sees `returned` must find the sound ours */
+CALL(6, "its sound has changed", int was = sound_ours; sound_ours = a; taken = !a; if (a && !was) returned = 1; if (wake) SetEvent(wake))      /* ours first: who sees `returned` must find the sound ours */
 CALL(7, "first microphone", (void)a)
 CALL(8, "first microphone given back", (void)a)
 CALL(9, "first microphone has changed", (void)a)
@@ -256,6 +256,20 @@ static int radio_goes_on(void)
   return radio_first && (lost_at ? (int)(now - lost_at) < JUST_LOST : (int)(now - up_at) < JUST_CONNECTED);      /* chosen in this session: whoever presses play after that means it */
 }
 
+/* A phone that is refused for the radio's sake asks a few times within some seconds, and then leaves its music paused. The radio, though, does not
+ * come back by itself while this app is open (seen in a car, 3.8.3-hud3 to hud6): it would stay silent until somebody presses play. So once those
+ * first seconds are over the phone is told to play, once, as by the car's own button; it then asks anew. Not when the car has said in this run that
+ * another source took the sound: that one was chosen, and may well be playing. */
+static int refused;                                    /* a wish of this session was refused so, and none was granted since */
+static void play_after_all(void)
+{
+  if (!refused || radio_goes_on()) return;
+  refused = 0;
+  if (lost_at || taken || session_stage() != AA_RUNNING) { LOG("[sound] the phone wanted to play as it came, but another source was chosen since: it is left so"); return; }
+  LOG("[sound] the phone wanted to play as it came, and nothing else has been chosen since: it is told to play");
+  session_key(AA_KEY_PLAY);
+}
+
 /* A car may give its sound once and then refuse it for good after another source has had it: seen in a car by SensusCarPlay (klusekP, GPL-3.0),
  * whose ways to ask again these are. Only for a phone that wants to play, and only so often: 1 plainly, 2 after telling that we have stopped,
  * 3 after giving back what we may still be noted for, 4 after listening anew. The phone has its answer after the first. */
@@ -278,7 +292,7 @@ static int ask_for_sound(int n)
 static void wishes(void)
 {
   if (__atomic_exchange_n(&quiet, 0, __ATOMIC_ACQUIRE)) {                                         /* the session is over */
-    __atomic_store_n(&wish_new, 0, __ATOMIC_RELEASE); music_wanted = 0; speech_open = speech_held = 0; info_kept = 0; returned = 0; told_state = 0; up_at = lost_at = 0; asked_way = 0;
+    __atomic_store_n(&wish_new, 0, __ATOMIC_RELEASE); music_wanted = 0; speech_open = speech_held = 0; info_kept = 0; returned = 0; told_state = 0; up_at = lost_at = 0; asked_way = refused = 0;
     for (int i = 0; i < AA_STREAMS; i++) { ring_set_out(&rings[i], ring_in(&rings[i])); rings[i].playing = rings[i].on = 0; rings[i].dry = 0; }
   }
   int up = session_stage() == AA_RUNNING || __atomic_load_n(&wish_new, __ATOMIC_ACQUIRE);
@@ -293,11 +307,12 @@ static void wishes(void)
   /* the unit gives an app its sound as it opens it, asked for or not: with the radio before, it goes back at once */
   static int handed;
   if (sound_ours && radio_first && !lost_at && !music_wanted && !handed && give) { handed = 1; LOG("[sound] the car gave its sound as the app was opened, but the radio was there before: given back: %d", give(resources) & 0xFF); sound_ours = 0; }
-  if (!__atomic_exchange_n(&wish_new, 0, __ATOMIC_ACQUIRE)) return;
+  if (!__atomic_exchange_n(&wish_new, 0, __ATOMIC_ACQUIRE)) { play_after_all(); return; }
   int w = __atomic_load_n(&wish, __ATOMIC_RELAXED);
   LOG("[sound] the phone %s", w == 1 ? "wants the sound" : w == 2 ? "wants the sound for a moment" : w == 3 ? "wants to speak over other sound" : "gives the sound back");
   if (w == 1) {
-    if ((!sound_ours || !lost_at) && radio_goes_on()) { LOG("[sound] the radio goes on: another source had the car's sound last, and the phone has only just come"); answer(AA_FOCUS_LOSS, 0); return; }
+    if ((!sound_ours || !lost_at) && radio_goes_on()) { LOG("[sound] the radio goes on: another source had the car's sound last, and the phone has only just come"); refused = !lost_at; answer(AA_FOCUS_LOSS, 0); return; }
+    refused = 0;
     if (!sound_ours && resources) ask_for_sound(1);
     music_wanted = 1;
     if (sound_ours) radio_was_last(0);

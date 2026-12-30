@@ -3214,18 +3214,18 @@ def story_211():
 def story_212():
     """what may go wrong: no head-up display, no queue, a picture that never comes, a car that does not answer, a call without a caller"""
     hud_on(); start(); place(4); advance(1000); p = new_phone(); plug(p); check("a picture", session(p)); TURN(p, 1, 4, 100); advance(14000)
-    check("none fitted: nothing", "it has none" in the_log() and not hud_mark()); Hud.kind = 5; advance(6000); check("no queue: said once", the_log().count("is not there (yet)") == 1 and not hud_mark())
-    Turns.make(); w32(Turns.at + 16, 4); live = Turns.live; every.remove(live); advance(4500); every.append(live); advance(9000); check("a call that lost its caller is ended", "without a caller" in the_log() and Turns.arrow(), (the_log()[-600:], Turns.screen))
+    check("none fitted: nothing, and the page says so", "it has none" in the_log() and not hud_mark() and props["hudTrouble"] == 3, props.get("hudTrouble")); Hud.kind = 5; advance(6000); check("no queue: said once", the_log().count("is not there (yet)") == 1 and not hud_mark() and props["hudTrouble"] == 4, props["hudTrouble"])
+    Turns.make(); w32(Turns.at + 16, 4); live = Turns.live; every.remove(live); advance(4500); every.append(live); advance(9000); check("a call that lost its caller is ended", "without a caller" in the_log() and Turns.arrow() and props["hudTrouble"] == 0, (props["hudTrouble"], the_log()[-600:], Turns.screen))
     Turns.late = 10**9; TURN(p, 2, 4, 100); advance(9000); check("a picture that never comes: no arrow rather than the old one", Turns.screen and not Turns.arrow(), Turns.screen); n = Turns.lost; Turns.late = 2500; TURN(p, 1, 3, 100); advance(7000); check("one that is slow: shown", Turns.arrow() and Turns.arrow()[1] == 14, Turns.screen)
     Turns.late = 4000; TURN(p, 2, 3, 100); advance(9000); check("one that is slower than our wait: shown too", Turns.arrow() and Turns.arrow()[1] == 2 and Turns.lost == n, (Turns.screen, Turns.lost, n))
-    Turns.alive = False; TURN(p, 1, 4, 90); advance(20000); check("no answer: given up, the queue left empty", "given up" in the_log() and u32(Turns.at + 16) == 0, u32(Turns.at + 16)); n = len(Turns.got); check("Android Auto goes on", props["projecting"] == 1)
-    Turns.alive = True; advance(3000); check("nothing more is said", len(Turns.got) == n); emit("command(int,int)", 29, 1); advance(12000); check("chosen anew: again", Turns.arrow() and Turns.arrow()[1] == 12, Turns.screen); unplug(); advance(2500)
+    Turns.alive = False; TURN(p, 1, 4, 90); advance(20000); check("no answer: given up, the queue left empty", "given up" in the_log() and u32(Turns.at + 16) == 0, u32(Turns.at + 16)); n = len(Turns.got); check("Android Auto goes on, and the page says what is wrong", props["projecting"] == 1 and props["hudTrouble"] == 2, props["hudTrouble"])
+    Turns.alive = True; advance(3000); check("nothing more is said", len(Turns.got) == n); emit("command(int,int)", 29, 0); advance(1500); check("switched off: no complaint", props["hudTrouble"] == 0); emit("command(int,int)", 29, 1); advance(12000); check("and on: again", Turns.arrow() and Turns.arrow()[1] == 12 and props["hudTrouble"] == 0, (props["hudTrouble"], Turns.screen)); unplug(); advance(2500)
 
 
 def story_213():
     """the last run ended badly"""
     Turns.make(); hud_on(); open(os.path.join(DATA, "hudqueue.try"), "w").close(); Hud.kind = 5; start(); place(4); p = new_phone(); plug(p); check("a picture", session(p)); TURN(p, 1, 4, 100); advance(14000)
-    check("left alone", not Turns.got and "left alone until" in the_log()); emit("command(int,int)", 29, 1); advance(7000); check("chosen anew", Turns.arrow()); unplug(); advance(2500)
+    check("left alone, and the page says so", not Turns.got and "left alone until" in the_log() and props["hudTrouble"] == 1, props.get("hudTrouble")); emit("command(int,int)", 29, 0); advance(300); emit("command(int,int)", 29, 1); advance(7000); check("off and on: again", Turns.arrow() and props["hudTrouble"] == 0, props["hudTrouble"]); unplug(); advance(2500)
 
 
 def story_214():
@@ -3321,6 +3321,31 @@ def story_220():
     unplug(); advance(3500); check("gone", Turns.screen is None); emit("command(int,int)", 32, 0); advance(8000); check("the test arrow has lanes, on the driver display too", Turns.bar == (at(3), 0, [(64, 0, 0), (1, 0, 0), (4, 4, 1)]) and Turns.dim_bar == Turns.bar, (Turns.bar, Turns.dim_bar)); check("no mark, and no picture dropped that was in use", not hud_mark() and not Turns.lost, Turns.lost)
 
 
+def story_221():
+    """the arrival on the live map: in its corner, below a song, switched off, at the end of the route"""
+    Plane.goes = True; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\nmap_card = 1\r\nmap_song = 0\r\ndefaults = 2\r\n"); start(); place(4); advance(1500)
+    p = new_phone(); plug(p); check("a picture", session(p)); check("on as it comes", props["arrival"] == 1)
+    def way(at="19:34", far="5,2"): p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8006, pb((1, pb((1, pb((1, 7))), (2, pb((1, "X"))))))); p.message(9, 0x8007, pb((1, pb((1, pb((1, 300), (2, "300"), (3, 1))))), (2, pb((1, pb((1, 5200), (2, far), (3, 3))), (2, at), (3, 420)))))
+    part = lambda x, y, w, h: b"".join(Plane.picture()[(r * 640 + x) * 4:(r * 640 + x + w) * 4] for r in range(y, y + h)); corner = lambda: part(126, 298, 100, 68); rest = lambda: part(300, 180, 200, 60)
+    map_up(p); bare, other = corner(), rest(); way(); n = map_up(p); a = corner(); check("it is there, and the map goes on", Plane.whose() == "ours" and n >= 38 and a != bare and "the arrival is shown" in the_log(), n); check("nothing else is painted over", rest() == other)
+    lit = lambda b: sum(b[i] > 150 and b[i + 2] > 150 for i in range(0, len(b), 4)); check("written", lit(a) > 150 and lit(bare) == 0, (lit(a), lit(bare)))
+    way(far="5,1"); map_up(p); check("nearer: another one", corner() not in (a, bare)); emit("command(int,int)", 33, 0); map_up(p); check("switched off: gone at once, and kept", corner() == bare and "arrival = 0" in open(os.path.join(DATA, "settings.txt")).read()); emit("command(int,int)", 33, 1); map_up(p); check("and on", corner() not in (a, bare))
+    emit("command(int,int)", 26, 1); advance(300); p.message(11, 0x800A, b""); p.message(10, 0x8003, pb((1, "One"), (2, "Band"))); map_up(p); two = part(130, 340, 300, 30); check("a song below the map: the arrival is its third line, and not in the corner of the map", lit(two) > 100 and "the song is below the map" in the_log(), lit(two))
+    p.message(9, 0x8003, pb((1, 2))); map_up(p); check("the end of the route: only the song", part(130, 340, 300, 30) != two and the_log().count("the arrival is taken away") == 2, the_log().count("the arrival is taken away"))
+    emit("command(int,int)", 26, 0); advance(1200); p.message(11, 0x800A, b""); map_up(p); check("and without it the map alone", corner() == bare); check("nothing of it is in the log but what the phone said", "19:34 " not in the_log()); unplug(); advance(2500)
+
+
+def story_222():
+    """the next turn once: "Car's" leaves it to the car's own line below the map, and our card is there only while that is not. HUD=off: without the head-up display it is as ours"""
+    off = os.environ.get("HUD") == "off"; Plane.goes = True; Turns.make(); Hud.kind = 5; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\nmap_card = 2\r\nmap_song = 0\r\ndefaults = 2\r\nhud_queue = %d\r\n" % (not off)); start(); place(4); advance(1500)
+    p = new_phone(); plug(p); check("a picture", session(p)); check("the page knows", props["turnCard"] == 2); a = unpb(dict(unpb(one(p.services[11][1], 4)))[11]); check("the phone leaves its card out, and has all of the map above" if not off else "the phone leaves room for ours", p.asked != 6 and [dict(unpb(v))[1] for n, v in a if n == 2] == [140 if off else 44], (p.asked, a))
+    card = lambda: b"".join(Plane.picture()[(r * 640 + 110) * 4:(r * 640 + 530) * 4] for r in range(60, 130)); map_up(p); bare = card(); TURN(p, 1, 4, 300); map_up(p); check("in the first seconds the car says nothing yet: our card", card() != bare and not Turns.arrow())
+    for _ in range(6): map_up(p)
+    check("then the car shows it, and our card goes" if not off else "and it stays", (card() == bare) == (not off) and bool(Turns.arrow()) == (not off), Turns.screen)
+    if not off: Turns.alive = False; TURN(p, 2, 4, 200); advance(20000); TURN(p, 2, 4, 200); map_up(p); check("the car does not answer any more: our card is back", props["hudTrouble"] == 2 and card() != bare, props["hudTrouble"])
+    unplug(); advance(2500)
+
+
 def story_206():
     """the radio and the app: RADIO=fresh, before (the radio was on when the app was opened), given (and the car gives the sound unasked)"""
     how = os.environ.get("RADIO", "fresh"); MARK = os.path.join(DATA, "radio.first"); os.makedirs(DATA, exist_ok=True)
@@ -3337,8 +3362,10 @@ def story_206():
         check("the radio is chosen: the phone is told, and it is written down", says() == [(1, 3), (2, 1)] and os.path.exists(MARK), says()); Car.sound_free = True
         advance(4000); want(); check("play pressed after that: music", says()[0] == (1, 1), says()); check("the radio is forgotten", not os.path.exists(MARK))
     else:
-        check("the phone's own wish leaves the radio on", says()[0] == (1, 3) and os.path.exists(MARK), says()); advance(10000); want()
-        check("play pressed later: music", says()[0] == (1, 1), says()); check("the radio is forgotten", not os.path.exists(MARK))
+        check("the phone's own wish leaves the radio on", says()[0] == (1, 3) and os.path.exists(MARK), says()); advance(6000); check("nor is it told to play in the first seconds", not p.keys, p.keys)
+        if os.environ.get("CHOSEN"): tell_car(6, 0); advance(9000); check("another source is chosen meanwhile: the phone is left alone", not p.keys and "it is left so" in the_log(), p.keys); return
+        advance(5000); check("then it is told to play, once", p.keys == [(126, 1), (126, 0)], p.keys); want()
+        check("play pressed later: music", says()[0] == (1, 1), says()); check("the radio is forgotten", not os.path.exists(MARK)); advance(12000); check("and not told again", len(p.keys) == 2, p.keys)
 
 
 try:
