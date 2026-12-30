@@ -174,7 +174,7 @@ static void tell(u32 now)
 static DWORD map_thread(void *unused)
 {
   int dec = 0, seen = -1, empty = -1, off = 0, asked = 0, passed = 0;      /* off: it does not work in this session */
-  u32 pictures = 0, due = 0, owed = 0, most = 0, asked_at = 0;
+  u32 pictures = 0, due = 0, owed = 0, most = 0, asked_at = 0, every = 0;      /* every: ms from one answer to the phone to the next, 0: as soon as the picture is decoded. It sends no more than it has answers for */
   (void)unused;
   touch_stack(40);
   for (;;) {
@@ -190,7 +190,7 @@ static DWORD map_thread(void *unused)
       seen = stream;
       if (dec) { tell(now); LOG("[map] ended after %u pictures, the slowest took %u ms", pictures, most); clusterdec_close(); dec = 0; }
       plane_close(); plane_forget(); drawing = 0;
-      pictures = owed = most = 0; asked = off = passed = 0; empty = -1; due = GetTickCount();
+      pictures = owed = most = every = 0; asked = off = passed = 0; empty = -1; due = GetTickCount();
       memset(&sum, 0, sizeof sum); sum.since = due;
       continue;
     }
@@ -203,7 +203,11 @@ static DWORD map_thread(void *unused)
         session_map(0);
       } else { asked_at = now; session_map_again(); }
     }
-    if (owed && (int)(now - due) >= 0) { session_map_done((int)owed); owed = 0; }
+    if (owed && (int)(now - due) >= 0) {
+      u32 n = every ? 1 : owed;
+      session_map_done((int)n); owed -= n;
+      if (every) due = now - due > every ? now + every : due + every;      /* evenly, also if painting made this one late */
+    }
     if (!p) { WaitForSingleObject(work, owed ? (due - now < PACE * 10 ? due - now : 1) : ask ? 200 : 1000); continue; }
     owed++;
     if (sum.since && now - sum.since >= 5000) tell(now);
@@ -222,7 +226,8 @@ static DWORD map_thread(void *unused)
     u32 t = GetTickCount(), came = p->at;
     int r = dec ? clusterdec_push(p->data, p->n, &pic) : 0;
     ihu_free(p);
-    due = now = GetTickCount();
+    now = GetTickCount();
+    if (!every) due = now;
     if (r < 0) { lock_in(&lk); if (seen == stream) asking = 1; lock_out(&lk); continue; }
     if (!r) continue;
     lock_in(&lk); if (!lost) asking = 0; lock_out(&lk);
@@ -230,7 +235,7 @@ static DWORD map_thread(void *unused)
     u32 took = now - t;
     sum.came++; sum.decode += took; if (took > sum.decode_most) sum.decode_most = took;
     const int alive = is_live() && drawing;              /* not while the still one stands in for it */
-    if (alive && took <= SLOW) { session_map_done((int)owed); owed = 0; }      /* the next one comes while this one is drawn */
+    if (alive && !every && took <= SLOW) { session_map_done((int)owed); owed = 0; }      /* the next one comes while this one is drawn */
     if (alive && more && passed < 2) { passed++; sum.skipped++; pictures++; continue; }      /* a newer one is here already */
     passed = 0;
     int any = live(&pic);
@@ -247,8 +252,11 @@ static DWORD map_thread(void *unused)
     }
     if (t > most) most = t;
     if (pictures++ < 3 || pictures % 1000 == 0) LOG("[map] picture %u took %u ms", pictures, t);
-    if (drawing) due = took > SLOW ? end + took / 2 : end;
-    else due = end + (t * 8 < PACE ? PACE : t * 8 > 3000 ? 3000 : t * 8);
+    /* The live map: a picture less is one less to decode, to paint and to send. Twenty a second, evenly, look as well as the 25 or so that were left of thirty (settings: live_map_fps) */
+    u32 pace = drawing && g_set.map_fps ? 1000u / (u32)g_set.map_fps : 0, rest = took > SLOW ? end + took / 2 : end;
+    if (pace && (!every || (took > SLOW && (int)(rest - due) > 0))) due = rest;
+    every = pace;
+    if (!every) due = drawing ? rest : end + (t * 8 < PACE ? PACE : t * 8 > 3000 ? 3000 : t * 8);
   }
   return 0;
 }

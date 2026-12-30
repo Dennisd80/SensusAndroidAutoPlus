@@ -29,6 +29,9 @@ typedef struct { int cs[8]; } lock;                    /* CRITICAL_SECTION */
 #define lock_in(l) EnterCriticalSection(l)
 #define lock_out(l) LeaveCriticalSection(l)
 HANDLE thread_start(const char *name, DWORD (*fn)(void *), void *arg, DWORD stack, int priority);     /* 251: normal; smaller is more urgent */
+u32  thread_worked(HANDLE it);                         /* ms that it has had a processor. 0x41: the one that asks */
+void thread_mine(const char *name);                    /* for the window's thread, now and then: what it has worked is told too */
+void threads_tell(u32 ms, u32 busy);                   /* a line in the log: how busy each of them was in the last `ms`, and the whole unit */
 void *dll_function(HANDLE dll, const char *name);      /* with a line in the log if it is not there */
 HANDLE dll_load(const char *name);
 extern void *(*copy_fast)(void *, const void *, size_t);    /* the unit's own memcpy */
@@ -56,7 +59,7 @@ typedef struct {
   int from_car_start;                                  /* the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off */
   int decoder_30;                                      /* an IHU 3.0. 0: the unit's own filters and video plane (graph30.c), 1: vdp.c, a test */
   int map_card;                                        /* 1: the phone draws the next turn into its live map itself, as a large card: the navigation app's own, which knows
-                                                          a roundabout's exit where the message for our card does not (Waze). 0: our card. 2: ours too, but not while the car itself shows the turn in its own line below the map, as it does with hud_guidance. On the page as "Turn by turn" */
+                                                          a roundabout's exit where the message for our card does not (Waze). 0: our card. settings.txt only */
   int wifi_aac;                                        /* 1: over Wi-Fi the music is asked for as AAC, which is much smaller; switched off by itself with a phone that sends none that can be used */
   int card_transparency;                               /* of the card with the next turn on the live map (strip.c), in percent: 0 hides the map behind it, 100 leaves only what is written */
   int live_dpi;                                        /* how large things are on the live map, and so how much road is on it: "Map zoom" on the settings page, where 140, seen in a car, is 100% */
@@ -81,10 +84,13 @@ typedef struct {
   int hud_guidance;                                    /* 1: the next turn on the head-up display and in the driver display's own place for it (hud.c), in a car that has a head-up display. Off as it comes */
   int car_position;                                    /* 1: the phone is offered the position from the car's own GPS (an IHU 3.2). 0, as it comes: the phone uses its own */
   int live_touch;                                      /* 1: a test. The phone is told that the driver display takes fingers, and Map zoom on the settings page sends a pinch. settings.txt only */
-  int arrival;                                         /* 1, as it comes: while the phone guides, when one is there and how far that is yet, on the live map */
+  int hud_band;                                        /* with hud_guidance and a live map: what the car's own line below that map has, see BAND_NOTHING */
+  int map_fps;                                         /* so many pictures of the live map a second are asked of the phone, evenly: it sends 30, and each has to be decoded and painted. 0: all of them. settings.txt only */
   int hud_lanes;                                       /* 1, as it comes: with hud_guidance, the lanes too, below the arrow on the head-up display. settings.txt only */
 } settings;
 extern settings g_set;
+/* hud_band. Nothing, in two ways: the words are sent empty, or left out. The time of arrival, for a car that keeps its line there all the same, as it covers the phone's. Or the next turn, which is on the map and on the windscreen already */
+enum { BAND_NOTHING, BAND_LEFT_OUT, BAND_ARRIVAL, BAND_TURN };
 void settings_load(void);
 void settings_save(void);
 extern int settings_frozen;
@@ -182,6 +188,7 @@ void session_ui(ui_state *u);
 void ui_far(char *to, int cap, const ui_state *u);     /* how far, and the exit of a roundabout: "350 m, exit 2" */
 void session_plain_sound(const char *why);             /* the AAC cannot be used: plain samples from now on, and the phone is asked once more */
 int session_turn_ours(void);                            /* 1: the phone leaves the next turn out of its map on the driver display, and we show it */
+void session_map_corner(int *x, int *y);               /* where the part of the live map begins that the phone keeps free of nothing: its card is there */
 int session_map_low(void); int session_song_fits(void);                             /* 1: the phone keeps to the upper part of the live map, as a song may be below it */
 int session_map_light(void);                           /* 1: the live map is to be light now, 0: dark */
 void ui_video_bad(int bad);                            /* 1: the decoder does not work, 2: it is left alone, see video_check */
@@ -293,9 +300,9 @@ void hud_dare(void);
 void hud_start(void);                                  /* if the setting asks for it; once */
 void hud_test(void);                                   /* an arrow for 30 s, for a car that stands */
 void hud_end(void);
-int  hud_on_show(void);                                /* 1: the car itself shows the next turn below the map */
 enum { HUD_FINE, HUD_HELD, HUD_DEAF, HUD_NONE, HUD_ABSENT };
 int  hud_trouble(void);                                /* why there is nothing on the head-up display though the setting asks for it. HELD: a run ended badly with it, DEAF: the car's program does not answer; both until the setting is chosen anew. NONE: the car says it has none, ABSENT: its queue is not there (yet) */
+int  hud_band(void);                                   /* BAND_...: what is in the car's line below the map now, or would be while the phone guides */
 void hud_clear(void);                                  /* for the stand-in: takes away what the app left there */
 int  car_speed_kmh(void);                              /* -1: not known */
 

@@ -439,14 +439,6 @@ static int open_it(void)
  * The display's memory is slow to write, and most of a map is one colour: only the groups of 16 points that are not in this buffer yet are
  * written. A few rows are written in any case, others each time, so that nothing wrong could stay. */
 enum { GROUPS = W / 16, ANYWAY = 32 };
-static u32 worked_ms(void)                             /* how long this thread has had a processor, other than how long it took; 0: the unit does not say */
-{
-  static int (*times)(HANDLE, u64 *, u64 *, u64 *, u64 *), asked;
-  u64 made, ended, kernel = 0, user = 0;
-  if (!asked) { asked = 1; times = dll_function(dll_load("coredll.dll"), "GetThreadTimes"); }
-  if (!times || !times((HANDLE)0x41 /* GetCurrentThread() */, &made, &ended, &kernel, &user)) return 0;
-  return ((u32)((kernel + user) >> 4)) / 625;          /* from 100 ns, without a division of 64 bits; only differences are used */
-}
 static struct {                                        /* one picture on its way into a buffer: made by paint, only read by those who paint its rows */
   const cluster_picture *p;
   u8 *to; u32 *was, *copy;                             /* the buffer; what is in it, 0: not known; where that is kept, 0: nowhere */
@@ -539,9 +531,9 @@ int plane_draw(const cluster_picture *p, int turn)     /* 0: it does not work, n
     t = GetTickCount();
   }
   if (frames && t - last_at < REST) { cost.waited += REST - (t - last_at); Sleep(REST - (t - last_at)); }      /* the other buffer may be on the display still */
-  u32 begun = GetTickCount(), worked = worked_ms();
+  u32 begun = GetTickCount(), worked = thread_worked((HANDLE)0x41);
   paint(next, p, turn);
-  cost.ms += GetTickCount() - begun; worked = worked_ms() - worked; if (worked < 10000) cost.cpu += worked; cost.n++;
+  cost.ms += GetTickCount() - begun; worked = thread_worked((HANDLE)0x41) - worked; if (worked < 10000) cost.cpu += worked; cost.n++;
   /* only now, so that next to nothing can happen between this look and the change */
   if (!read_register(FIRST, &a) || !read_register(SECOND, &b) || !read_register(ORDER, &order)) return give_up("the display's driver does not answer", GetLastError(), 0);
   if (ours && !(is_ours(a) && is_ours(b))) {           /* the unit has set up its display anew, or another program does what we do */

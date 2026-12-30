@@ -352,6 +352,45 @@ void log_run(void) { wake = CreateEventW(0, 0, 0, 0); thread_start("log", log_th
 /* ---- small things that need the log ---- */
 void *(*copy_fast)(void *, const void *, size_t) = memcpy;
 
+/* ---- how much of the processors each of our threads has had ---- */
+static struct { const char *name; HANDLE it; u32 was, own; } run[24];      /* it: 0 for one that tells its own time, `own` */
+static volatile int runs;
+u32 thread_worked(HANDLE it)                           /* how long a thread has had a processor, other than how long it took; 0: the unit does not say. 0x41 is the one that asks: GetCurrentThread() */
+{
+  static int (*times)(HANDLE, u64 *, u64 *, u64 *, u64 *), asked;
+  u64 made, ended, kernel = 0, user = 0;
+  if (!asked) { HANDLE core = LoadLibraryW(L"coredll.dll"); times = core ? GetProcAddressW(core, L"GetThreadTimes") : 0; asked = 1; }
+  if (!times || !times(it, &made, &ended, &kernel, &user)) return 0;
+  return ((u32)((kernel + user) >> 4)) / 625;          /* from 100 ns, without a division of 64 bits; only differences are used */
+}
+static void thread_known(const char *name, HANDLE it)
+{
+  int i = __atomic_fetch_add(&runs, 1, __ATOMIC_ACQ_REL);
+  if (i < 24) { run[i].it = it; __atomic_store_n(&run[i].name, name, __ATOMIC_RELEASE); }
+}
+void thread_mine(const char *name)                     /* now and then, by a thread that was not started here: the window's */
+{
+  static int at = -1;
+  if (at < 0) { at = runs < 24 ? runs : 23; thread_known(name, 0); }
+  run[at].own = thread_worked((HANDLE)0x41);
+}
+void threads_tell(u32 ms, u32 busy)                    /* since the last time, ms ago. busy: all of the unit, in hundredths of one processor */
+{
+  char t[500];
+  int o = 0, n = runs < 24 ? runs : 24;
+  u32 all = 0;
+  for (int i = 0; i < n; i++) {
+    const char *name = __atomic_load_n(&run[i].name, __ATOMIC_ACQUIRE);
+    if (!name) continue;
+    u32 now = run[i].it ? thread_worked(run[i].it) : run[i].own, had = now - run[i].was;
+    run[i].was = now;
+    if (!ms || had > ms * 2) continue;                 /* the first time, or it has ended */
+    had = had * 100 / ms; all += had;
+    if (had) o += fmt(t + o, (int)sizeof t - o, "%s%s %u", o ? ", " : "", name, had);
+  }
+  if (ms && o) LOG("[busy] in hundredths of one processor of four: %s; all of ours %u, the unit with us %u", t, all, busy);
+}
+
 HANDLE thread_start(const char *name, DWORD (*fn)(void *), void *arg, DWORD stack, int priority)
 {
   DWORD id = 0;
@@ -361,6 +400,7 @@ HANDLE thread_start(const char *name, DWORD (*fn)(void *), void *arg, DWORD stac
   if (!set) { HANDLE core = LoadLibraryW(L"coredll.dll"); if (core) set = GetProcAddressW(core, L"CeSetThreadPriority"); }
   int ok = priority != 251 && set ? set(th, priority) : 1;
   LOGD("[thread] %s: %x, priority %d%s", name, id, priority, ok ? "" : " refused");
+  thread_known(name, th);
   return th;
 }
 

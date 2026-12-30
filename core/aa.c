@@ -66,6 +66,7 @@ struct aa {
   u32 map_at; int map_edges;                           /* since when the driver display's map runs, 0: it does not; aa_map_edges: 1 told, 2 the phone has answered */
   char lanes[64];                                      /* as last told */
   char arrival[64];                                    /* the same: when one is there, and how far that is */
+  u32 step; int step_new;                              /* the turn that was told last, and whether nothing is known yet of how far it is */
   int exit;                                            /* the same: of the roundabout ahead, 0: none */
   int exit_angle;                                      /* and the angle that came with it */
   u32 pictures;                                        /* of turns, so far: the first are told to the log */
@@ -807,11 +808,26 @@ static void far_text(char *d, int cap, const pbr *q)       /* a Distance as the 
   else meters(d, cap, (int)pb_get(q->data, q->len, 1, 0));
 }
 
+static void bare_text(char *d, int cap, const char *t)      /* letters as x, digits as 0, and what is neither as its number */
+{
+  int o = 0;
+  for (; *t && o < cap - 12; ) {
+    u8 k = (u8)*t++;
+    u32 v = k < 0x80 ? k : k < 0xE0 ? k & 31u : k < 0xF0 ? k & 15u : k & 7u;
+    if (k >= 0x80) while (((u8)*t & 0xC0) == 0x80) v = v << 6 | ((u8)*t++ & 63u);
+    if ((v >= 'A' && v <= 'Z') || (v >= 'a' && v <= 'z') || (v >= 0xC0 && v < 0x250)) d[o++] = 'x';
+    else if (v >= '0' && v <= '9') d[o++] = '0';
+    else if (v >= ' ' && v < 0x7F) d[o++] = (char)v;
+    else o += fmt(d + o, cap - o, "<%x>", v);
+  }
+  d[o] = 0;
+}
+
 static void on_navigation(aa *s, int id, const u8 *p, u32 n)
 {
   char t[160] = "", d[60] = "";
   pbr r, q, x;
-  if (id == 0x8003) { int state = (int)pb_get(p, n, 1, 0); if (state != 1 && state != 3) { s->lanes[0] = s->arrival[0] = 0; s->exit = s->exit_angle = 0; event(s, AA_EV_TURN, 0, 0, ""); } }     /* 1 it guides, 3 it looks for another way */
+  if (id == 0x8003) { int state = (int)pb_get(p, n, 1, 0); if (state != 1 && state != 3) { s->lanes[0] = s->arrival[0] = 0; s->step = 0; s->exit = s->exit_angle = 0; event(s, AA_EV_TURN, 0, 0, ""); } }     /* 1 it guides, 3 it looks for another way */
   else if (id == 0x8004) {
     int side = 0, what = 0, number = 0, angle = 0;
     pb_read(&r, p, n);
@@ -834,13 +850,23 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
     turn_picture(s, id, r.data, r.len, there ? q.data : 0, there ? q.len : 0);
     if (inner(r.data, r.len, 2, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
     if (!t[0] && inner(r.data, r.len, 4, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
+    u32 step = (u32)what + 1;
+    for (const char *c = t; *c; c++) step = step * 31 + (u8)*c;
+    if (step != s->step) {
+      s->step = step; s->step_new = 1;
+      char cue[160] = "", bare[400];                   /* Waze once had something else there than the street, at a roundabout. What it is, without what it names */
+      if (is_round(what) && inner(r.data, r.len, 4, &q) && inner(q.data, q.len, 1, &x)) copy_text(cue, sizeof cue, &x);
+      if (cue[0] && !str_eq(cue, t)) { bare_text(bare, sizeof bare, cue); say(s, AA_DETAIL, "[aa] the words for this roundabout, letters as x: %s", bare); }
+    }
     event(s, AA_EV_TURN, new_sign(s, what), what == 44 || what == 46 ? 3 : 1, t);      /* Waze tells a roundabout in two steps, 45 the way in and 46 the way out, with no exit in either */
     lanes(s, r.data, r.len);
   } else if (id == 0x8007) {
     if (inner(p, n, 1, &r) && inner(r.data, r.len, 1, &q)) {
       far_text(d, sizeof d, &q);
-      int m = (int)pb_get(q.data, q.len, 1, 0);
-      event(s, AA_EV_DISTANCE, m < 0 ? 0 : m, 0, d);
+      int m = (int)pb_get(q.data, q.len, 1, 0), left = (int)pb_get(r.data, r.len, 2, 0);
+      /* Both apps tell 0 m now and then while the turn is far off, with the right number of seconds beside it, or as the first word about a new turn (logs of a car): then it is not known */
+      if (m > 0 || (left <= 5 && !s->step_new)) { s->step_new = 0; event(s, AA_EV_DISTANCE, m < 0 ? 0 : m, 0, d); }
+      else if (s->step_new) event(s, AA_EV_DISTANCE, -1, 0, "");      /* else what was told last about the same turn stays */
     }
     if (inner(p, n, 2, &r)) {                          /* the places ahead: the first is where the route goes to next */
       d[0] = 0;
@@ -1013,7 +1039,7 @@ void aa_start(aa *s, const aa_config *c)
   s->kinds = 0;
   s->map_on = 1; s->map_set = 0; s->map_told = -1; s->map_at = 0; s->map_edges = 0;
   s->below = s->below_told = 0; s->layout_at = 0; s->theme_at = s->sent_at = s->video_at = 0;
-  s->video_started = -1; s->mic_open = 0; s->want_driving = s->want_night = s->want_location = s->placed = 0; s->location = c->location; s->focus_wanted = 0; s->mic_window = 2; s->lanes[0] = s->arrival[0] = 0; s->exit = s->exit_angle = 0;
+  s->video_started = -1; s->mic_open = 0; s->want_driving = s->want_night = s->want_location = s->placed = 0; s->location = c->location; s->focus_wanted = 0; s->mic_window = 2; s->lanes[0] = s->arrival[0] = 0; s->step = 0; s->step_new = 0; s->exit = s->exit_angle = 0;
   for (int i = 0; i < CHANNELS; i++) { s->ch[i].n = 0; s->ch[i].open = s->ch[i].busy = 0; s->session[i] = 0; s->told[i] = 0; }
   memset(&s->n, 0, sizeof s->n); memset(&s->before, 0, sizeof s->before);
   s->started = s->heard = s->summed = s->stage_at = s->input_ms = now;
@@ -1031,6 +1057,7 @@ void aa_drop(aa *s, const char *why) { if (live(s)) set_stage(s, AA_ENDED, why);
 void aa_bye(aa *s)
 {
   if (!live(s)) return;
+  s->layout_at = 0;                                    /* it is we who go: that says nothing about how the phone bears another layout */
   if (!s->tls_on) { set_stage(s, AA_ENDED, "stopped"); return; }
   send_int(s, CH_CONTROL, F_CRYPT, M_BYE, 1, 1);
 }

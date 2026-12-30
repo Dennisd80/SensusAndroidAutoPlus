@@ -201,8 +201,8 @@ int main(int argc, char **argv)
   if (*knob_text("title") || *knob_text("artist")) {
     static u32 art[SONG_ART * SONG_ART];
     for (int i = 0; i < SONG_ART * SONG_ART; i++) art[i] = 0xC04000 + (i & 127);
-    if (knob("light", 0)) { strip_light(1); strip_song(knob_text("title"), knob_text("artist"), knob_text("arrival"), knob("art", 0) ? art : 0, knob("art", 0)); strip_light(knob("light", 0) == 1); }      /* 2: light, and then dark */
-    printf("song %d\n", strip_song(knob_text("title"), knob_text("artist"), knob_text("arrival"), knob("art", 0) ? art : 0, knob("art", 0)));
+    if (knob("light", 0)) { strip_light(1); strip_song(knob_text("title"), knob_text("artist"), knob("art", 0) ? art : 0, knob("art", 0)); strip_light(knob("light", 0) == 1); }      /* 2: light, and then dark */
+    printf("song %d\n", strip_song(knob_text("title"), knob_text("artist"), knob("art", 0) ? art : 0, knob("art", 0)));
   }
   int rounds = knob("rounds", 1), pictures_n = knob("pictures", 3), result = 0;
   for (int round = 0; round < rounds; round++) {

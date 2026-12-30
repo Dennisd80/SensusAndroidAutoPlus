@@ -364,8 +364,11 @@ def main():
     check("and the new way: only a roundabout has an exit", [e for e in ev() if e[0] != LANES] == [(EXIT, 2, 180, ""), (TURN, 14, 1, "Ring Road"), (TURN, 14, 1, "Ring Road"), (EXIT, 0, 0, ""), (TURN, 3, 1, "Ring Road"), (TURN, 14, 1, "Ring Road"), (TURN, 14, 1, "Ring Road")], ev())
     u.events.clear(); kind(33, (2, 1), (3, 135)); kind(33, (2, 1), (3, 90)); kind(43, (2, 1)); kind(32, (2, 2)); kind(32, (2, 2)); talk(u, p)      # as seen in a car: 33 has an angle, 32 and 43 have none
     check("the same exit at another angle is another roundabout; without an angle it is the same one, and most come with the number alone", [e for e in ev() if e[0] == EXIT] == [(EXIT, 1, 135, ""), (EXIT, 1, 90, ""), (EXIT, 2, 0, "")] and [e[1] for e in ev() if e[0] == TURN] == [13] * 5, ev())
-    u.events.clear(); p.message(9, 0x8005, pb((1, neg(-7)))); p.message(9, 0x8005, pb((1, neg(-7)), (3, neg(-5000)), (4, 1))); [p.message(9, 0x8007, pb((1, pb((1, pb((1, m))))))) for m in (neg(-3), 999, 12345)]; talk(u, p)
-    check("just past a turn it is 0 m, not four million km; and from 1 km on in km", [e[3] for e in ev()] == ["0 m", "0 m", "0 m", "999 m", "12.3 km"], ev())
+    u.events.clear(); p.message(9, 0x8005, pb((1, neg(-7)))); p.message(9, 0x8005, pb((1, neg(-7)), (3, neg(-5000)), (4, 1))); [p.message(9, 0x8007, pb((1, pb((1, pb((1, m))))))) for m in (999, neg(-3), 12345)]; talk(u, p)
+    check("just past a turn it is 0 m, not four million km; and from 1 km on in km", [e[3] for e in ev()] == ["0 m", "0 m", "999 m", "0 m", "12.3 km"], ev())
+    way = lambda m, s, *a: p.message(9, 0x8007, pb((1, pb((1, pb((1, m), (2, str(m)), (3, 1))), (2, s)))))
+    u.events.clear(); way(250, 20); way(0, 18); way(240, 17); way(0, 3); kind(8); way(0, 40); way(0, 2); way(0, 0); way(400, 30); way(0, 0); talk(u, p)
+    check("0 m while the turn is far off, or as the first word about a new one, is not known: the last that was told stays, or none", [(e[1], e[3]) for e in ev() if e[0] == DISTANCE] == [(250, "250 m"), (240, "240 m"), (0, "0 m"), (-1, ""), (-1, ""), (-1, ""), (400, "400 m"), (0, "0 m")], ev())
     ARRIVAL = 14; there = lambda at, m, shown, unit, s, *more: (2, pb((1, pb((1, m), (2, shown), (3, unit))), (2, at), (3, s)))
     u.events.clear(); p.message(9, 0x8007, pb((1, pb((1, pb((1, 350), (2, "350"), (3, 1))))), there("19:34", 5200, "5,2", 3, 420), there("20:10", 9000, "9", 3, 2580))); talk(u, p)
     check("the arrival: the first place the way goes to, as the phone writes it", ev() == [(DISTANCE, 350, 0, "350 m"), (ARRIVAL, 420, 0, "19:34 \u00c2\u00b7 5,2 km")], ev())

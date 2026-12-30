@@ -98,6 +98,7 @@ static void processors(void)
   if (!looked) { looked = 1; idle = dll_function(dll_load("coredll.dll"), "CeGetIdleTimeEx"); if (!idle) LOG("[car] the unit does not tell how busy it is"); }
   if (!idle) return;
   u32 now = GetTickCount(), ms = now - at;
+  static u32 told_at, busy, rounds;
   char t[120];
   int o = 0;
   for (u32 i = 0; i < 4; i++) {
@@ -105,10 +106,12 @@ static void processors(void)
     if (!idle(i + 1, &v)) break;
     u32 free_ms = v - was[i];
     was[i] = v;
-    if (at && ms) o += fmt(t + o, (int)sizeof t - o, "%s%u%%", o ? ", " : "", free_ms >= ms ? 0 : 100 - free_ms * 100 / ms);
+    u32 part = !ms || free_ms >= ms ? 0 : 100 - free_ms * 100 / ms;
+    if (at && ms) { o += fmt(t + o, (int)sizeof t - o, "%s%u%%", o ? ", " : "", part); busy += part; }
   }
   at = now;
   if (o) LOGD("[car] processors busy: %s", t);
+  if (++rounds % 5 == 1) { threads_tell(told_at ? now - told_at : 0, busy / 5); told_at = now; busy = 0; }      /* every half minute */
 }
 
 /* ---- day or night. The car sends it to the unit as it changes; the first word of QVICIFCarSignal's record has it: 0 nothing came yet,
