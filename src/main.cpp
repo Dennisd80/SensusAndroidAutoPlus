@@ -35,6 +35,7 @@ extern "C" int ihu_main(void)
   log_start(L"view");
   args_get(&args);
   LOG("[view] AAProdigy " APP_VERSION " in %S, %d arguments: %S; ihu_main at %x", dir, args.argc - 1, ihu_cmdline ? ihu_cmdline : L"(none)", (unsigned)ihu_main);
+  behind_make_way();                                       /* before anything looks at the marks on the disk: they may be the stand-in's */
   settings_load();
   video_check();
   plane_check();
@@ -79,6 +80,7 @@ extern "C" int ihu_main(void)
   mic_start();
   wheel_start();
   usb_start();
+  behind_start();
   LOG("[view] entering the event loop");
   int rc = QGuiApplication::exec();
   LOG("[view] exit %d", rc);

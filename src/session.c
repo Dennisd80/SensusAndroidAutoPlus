@@ -82,7 +82,7 @@ out:
   if (stage == AA_VERSION) dim_cover(0, 0);            /* the last song belongs to the last session */
   lock_in(&ui_lk);
   ui.stage = stage;
-  if (stage != AA_RUNNING) ui.projecting = ui.guiding = ui.playing = ui.exit = ui.exit_angle = ui.lanes[0] = 0;
+  if (stage != AA_RUNNING) ui.projecting = ui.guiding = ui.playing = ui.exit = ui.exit_angle = ui.lanes[0] = 0, ui.distance_m = -1;
   if (stage == AA_VERSION) ui.title[0] = ui.artist[0] = ui.album[0] = 0;
   lock_out(&ui_lk);
 }
@@ -145,16 +145,16 @@ static void on_event(void *c, int e, int a, int b, const char *t)
   case AA_EV_AUDIO: sound_stream(a, b); break;
   case AA_EV_AUDIO_FOCUS: sound_focus(a); break;
   case AA_EV_MIC: mic_open(a); break;
-  case AA_EV_EXIT: lock_in(&ui_lk); ui.exit = b >= 1 && b <= 360 ? a : 0; ui.exit_angle = b >= 1 && b <= 360 ? b : 0; other_exit = 1;      /* a number without an angle is not shown, nor an arrow drawn from it: Waze's is not the exit */ lock_out(&ui_lk); break;
+  case AA_EV_EXIT: lock_in(&ui_lk); ui.exit_said = a; ui.exit = b >= 1 && b <= 360 ? a : 0; ui.exit_angle = b >= 1 && b <= 360 ? b : 0; other_exit = 1;      /* a number without an angle is not shown, nor an arrow drawn from it: Waze's is not the exit */ lock_out(&ui_lk); break;
   case AA_EV_TURN:                                     /* how far it was to the last turn is not left standing beside a new one. Some phones say how far first, and then which turn */
     lock_in(&ui_lk);
-    if ((a != ui.sign || other_exit || !str_eq(ui.turn, t)) && GetTickCount() - far_at > 100) ui.distance[0] = 0;
+    if ((a != ui.sign || other_exit || ui.leaving != b >> 1 || !str_eq(ui.turn, t)) && GetTickCount() - far_at > 100) ui.distance[0] = 0, ui.distance_m = -1;
     other_exit = 0;
-    put(ui.turn, sizeof ui.turn, t); ui.sign = a; ui.guiding = b;
-    if (!b) ui.distance[0] = ui.lanes[0] = 0, ui.exit = ui.exit_angle = 0;
+    put(ui.turn, sizeof ui.turn, t); ui.sign = a; ui.guiding = b & 1; ui.leaving = b >> 1;
+    if (!b) ui.distance[0] = ui.lanes[0] = 0, ui.exit = ui.exit_said = ui.exit_angle = 0, ui.distance_m = -1;
     lock_out(&ui_lk);
     break;
-  case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); far_at = GetTickCount(); lock_out(&ui_lk); break;
+  case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); ui.distance_m = a; far_at = GetTickCount(); lock_out(&ui_lk); break;
   case AA_EV_SONG: lock_in(&ui_lk); if (a == 2) put(ui.album, sizeof ui.album, t); else if (a) put(ui.artist, sizeof ui.artist, t); else put(ui.title, sizeof ui.title, t); lock_out(&ui_lk); break;
   case AA_EV_LANES: lock_in(&ui_lk); put(ui.lanes, sizeof ui.lanes, t); lock_out(&ui_lk); break;
   case AA_EV_PLAYING: lock_in(&ui_lk); ui.playing = a; lock_out(&ui_lk); break;
@@ -343,6 +343,7 @@ void session_open(int wireless)
       LOG("[session] music on the live map: %s, %d of %d rows covered above and %d below", song ? "below it" : "no room for the song", c.map_edge_top, high, c.map_edge_y);
     }
     if (t_ours) { if (c.map_edge_top < card) c.map_edge_top = card; c.protocol = 43; }      /* the lowest that leaves the card out. From 5.0 on other things change as well */
+    else if (g_set.old_turns) c.protocol = 5;          /* mib2h-cluster-map asks for this in Volkswagens, with the map on their driver display: up to here Google Maps and Waze send the older messages */
     else if (c.protocol < 6) c.protocol = 6;           /* 1.1 knows nothing of displays; aasdk, which has their fields, asks for 1.6 */
   }
   map_low = song ? 1 : g_set.map_song && wide ? -1 : 0;
@@ -359,7 +360,7 @@ void session_open(int wireless)
   LOG("[session] a new one, %s: %dx%d at %d, of which %dx%d from %d,%d is shown on %dx%d, %d dpi", wireless ? "over Wi-Fi" : "on the cable", w, h, c.fps, uw, uh, cx, cy, g_set.full_w, g_set.full_h, c.dpi);
   LOG("[session] with: driver display %d, its map %d (%s), protocol %d, small layout %d, microphone %d, wireless %d, take over %d, %d pictures ahead, music %s, IHU 3.0 %d, OpenMAX %s", g_set.display, g_set.map,
       !c.map_dpi ? "not offered" : ours_map ? "in the car's own way" : wide ? "live" : "still", c.protocol, g_set.small_layout, g_set.mic, g_set.wireless, g_set.take_over, c.unacked, c.aac ? "as AAC" : "plain", ihu30(), old_unit() ? "no" : "yes");
-  lock_in(&ui_lk); ui.phone[0] = ui.turn[0] = ui.distance[0] = ui.title[0] = ui.artist[0] = 0; ui.projecting = ui.guiding = ui.playing = ui.sign = ui.exit = ui.exit_angle = 0; lock_out(&ui_lk);
+  lock_in(&ui_lk); ui.phone[0] = ui.turn[0] = ui.distance[0] = ui.title[0] = ui.artist[0] = 0; ui.projecting = ui.guiding = ui.playing = ui.sign = ui.exit = ui.exit_said = ui.exit_angle = 0; ui.distance_m = -1; lock_out(&ui_lk);
   video_start(w, h, cx, cy, uw, uh);
   lock_in(&lk);
   by_air = wireless;
@@ -407,6 +408,16 @@ void session_map_over(void) { lock_in(&lk); map_over = 1; aa_map(core, 0); lock_
 void session_audio_focus(int state, int by_itself) { if (state == AA_FOCUS_GAIN) dim_again(); if (!core) return; lock_in(&lk); aa_audio_focus(core, state, by_itself); lock_out(&lk); }
 void session_mic(const short *pcm, int samples) { if (!core) return; lock_in(&lk); aa_mic(core, pcm, samples); lock_out(&lk); }
 void session_driving(int r) { lock_in(&lk); restricted = r; if (core) aa_driving(core, r ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE); lock_out(&lk); }
+int session_live_map(int *night)
+{
+  int r = 0;
+  if (!core) return 0;
+  lock_in(&lk);
+  *night = at_night;
+  r = !map_over && map_wide && !map_ours && g_set.map == MAP_LIVE && g_set.display && !(g_set.song_alone && g_set.map_song) && aa_stage_of(core) == AA_RUNNING;
+  lock_out(&lk);
+  return r;
+}
 void session_night(int n) { lock_in(&lk); at_night = n; if (core) aa_night(core, n); lock_out(&lk); }      /* the live map keeps the theme that its phone was told at the connection, see map_theme there */
 void session_location(int lat, int lon) { lock_in(&lk); placed = 1; place_lat = lat; place_lon = lon; if (core) aa_location(core, lat, lon); lock_out(&lk); }
 void session_key(int code) { if (!core) return; lock_in(&lk); aa_key(core, code, 1); aa_key(core, code, 0); lock_out(&lk); }

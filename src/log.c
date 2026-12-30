@@ -112,6 +112,30 @@ static void to_disk(void)
 
 volatile u32 settings_taken;
 
+/* makes `to` the same as `from`, which only ever grows: what is missing is added */
+static int bring(const wchar_t *from, const wchar_t *to)
+{
+  static BYTE b[32768];
+  DWORD n, put, at;
+  int ok = 1;
+  HANDLE a = CreateFileW(from, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+  if (a == INVALID_HANDLE_VALUE) return 0;
+  HANDLE c = CreateFileW(to, GENERIC_WRITE, 0, 0, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+  if (c == INVALID_HANDLE_VALUE) { CloseHandle(a); return 0; }
+  at = GetFileSize(c, 0);
+  if (at > GetFileSize(a, 0)) { CloseHandle(c); c = CreateFileW(to, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0); at = 0; }
+  if (c == INVALID_HANDLE_VALUE) { CloseHandle(a); return 0; }
+  if (at < GetFileSize(a, 0)) {
+    SetFilePointer(a, (LONG)at, 0, FILE_BEGIN);
+    SetFilePointer(c, (LONG)at, 0, FILE_BEGIN);
+    while (ok && ReadFile(a, b, sizeof b, &n, 0) && n) ok = WriteFile(c, b, n, &put, 0) && put == n;
+    FlushFileBuffers(c);
+  }
+  CloseHandle(c);
+  CloseHandle(a);
+  return ok;
+}
+
 /* what the user may put on the stick for us, in the folder AAProdigy: settings.txt, and the certificate with its key */
 static int fetch(const wchar_t *stick, const wchar_t *name, const wchar_t *as)
 {
@@ -147,22 +171,31 @@ static void take_from(const wchar_t *stick)
   }
 }
 
-static void sticks(void)                               /* read only: nothing of ours is written to a stick */
+static void sticks(void)
 {
   static int before;
-  wchar_t w[340];
-  WIN32_FIND_DATAW s;
+  wchar_t to[340], from[340];
+  WIN32_FIND_DATAW s, r;
   int any = 0;
   HANDLE h = FindFirstFileW(L"\\UH*", &s);
   if (h != INVALID_HANDLE_VALUE) {
     do {
-      wsprintfW(w, L"\\%s\\%s", s.cFileName, APP_FOLDER);
-      if (!(s.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !ihu_file_exists(w)) continue;
-      any = 1;
-      if (!before) { LOG("[stick] found: %S", s.cFileName); take_from(s.cFileName); }
+      if (!(s.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+      wsprintfW(to, L"\\%s\\%s", s.cFileName, APP_FOLDER);
+      if (!ihu_file_exists(to)) CreateDirectoryW(to, 0);
+      if (!before) { LOG("[stick] found: %S", s.cFileName); if (!settings_frozen) take_from(s.cFileName); }
+      HANDLE k = FindFirstFileW(pattern, &r);
+      if (k == INVALID_HANDLE_VALUE) continue;
+      do {
+        wsprintfW(from, L"%s\\%s", dir, r.cFileName);
+        wsprintfW(to, L"\\%s\\%s\\%s", s.cFileName, APP_FOLDER, r.cFileName);
+        if (bring(from, to)) any = 1;
+      } while (FindNextFileW(k, &r));
+      FindClose(k);
     } while (FindNextFileW(h, &s));
     FindClose(h);
   }
+  if (any && !before) LOG("[stick] the logs are on it");
   before = any;
 }
 

@@ -80,12 +80,31 @@ typedef struct {
   int hud_guidance;                                    /* 1: the next turn on the head-up display and in the driver display's own place for it (hud.c), in a car that has a head-up display. Off as it comes */
   int car_position;                                    /* 1: the phone is offered the position from the car's own GPS (an IHU 3.2). 0, as it comes: the phone uses its own */
   int live_touch;                                      /* 1: a test. The phone is told that the driver display takes fingers, and Map zoom on the settings page sends a pinch. settings.txt only */
+  int old_turns;                                       /* 1: a test. The phone is asked for version 1.5 instead of 1.6, and tells its turns in the older messages: in those, it is said, Waze names the exit of a roundabout */
 } settings;
 extern settings g_set;
 void settings_load(void);
 void settings_save(void);
+extern int settings_frozen;
 extern volatile u32 settings_taken;                    /* how often settings came from a stick */
 int settings_text(const char *text, u32 n);            /* takes over what is in it; how many lines were understood */
+
+/* ---- behind.c: the stand-in, a program of its own (behind/main.c) that has the driver display's map go on when the unit has closed the app ---- */
+typedef struct {                                       /* memory both have; it is there while one of them runs */
+  volatile u32 stand_in;                               /* 1: it runs, or is about to */
+  volatile u32 beat;                                   /* GetTickCount() of the app's last look */
+  volatile u32 live_at;                                /* when the live map was last there; 0: never in this run */
+  volatile int night;
+  volatile int held;                                   /* the app holds behind_open() */
+  volatile u32 hud;                                    /* 1: the app has a turn on the head-up display */
+} behind_area;
+#define BEHIND_EXE L"AAProdigyBehind.exe"
+behind_area *behind_shared(void);
+HANDLE behind_open(void);                              /* a mutex the app holds for as long as it lives; the unit gives it free, however the app ends */
+HANDLE behind_leave(void);                             /* the event that ends it */
+void behind_make_way(void);                            /* the app opens: a stand-in gives back the phone and the display first */
+void behind_start(void);                               /* a new one waits for the end of this app */
+int session_live_map(int *night);                      /* 1: up, and with the live map */
 
 /* ---- usb.c ---- */
 void usb_start(void);
@@ -155,7 +174,7 @@ void session_screen(int ours);                         /* the picture can be see
 void session_part(int part);                           /* how much of its height, from the top, in 1/10000: the small view is wide, and the phone is asked to fit into it */
 
 enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
-typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, playing, exit, exit_angle;      /* exit: of the roundabout, 0: none. exit_angle: the angle its exit is drawn at, 1..360, the phone's; 0: it gave none, and then no exit is named or drawn */
+typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, leaving /* 1: the turn is the way out of the roundabout one is in */, playing, exit, exit_angle, exit_said /* the number of the exit, also when it came without an angle */, distance_m;      /* exit: of the roundabout, 0: none. exit_angle: the angle its exit is drawn at, 1..360, the phone's; 0: it gave none, and then no exit is named or drawn. distance_m: metres to the turn, -1: not known */
                  char head[80], detail[260], turn[170], distance[60], title[170], artist[170], album[170], phone[120], lanes[64]; } ui_state;
 void session_ui(ui_state *u);
 void ui_far(char *to, int cap, const ui_state *u);     /* how far, and the exit of a roundabout: "350 m, exit 2" */
@@ -268,7 +287,10 @@ void guide_give_back(void);
 void hud_check(void);                                  /* at the start, as guide_check */
 void hud_dare(void);
 void hud_start(void);                                  /* if the setting asks for it; once */
+void hud_test(void);                                   /* an arrow for 30 s, for a car that stands */
 void hud_end(void);
+void hud_clear(void);                                  /* for the stand-in: takes away what the app left there */
+int  car_speed_kmh(void);                              /* -1: not known */
 
 /* ---- wheel.c: the voice button on the steering wheel ---- */
 void wheel_start(void);

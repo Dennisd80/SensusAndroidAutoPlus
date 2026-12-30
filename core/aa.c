@@ -784,14 +784,14 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
       else if (r.field == 5) number = (int)r.v; else if (r.field == 6) angle = (int)r.v;
     leave_at(s, what >= 11 && what <= 13, number, angle);
     turn_picture(s, id, p, n, 0, 0);
-    event(s, AA_EV_TURN, old_sign(s, what, side), 1, t);
+    event(s, AA_EV_TURN, old_sign(s, what, side), what == 12 ? 3 : 1, t);
   } else if (id == 0x8005) {
     int m = (int)pb_get(p, n, 1, 0), shown = (int)pb_get(p, n, 3, 0), unit = (int)pb_get(p, n, 4, 0);
     if (shown > 0 && unit > 0 && unit < 8) {               /* as the phone shows it, in its own unit, in thousandths */
       if (unit == 3 || unit == 5 || ((unit == 2 || unit == 4) && shown < 10000 && shown % 1000 >= 100)) fmt(d, sizeof d, "%d.%d %s", shown / 1000, shown % 1000 / 100, unit_name(unit));
       else fmt(d, sizeof d, "%d %s", shown / 1000, unit_name(unit));
     } else meters(d, sizeof d, m);
-    event(s, AA_EV_DISTANCE, 0, 0, d);
+    event(s, AA_EV_DISTANCE, m < 0 ? 0 : m, 0, d);
   } else if (id == 0x8006) {                           /* the steps ahead: the first is the next */
     if (!inner(p, n, 1, &r)) return;
     int there = inner(r.data, r.len, 1, &q), what = there ? (int)pb_get(q.data, q.len, 1, 0) : 0;
@@ -799,14 +799,14 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
     turn_picture(s, id, r.data, r.len, there ? q.data : 0, there ? q.len : 0);
     if (inner(r.data, r.len, 2, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
     if (!t[0] && inner(r.data, r.len, 4, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
-    event(s, AA_EV_TURN, new_sign(s, what), 1, t);
+    event(s, AA_EV_TURN, new_sign(s, what), what == 44 || what == 46 ? 3 : 1, t);      /* Waze tells a roundabout in two steps, 45 the way in and 46 the way out, with no exit in either */
     lanes(s, r.data, r.len);
   } else if (id == 0x8007) {
     if (!inner(p, n, 1, &r) || !inner(r.data, r.len, 1, &q)) return;
     int unit = (int)pb_get(q.data, q.len, 3, 0);
     if (inner(q.data, q.len, 2, &x)) { copy_text(t, 40, &x); fmt(d, sizeof d, "%s%s%s", t, unit_name(unit)[0] ? " " : "", unit_name(unit)); }
     else meters(d, sizeof d, (int)pb_get(q.data, q.len, 1, 0));
-    event(s, AA_EV_DISTANCE, 0, 0, d);
+    { int m = (int)pb_get(q.data, q.len, 1, 0); event(s, AA_EV_DISTANCE, m < 0 ? 0 : m, 0, d); }
   }
 }
 

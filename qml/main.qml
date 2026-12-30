@@ -104,6 +104,7 @@ Item {
     property int turnCard: 1                        // the next turn on the live map: 0 our card, 1 the one the phone draws itself
     property int mapZoom: 100                       // of the live map, in percent: more is nearer
     property int mapTouch: 0                        // 1: a test, the zoom is two buttons that send a pinch to the phone at once
+    property int oldTurns: 0                        // 1: a test, the phone tells its turns in the older messages
     property int hudGuidance: 0                     // 1: the next turn on the windscreen's head-up display, in a car that has one
     property int carPosition: 0                     // 1: the phone is offered the position from the car's own GPS; not on an IHU 3.0
     property int turnPictures: 1                    // 1: a roundabout is shown with the navigation app's own picture
@@ -388,6 +389,11 @@ Item {
                     Choice { width: parent.width; height: 80; name: "Turn by turn"; values: [0, 1]; texts: ["Ours", "App's"]; now: plane.turnCard; onPicked: plane.command(25, value) }
                 }
                 Flip { objectName: "hudGuidance"; width: parent.width; height: 84; name: "Head-up display"; hint: "The next turn, in a car that has one"; now: plane.hudGuidance; onPicked: plane.command(29, value) }
+                Card {
+                    objectName: "hudTest"; visible: plane.hudGuidance === 1; width: parent.width; height: 80      // one row for both: there is no more room above the bar
+                    Press { anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter } width: (parent.width - 44) / 2; height: 60; label: "Test arrow, 30 s"; onHit: plane.command(32, 0) }
+                    Press { anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter } width: (parent.width - 44) / 2; height: 60; label: plane.oldTurns ? "Waze exits: on" : "Waze exits: off"; onHit: plane.command(33, 1 - plane.oldTurns) }
+                }
             }
         }
 

@@ -338,14 +338,16 @@ def main():
     TURN, DISTANCE, SONG, PLAYING = 7, 8, 9, 10
     ev = lambda: [e for e in u.events if e[0] >= TURN]
     u.events.clear(); p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 1350), (2, 60))); talk(u, p)
-    check("the next turn, told the old way", ev() == [(TURN, 2, 1, "Main Street"), (DISTANCE, 0, 0, "1.3 km")], ev())
+    check("the next turn, told the old way", ev() == [(TURN, 2, 1, "Main Street"), (DISTANCE, 1350, 0, "1.3 km")], ev())
     u.events.clear(); p.message(9, 0x8005, pb((1, 482), (2, 60), (3, 300000), (4, 4))); p.message(9, 0x8005, pb((1, 482), (3, 1500), (4, 5))); talk(u, p)
     check("in the phone's own unit", [e[3] for e in ev()] == ["300 mi", "1.5 mi"], ev())
     u.events.clear()
     step = lambda kind, text, road: pb((1, pb((1, kind))), (2, pb((1, text))), (4, pb((1, road))))
     p.message(9, 0x8006, pb((1, step(8, "Turn right onto High Street", "High Street")), (1, step(39, "Arrive", "")), (2, pb((1, "Home")))))
     p.message(9, 0x8007, pb((1, pb((1, pb((1, 350), (2, "350"), (3, 1))), (2, 30))), (3, pb((1, "Main Street"))))); p.message(9, 0x8006, pb((1, step(34, "", "Ring Road")))); talk(u, p)
-    check("and the new way", ev() == [(TURN, 3, 1, "Turn right onto High Street"), (DISTANCE, 0, 0, "350 m"), (TURN, 14, 1, "Ring Road")], ev())
+    check("and the new way", ev() == [(TURN, 3, 1, "Turn right onto High Street"), (DISTANCE, 350, 0, "350 m"), (TURN, 14, 1, "Ring Road")], ev())
+    u.events.clear(); p.message(9, 0x8006, pb((1, step(45, "", "Ring Road")))); p.message(9, 0x8006, pb((1, step(46, "", "Ring Road")))); talk(u, p)
+    check("a roundabout in two steps, as Waze tells it: in, and out", ev() == [(TURN, 14, 1, "Ring Road"), (TURN, 14, 3, "Ring Road")], ev())
     LANES = 12; lane = lambda *d: (3, pb(*((1, pb(*(((1, s),) + (((2, 1),) if on else ())))) for s, on in d)))
     ahead = lambda *l: p.message(9, 0x8006, pb((1, pb((1, pb((1, 8))), (2, pb((1, "High Street"))), *l)), (1, pb((1, pb((1, 7))), lane((4, 1))))))
     u.events.clear(); ahead(lane((4, 0)), lane((1, 0), (5, 1)), lane((5, 1))); ahead(lane((4, 0)), lane((1, 0), (5, 1)), lane((5, 1))); ahead(); talk(u, p)
