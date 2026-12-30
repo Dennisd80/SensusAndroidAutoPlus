@@ -94,7 +94,8 @@ const char *lang_words(void);                          /* all of them, for the p
 const char *tr(const char *english);                   /* in the user's language; the English itself where there is no translation */
 
 /* ---- usb.c ---- */
-void usb_start(void);
+void usb_start(void);                                  /* looks for the phone, and does no more until usb_go(): the page and all that a session needs are there */
+void usb_go(void);
 void usb_end(void);                                    /* the app leaves */
 void usb_retry(void);                                  /* the user wants another try */
 void usb_wake(void);                                   /* there is something to send */
@@ -219,6 +220,7 @@ void mic_open(int on);
 
 /* ---- car.c ---- */
 void car_start(void);
+int  car_known(void);                                  /* 1: day or night and the kind of the driver display have been asked for: a session can begin */
 void car_processes(int all);                           /* writes to the log what runs, and looks for the car's own Android Auto */
 extern volatile int car_stock_app;
 u32 car_process_id(const char *name);                  /* 0: it does not run, or more than once */
