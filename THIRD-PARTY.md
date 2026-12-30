@@ -4,6 +4,9 @@ Android Auto+ (AAProdigy until 0.1.3) is under the GPL 3.0 (`LICENSE`), the lice
 
 | Part | By | Licence |
 |---|---|---|
+| Everything that is not named below as changed in this fork | [Android Auto+](https://github.com/aaayd/SensusAndroidAutoPlus) (aaayd and contributors), 3.8.3 beta, commit 4129878 | GPL 3.0 |
+| `src/hud.c`: the queue, the messages, the captured frames and the order in which arrows change; the car's speed over ground in `src/car.c` | [Elliot Nash (icanflyit)](https://github.com/elliotnash/SensusAndroidAutoPlus), branch `feat/hud`, commit 54c6821; changed here. See also [sensus-hud-research](https://github.com/elliotnash/sensus-hud-research) (MIT) | GPL 3.0 |
+| `behind/main.c`, `src/behind.c`, and the sound beside the radio in `src/sound.c` | written for this fork on top of Android Auto+; what a car does then was first seen by [SensusCarPlay](https://github.com/klusekP/SensusCarPlay-Source) (klusekP, GPL 3.0) | GPL 3.0 |
 | Look and colours of the pages (`qml/`), the order and content of the messages in `core/aa.c` | [OpenAuto Prodigy](https://github.com/mrmees/openauto-prodigy) and [open-android-auto](https://github.com/mrmees/open-android-auto) (mrmees). Its C++ and Qt 6 cannot run on this unit, so this is written anew in C for it | GPL 3.0 |
 | Also compared with | [aasdk](https://github.com/opencardev/aasdk) and [openauto](https://github.com/opencardev/openauto) (GPL 3.0), [Hyundai-Gen15-AA-Mod](https://github.com/kvonloraque/Hyundai-Gen15-AA-Mod) (GPL 3.0), [open-headunit](https://github.com/andreknieriem/open-headunit) | no code of theirs |
 | `core/`, `src/`, `tests/`: the protocol core and everything that deals with the unit | SensusAuto, SensusMirror, RemoteLogger and Homebrew (aaayd); the HMI sequence follows sls13n's [sensus-sdk](https://github.com/sls13n/sensus-sdk) | here GPL 3.0 |

@@ -1,4 +1,20 @@
-# Android Auto+
+# Android Auto+, trial fork with head-up display and FM
+
+> [!WARNING]
+> **This is an unofficial fork of [aaayd/SensusAndroidAutoPlus](https://github.com/aaayd/SensusAndroidAutoPlus), and a trial version.** It is not made or supported by the makers of Android Auto+.
+> For normal use, take the original. Please do not report problems with this fork there.
+>
+> It is based on the 3.8.3 beta (commit [`4129878`](https://github.com/aaayd/SensusAndroidAutoPlus/commit/4129878)) and was made with an LLM too. Earlier builds (hud3, hud4) were driven in one car, a Volvo V60 of 2020 with an IHU 3.2; the present one, hud5, has been tested on a PC only.
+
+What is different here:
+
+- **Head-up display:** the next turn is sent to the car's own `DIMManager.exe` over its message queue, after the work of [Elliot Nash (icanflyit)](https://github.com/elliotnash/SensusAndroidAutoPlus/tree/feat/hud), instead of by a library that is loaded into that program.
+- **FM with the map:** when the car closes the app because the radio is chosen, a small second program (`behind/main.c`) takes over the phone and keeps the live map on the driver display. Opening the app again stops the radio.
+- **Logs** are also copied to a USB stick that is in the car.
+
+The rest of this page is that of the original.
+
+---
 
 > [!NOTE]
 > Yes, this is almost entirely written by an LLM. Do with that what you will.
@@ -37,6 +53,9 @@ A big thank you to **Joker**, for his IHU 3.0 and 3.1 implementation and for bri
 
 ## Credits
 
+- [Android Auto+](https://github.com/aaayd/SensusAndroidAutoPlus) by aaayd and its contributors: the app itself, which this fork only changes in a few places
+- [Elliot Nash (icanflyit)](https://github.com/elliotnash): the way to the head-up display, from [their fork](https://github.com/elliotnash/SensusAndroidAutoPlus/tree/feat/hud) and [sensus-hud-research](https://github.com/elliotnash/sensus-hud-research)
+- [SensusCarPlay](https://github.com/klusekP/SensusCarPlay-Source) by klusekP: showed in a car that a second program goes on when the unit ends the app, and how a car gives its sound
 - [OpenAuto Prodigy](https://github.com/mrmees/openauto-prodigy) and [open-android-auto](https://github.com/mrmees/open-android-auto) by mrmees, which this app is made after, and whose head unit certificate it reuses
 - [aasdk](https://github.com/opencardev/aasdk) and [openauto](https://github.com/opencardev/openauto) by opencardev
 - [OpenIHU](https://github.com/x119/OpenIHU) by X119 and [sensus-sdk](https://github.com/sls13n/sensus-sdk) by sls13n
