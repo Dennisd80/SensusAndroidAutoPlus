@@ -382,6 +382,85 @@ static int route1_vswap(HANDLE proc, const u8 *filebuf, u32 filelen, int ci)
   return 1;
 }
 
+/* Firing kick the first time: once the vtable pointer is swapped, kick runs when DIMManager next calls a
+ * virtual method on the hooked EventHandler. It does so constantly once something drives the DIM, but on a
+ * quiet cold start it may not within the ten seconds the app waits - so we nudge it ourselves, exactly as the
+ * research tile did: write one turn record into DIMManager's own HMI queue (UI_FUNCDB_QUEUE_FUNCTION_14) and
+ * fire its wake event. DIMManager's server thread then dispatches it, calls the EventHandler, hits a
+ * trampoline and runs kick - on its own thread, as intended. The handshake is a good citizen: mutex-guarded,
+ * written only when the queue is idle (syncWord 0), and the syncWord is restored if the server never consumes
+ * it. The record is the tile's canned "Calculating..." area; the worker, once started, draws the real turn
+ * over it within a moment. */
+static const wchar_t HUD_Q_NAME[] = L"UI_FUNCDB_QUEUE_FUNCTION_14";
+static const wchar_t HUD_Q_SYNC[] = L"UI_FUNCDB_QUEUE_SYNC_FUNCTION_14";
+static const wchar_t HUD_Q_WAIT[] = L"UI_FUNCDB_SERVER_FUNCWAIT_14";
+static const wchar_t *const HUD_Q_WAKE[] = { L"EVHANDLER_EVNAME_DIMMANAGER.EXE", L"EVHANDLER_EVNAME_DIMManager.exe", L"EVHANDLER_EVNAME_DIMManager" };
+#define HUD_NQWAKE (int)(sizeof HUD_Q_WAKE / sizeof HUD_Q_WAKE[0])
+static const u32 hud_tbt_replay[] = {
+  0x000E0004, 0x16A416F0, 0x00000001, 0x00000001, 0x0000000A, 0x16A45A00, 0x00000001, 0x00000002,
+  0x00000003, 0x00000004, 0x00000005, 0x00000006, 0x00000007, 0x00000008, 0x00000009, 0x0000000A,
+  0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000001,
+  0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000000, 0x00000000,
+  0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+  0x00000000, 0x00000001, 0x00000001, 0x00000001, 0x00000001, 0x00000001, 0x00000001, 0x00000001,
+  0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000001,
+  0x00000001, 0x00000001, 0x00000001, 0x00000001, 0x00000001, 0x00000001, 0x00000001, 0x00000001,
+  0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+  0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+  0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x0000000C,
+  0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+  0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x0000000C,
+  0x00610043, 0x0063006C, 0x006C0075, 0x00740061, 0x006E0069, 0x20260067, 0x00000000, 0x00000000,
+  0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+  0x00000000, 0x00000000, 0x00000000, 0x00000000, 0xFFFFFFFF, 0xFFFFFFFF, 0x00000000, 0xFFFFFFFF,
+  0x00000000,
+};
+#define HUD_TBT_WORDS (u32)(sizeof hud_tbt_replay / sizeof hud_tbt_replay[0])
+static u32 qrd(volatile u8 *b, u32 o) { return *(volatile u32 *)(b + o); }
+static void qwr(volatile u8 *b, u32 o, u32 v) { *(volatile u32 *)(b + o) = v; }
+
+static int trig_once(void)                             /* 1 if DIMManager dispatched it (kick ran) */
+{
+  HANDLE hmap = CreateFileMappingW((HANDLE)(size_t)-1, 0, 4 /* PAGE_READWRITE */, 0, 0x10410, HUD_Q_NAME);
+  DWORD e = GetLastError();
+  if (!hmap || e != 183 /* ERROR_ALREADY_EXISTS */) { LOGE("[hud] DIMManager's turn queue is not there (error %u): kick was not nudged, it will start on the car's own next event", e); if (hmap) CloseHandle(hmap); return 0; }
+  volatile u8 *b = (volatile u8 *)MapViewOfFile(hmap, 6 /* read and write */, 0, 0, 0x10410);
+  if (!b) { LOGE("[hud] cannot map DIMManager's turn queue, error %u", GetLastError()); CloseHandle(hmap); return 0; }
+  HANDLE mtx = CreateMutexW(0, 0, HUD_Q_SYNC), fw = CreateEventW(0, 0, 0, HUD_Q_WAIT), wake[HUD_NQWAKE];
+  int ex[HUD_NQWAKE], nex = 0, consumed = 0;
+  for (int i = 0; i < HUD_NQWAKE; i++) { wake[i] = CreateEventW(0, 0, 0, HUD_Q_WAKE[i]); ex[i] = (wake[i] && GetLastError() == 183) ? 1 : 0; if (ex[i]) nex++; }
+  if (!mtx || !fw) LOGE("[hud] the turn queue's mutex/flip event did not open, error %u", GetLastError());
+  else if (!nex) LOGE("[hud] DIMManager's wake event does not exist; it would not pick up a turn");
+  else if (WaitForSingleObject(mtx, 2000) != 0) LOGE("[hud] could not take the turn-queue mutex in 2 s");
+  else {
+    u32 sw = qrd(b, 0x10);
+    if (sw != 0) { LOG("[hud] a turn is already pending in the queue (sync %u); leaving it, kick will fire on it", sw); ReleaseMutex(mtx); consumed = 1; }
+    else {
+      for (u32 i = 0; i < HUD_TBT_WORDS; i++) qwr(b, 0x14 + i * 4, hud_tbt_replay[i]);
+      qwr(b, 0x08, HUD_TBT_WORDS * 4); qwr(b, 0x0C, 0); qwr(b, 0x10, 1);
+      int fired = 0; for (int i = 0; i < HUD_NQWAKE; i++) if (ex[i] && wake[i]) { SetEvent(wake[i]); fired++; }
+      ReleaseMutex(mtx);
+      int released = 0, first2 = -1;
+      for (int i = 0; i < 1000; i++) {
+        sw = qrd(b, 0x10);
+        if (sw == 0) { consumed = 1; break; }            /* server dispatched it: kick ran on its thread */
+        if (sw == 4 && !released) { if (WaitForSingleObject(mtx, 2000) == 0) { if (qrd(b, 0x10) == 4) qwr(b, 0x10, 0); ReleaseMutex(mtx); } if (fw) SetEvent(fw); released = 1; consumed = 1; }
+        else if (sw == 2) { if (first2 < 0) first2 = i; else if (i - first2 > 200 && !released) { if (WaitForSingleObject(mtx, 2000) == 0) { if (qrd(b, 0x10) != 0) qwr(b, 0x10, 0); ReleaseMutex(mtx); } if (fw) SetEvent(fw); released = 1; consumed = 1; } }
+        else if (sw == 1 && i >= 200) { if (WaitForSingleObject(mtx, 2000) == 0) { if (qrd(b, 0x10) == 1) qwr(b, 0x10, 0); ReleaseMutex(mtx); } break; }
+        Sleep(5);
+      }
+      if (!consumed && qrd(b, 0x10) != 0) { if (WaitForSingleObject(mtx, 2000) == 0) { qwr(b, 0x10, 0); ReleaseMutex(mtx); } }
+      LOG("[hud] nudged DIMManager's turn queue to start the helper (fired %d, %s)", fired, consumed ? "dispatched" : "not confirmed in 5 s");
+    }
+  }
+  for (int i = 0; i < HUD_NQWAKE; i++) if (wake[i]) CloseHandle(wake[i]);
+  if (fw) CloseHandle(fw);
+  if (mtx) CloseHandle(mtx);
+  UnmapViewOfFile((void *)b);
+  CloseHandle(hmap);
+  return consumed;
+}
+
 static int load_it(void)
 {
   DWORD n = 0;
@@ -417,6 +496,7 @@ static int load_it(void)
   CloseHandle(process);
   ihu_free(a);
   if (!ok) { mark(0); return 0; }
+  trig_once();                                         /* fire kick now rather than wait for the car's own next event */
   return 1;
 }
 
