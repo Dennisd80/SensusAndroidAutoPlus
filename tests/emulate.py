@@ -228,6 +228,37 @@ class Car:
     decodes = False                                    # on an IHU 3.0: the car's own decoder is at work, in another program, so its named events exist
 
 
+class Guide:                                           # IPILib.dll and NEventBaseLib.dll, with their functions as far from each other as in an IHU 3.2's, and the wave device for directions
+    there, granted, mine, receiver, vtable, asked, given_back, ends = False, True, 0, 0, 0, 0, 0, 0.0
+    wave = []                                          # what was played there: when, and the samples
+    A, B = STUBS + 0x21000, STUBS + 0x91000
+    at = {A: "g_owner", A + 0x32FE8: "g_ctor", A + 0x31678: "g_init", A + 0x316FC: "g_attach", A + 0x31AB4: "g_loop", A + 0x31A10: "g_quit", A + 0x62958: "g_nav", A + 0x327F4: "g_connect", A + 0x32854: "g_connected",
+          A + 0x10: "g_mute", A + 0x20: "g_status", A + 0x30: "g_receiver", B: "g_event", B + 0xED4: "g_event_loop", B - 0x3B4: "g_stop"}
+    exports = {"?GetInstance@IPI_ExternalInterface@@": "g_owner", "??0IPI_ExternalInterface@@": "g_ctor", "?Initialize@IPI_ExternalInterface@@": "g_init", "?NotifyEventHandler@IPI_ExternalInterface@@": "g_attach",
+               "?MsgWaitLoop@IPI_ExternalInterface@@": "g_loop", "?QuitWait@IPI_ExternalInterface@@": "g_quit", "?GetInstance@IPI_Navi@@": "g_nav", "?ConnectProc@IPI_Core@@": "g_connect", "?IsConnected@IPI_Core@@": "g_connected",
+               "?GetSoundOutStatusWithMute@IPI_HMIManager@@": "g_mute", "?GetSoundOutStatus@IPI_HMIManager@@": "g_status", "??0IPI_HMIReplyEventReceiver@@": "g_receiver", "??0NEventHandler@@": "g_event",
+               "?EventWaitLoop@NEventHandler@@": "g_event_loop", "?Stop@NEventHandler@@": "g_stop"}
+
+    @classmethod
+    def address(c, name):                              # 0: not one of these
+        if not c.there: return 0
+        if name.startswith("?receiver@IPI_HMIReplyEvent@@"): c.receiver = c.receiver or alloc(4); return c.receiver
+        return next((a | 1 for k, w in c.exports.items() if name.startswith(k) for a, v in c.at.items() if v == w), 0)
+
+    @classmethod
+    def called(c, n):
+        if n == "g_owner": return c.mine
+        if n == "g_init": c.mine = arg(0); w32(c.mine + 4 * 32, 8192, 1)
+        elif n == "g_receiver": c.vtable = c.vtable or alloc(512); w32(arg(0), c.vtable); w32(c.receiver, arg(0))
+        elif n in ("g_loop", "g_event_loop"): return pause(n, 1e12, lambda: False)
+        elif n == "g_nav": return 0x7000F300
+        elif n == "g_connected": return 1
+        elif n == "g_mute":
+            assert [arg(i) for i in range(4)] == [38, 1, 0, 21]; c.asked += 1; o = u32(c.receiver); e = alloc(64); w32(e + 28, 0 if c.granted else 1); w32(e + 36, 21); later(u32(u32(o) + 8), o, e)
+        elif n == "g_status": c.given_back += 1
+        return 0
+
+
 class Usb:                                             # aoap.dll and the bus, as read
     phone, connected, there, ident, known, registered = None, False, False, None, [], None
     spawned, spawns, service_runs = [], True, staticmethod(lambda: False)      # programs started by the app; whether that works; the service is there already
@@ -378,7 +409,7 @@ class Plane:
 
 def on_call(_uc, at, _size, _):
     global updates, last_error
-    n = names[(at - STUBS) // 4]
+    n = Guide.at.get(at) or names[(at - STUBS) // 4]
     r = 0
     called.add(n)
     if STORY in COMES:
@@ -529,7 +560,7 @@ def on_call(_uc, at, _size, _):
     elif n == "AddVectoredExceptionHandler": Car.crash = arg(1); r = 1
     elif n == "LoadLibraryW": name = wstr(arg(0)); r = 0 if name in missing else handle(name); last_error = 126 if not r else 0
     elif n == "GetProcAddressW":
-        name = wstr(arg(1)); r = 0 if name in missing else stub(name); asked.add((files.get(arg(0)), name))
+        name = wstr(arg(1)); r = 0 if name in missing else Guide.address(name) or stub(name); asked.add((files.get(arg(0)), name))
     elif n in ("CreateToolhelp32Snapshot",): r = handle([arg(0)])
     elif n in ("Process32First", "Process32Next", "Module32First", "Module32Next"):
         s = files[arg(0)]
@@ -719,6 +750,15 @@ def on_call(_uc, at, _size, _):
         elif n == "glViewport": drawn["last"] = tuple(arg(i) for i in range(4))
         elif n == "glDrawArrays": drawn["at"] = drawn["last"]; drawn["mixed"] = drawn.get("mix") if drawn.get("blend") else None
     # sound: played at the speed of the clock
+    elif n.startswith("g_") and at in Guide.at:
+        r = Guide.called(n)
+        if r is None: return
+    elif n == "waveOutGetNumDevs": r = 3 if Guide.there else 0
+    elif n == "waveOutGetDevCapsW" or n == "waveOutGetDevCaps": wput(arg(1) + 8, ("One", "Two", "RG Output")[arg(0)])
+    elif n == "waveOutOpen" and Guide.there and arg(1) == 2: w32(arg(0), 177); assert struct.unpack("<HHI", uc.mem_read(arg(2), 8)) == (1, 1, 16000)
+    elif n == "waveOutWrite" and arg(0) == 177:
+        a, length = u32(arg(1)), u32(arg(1) + 4); Guide.ends = max(Guide.ends, now); Guide.wave.append((Guide.ends, struct.unpack("<%dh" % (length // 2), uc.mem_read(a, length)))); Guide.ends += length / 32; wave_done.append((Guide.ends, arg(1)))
+    elif n in ("waveOutReset", "waveOutClose") and arg(0) == 177: pass
     elif n == "waveOutOpen": w32(arg(0), 77); f = struct.unpack("<HHI", uc.mem_read(arg(2), 8)); Car.rate, Car.out = f[2], arg(1); Car.log.append(("open", arg(1), f[2])); Car.played.setdefault(arg(1), bytearray())
     elif n in ("waveOutPrepareHeader", "waveInPrepareHeader", "waveOutUnprepareHeader", "waveInUnprepareHeader", "waveInStart", "waveInReset"): pass
     elif n == "waveOutReset": wave_done.clear()
@@ -841,6 +881,7 @@ class Ink: at, size, alive, drawn, font, high = 0, (0, 0), 0, [], "", 0
 
 born, asked, wave_done, pending, called = [], set(), [], [], set()
 uc.hook_add(UC_HOOK_CODE, on_call, begin=STUBS, end=STUBS + 0xEFFF)
+if STORY == "201": [uc.mem_write(a, b"\x70\x47\x00\xbf") for a in Guide.at]; uc.hook_add(UC_HOOK_CODE, lambda uc, at, size, data: at in Guide.at and on_call(uc, at, size, data), begin=Guide.A, end=Guide.B + 0xFFF)
 
 
 # ---- the decoder ----
@@ -3725,6 +3766,55 @@ def story_198():
 def story_195():
     """after a run that ended while the car was asked: left alone"""
     Unit(0x92, "last_source = 17\r\n"); open(os.path.join(DATA, "radio.try"), "w").close(); start(); place(4); advance(5000); check("nothing is asked", Dipo.sent == [] and "left alone until the setting" in the_log(), Dipo.sent)
+
+
+def story_199():
+    """keep_radio: the button for whose sound plays, without leaving the app"""
+    u = Unit(0x11); start(); place(4); advance(3000); check("the page knows that the car plays", props["carAudio"] == 2, props.get("carAudio"))
+    r = Radio.__new__(Radio); r.connect(); every.append(r.flow); place(3); advance(400); check("a third hole in the small view", drawn[("at", 6)] == (37, 1), drawn[("at", 6)])
+    emit("command(int,int)", 36, 1); r.p.message(0, 18, pb((1, 1))); a = u.follow(1); b = r.p.last(0, 19)
+    check("the phone's sound: the car is asked once, and the phone is told to play and heard", a == 0x92 and Dipo.sent == [0x92] and b == GAIN and r.heard(500) > 400 and (126, 1) in r.p.keys, (a, b, Dipo.sent, r.p.keys))
+    check("the page shows it", props["carAudio"] == 1); touch(); emit("command(int,int)", 36, 2); a = u.follow(2); b = r.p.last(0, 19)
+    check("the car's sound, right after a touch: what played before goes on, and the phone is told", a == 0x11 and b == LOSS_ITSELF and r.heard(500) == 0 and props["carAudio"] == 2, (a, b, Dipo.sent)); a = r.wants(1); check("the phone does not take it back", a == LOSS and len(Dipo.sent) == 2, (a, Dipo.sent))
+    emit("command(int,int)", 36, 1); r.p.message(0, 18, pb((1, 1))); a = u.follow(3); check("and the phone again", a == 0x92 and r.p.last(0, 19) == GAIN and r.heard(500) > 400, (a, Dipo.sent))
+    emit("command(int,int)", 35, 0); advance(1500); check("the setting is switched off: no button", props["carAudio"] == 0 and drawn[("at", 6)] == (37, 0), (props["carAudio"], drawn[("at", 6)]))
+
+
+def story_200():
+    """the voice button as in cars: another call comes 3 ms after each of its own, and some of them are not seen at all"""
+    AA = 0x210000; info = unit_memory("UI_FUNCDB_SHAREDINFO_MEMORY", 0x43C4)
+    wput(info + 0x88, "ANDROIDAUTO"); q = unit_memory("UI_FUNCDB_QUEUE_FUNCTION_00", 0x2010); w32(q, 0x2000); w32(info + 0x80, 1)
+    def tell(*words):
+        for _ in hmi_call(0, *words): pass
+    def key(kind, seen=True, stays=3): tell(AA | 2, 3, kind); seen and advance(stays); tell(0x8000); advance(1)
+    def hold(*seen, stays=3):
+        for kind, wait in ((0, 800), (1, 600), (2, 300)): key(kind, kind in seen, stays); advance(wait)
+        p.message(0, 17, pb((1, 1))); p.message(0, 17, pb((1, 2))); advance(500); n = len(p.holds); p.holds.clear(); return n
+    start(); place(4); advance(5000); p = new_phone(); plug(p); check("a phone is connected", session(p) and "can be heard" in the_log(), p.stage)
+    a = [hold(0, 1, 2, stays=ms) for ms in (3, 3, 3, 2, 2, 2)]; check("each hold asks the phone once, though its word stays for 2 or 3 ms only", a == [1] * 6, a)
+    a = hold(1, 2); check("the press was not seen: the hold counts", a == 1 and "its press was not seen" in the_log(), a)
+    a = hold(1); check("only the hold was seen", a == 1, a)
+    a = hold(0, 2); check("the hold was not seen: the phone is asked when the button is let go", a == 1 and "the word for that was not seen" in the_log(), a)
+    for ms in (150, 400, 700): key(0); advance(ms); key(2); advance(900)
+    check("a short press is left to the car", not p.holds, p.holds); a = hold(2); check("a release alone says nothing", a == 0, a)
+
+
+def story_201():
+    """the car's own source for directions, granted: speech is whole there, and the music goes on"""
+    Guide.there = True; start(); place(4); advance(2500); p = new_phone(); plug(p); check("a phone is connected", session(p)); emit("command(int,int)", 22, 1); advance(1500)
+    check("the car's library is found", "source for directions can be asked for" in the_log(), the_log()[-600:])
+    def says(ms, late=lambda k: 0):                    # 20 ms of speech every 20 ms, as phones send it, some of it late
+        Guide.wave.clear(); p.message(5, 0x8001, pb((1, 2), (2, 0))); t0 = now; k = 0
+        while k * 20 < ms:
+            if now - t0 >= k * 20 + late(k): p.data(5, int(now * 1000), struct.pack("<320h", *[3000] * 320)); k += 1
+            else: advance(5)
+        advance(500); p.message(5, 0x8002, b""); advance(2500); w = list(Guide.wave)
+        s = [v for _, b in w for v in b]; a = next((i for i, v in enumerate(s) if v), 0); z = len(s) - next((i for i, v in enumerate(reversed(s)) if v), 0)
+        return sum(v != 0 for v in s) / 16, sum(v == 0 for v in s[a:z]) / 16, sum(max(0, t2 - t1 - len(b) / 16) for (t1, b), (t2, _) in zip(w, w[1:]) if t2 < t0 + ms)      # ms heard, ms of silence within, ms in which the device had nothing
+    a = says(3000); check("three seconds, whole, without a gap", a[0] > 2950 and a[1] == 0 and a[2] == 0, a); check("asked for once, and given back", (Guide.asked, Guide.given_back) == (1, 1), (Guide.asked, Guide.given_back))
+    a = says(3000, lambda k: 60 if k % 25 in (0, 1, 2) else 0); check("some of it 60 ms late: still whole", a[0] > 2950 and a[1] == 0 and a[2] == 0, a)
+    a = says(200); check("a word of 0.2 s is played to its end", a[0] > 190 and a[1] == 0, a)
+    Guide.granted = False; a = says(1000); check("refused: it is in the music, as ever", a[0] == 0 and "refused" in the_log(), a)
 
 
 def story_192():

@@ -211,6 +211,7 @@ public:
     }
     case 31: session_map_pinch(v > 0); return;         /* the test with live_map_touch */
     case 35: g_set.keep_radio = v != 0; if (v) { radio_dare(); radio_start(); } break;      /* at once: the next time the phone wants the sound */
+    case 36: if (v == 2) radio_pick(1); else { sound_user(); radio_pick(0); session_key(AA_KEY_PLAY); } return;      /* whose sound: 2 the car's, 1 the phone's, which is told to play */
     case 24: g_set.turn_pictures = v != 0; break;      /* roundabouts with the navigation app's own picture; at the next connection */
     case 23: if (v < 50 || v > 300) return; g_set.voice_volume = v; break;      /* at once: the next sample is that loud */
     case 22: g_set.guidance_source = v != 0; guide_dare(); guide_start(); break;      /* speech on the car's own source for directions; chosen anew, a try that ended badly is forgotten */
@@ -328,7 +329,7 @@ public:
     set("knobSize", knob); set("knobY", ky); set("fullX", fx); set("gearX", gx);
     if (open) session_part(part);
     session_screen(open);
-    if (small && on) screen_holes(gx + knob / 2, ky + knob / 2, fx + knob / 2, ky + knob / 2, knob / 2 - 1); else screen_holes(0, 0, 0, 0, 0);
+    if (small && on) screen_holes(gx + knob / 2, ky + knob / 2, fx + knob / 2, ky + knob / 2, knob / 2 - 1, told_radio > 0); else screen_holes(0, 0, 0, 0, 0, 0);
     if (on) screen_place(x, y, w, h, part); else screen_place(0, 0, 0, 0, 10000);
     if (small != smaller) { smaller = small; if (on) { LOG("[view] the phone's picture is now %dx%d at %d,%d", w, h, x, y); view->quickWindow()->update(); } }
     if (on != shown) { shown = on; LOG("[view] the phone's picture is %s", on ? "on the screen" : "not shown"); view->quickWindow()->update(); }
@@ -451,6 +452,7 @@ private:
     if (!same(cover, cover_said)) { set("cover", cover); memcpy(cover_said, cover, sizeof cover); }
     if (u.sign != said.sign) set("sign", u.sign);
     if (u.guiding != said.guiding) set("guiding", u.guiding);
+    if (radio_state() != told_radio) { told_radio = radio_state(); set("carAudio", told_radio); show(); view->quickWindow()->update(); }      /* the third button on the small view comes or goes */
     if (u.playing != said.playing) set("playing", u.playing);
     if (u.identity != said.identity) set("identity", u.identity);
     if (told_size != resolution() || told_taken != settings_taken) showSettings();
@@ -513,6 +515,7 @@ private:
   unsigned told_keys, logs_seen;
   int pressed;
   bool touches;
+  int told_radio;                                      /* whose sound plays, as the page has it */
   int mouse_only, shown, told_size, told_waits, address_high;
   u32 told_taken;
   int plane_rows;

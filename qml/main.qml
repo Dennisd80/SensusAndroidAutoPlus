@@ -112,6 +112,7 @@ Item {
     property int turnPictures: 1                    // 1: a roundabout is shown with the navigation app's own picture
     property int voiceVolume: 175                   // how loud directions and the assistant are beside the music, in percent of how the phone sends them
     property int keepRadio: 0                       // 1: a phone that starts to play by itself does not take the sound from the car's radio
+    property int carAudio: 0                        // whose sound plays: 0 not known, or not ours to change; 1 the phone's; 2 the car's, the radio say
     property int voiceSource: 0                     // 1: directions and the assistant on the car's own source for them, with its own volume
     property int oldUnit30: 0                       // an IHU 3.0, which has none of that
     property int fixedPicture: 0                    // 1: the picture is on an IHU 3.0's video plane, always 1280x720 at 30
@@ -192,9 +193,10 @@ Item {
         }
     }
 
-    // ---- the small view with the phone's picture in it: two buttons on it, at the top right ----
+    // ---- the small view with the phone's picture in it: two or three buttons on it, at the top right ----
     Item {
         visible: plane.showing && plane.small
+        Knob { objectName: "smallCar"; visible: plane.carAudio > 0; strong: true; width: plane.knobSize; height: width; sign: plane.carAudio === 1 ? "radio" : "smartphone"; x: 2 * plane.gearX - plane.fullX; y: plane.knobY; onHit: plane.command(36, plane.carAudio === 1 ? 2 : 1) }      // it shows whose sound a tap brings
         Knob { objectName: "smallGear"; strong: true; width: plane.knobSize; height: width; sign: "settings"; x: plane.gearX; y: plane.knobY; onHit: plane.openSettings() }
         Knob { objectName: "smallFull"; strong: true; width: plane.knobSize; height: width; sign: "full"; x: plane.fullX; y: plane.knobY; onHit: plane.openFull() }
     }
@@ -252,12 +254,18 @@ Item {
                     }
                 }
                 Text {
-                    x: 28; y: 160; width: parent.width - 56; height: 104; visible: !plane.lacking
+                    x: 28; y: 160; width: parent.width - 56; height: 104; visible: !plane.lacking && !sound.visible
                     wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight; textFormat: Text.PlainText
                     text: plane.videoBad === 2 ? "The last run ended while the car's video decoder was starting, so it is left alone. Try it only when parked."
                         : plane.videoBad === 3 ? "The car's video decoder does not start. Unplug the phone, wait ten seconds and plug it in again."
                         : plane.videoBad ? "The car's video decoder could not be used. The log says at which step." : plane.detail
                     color: plane.soft; font.pixelSize: 25
+                }
+                Choice {                           // whose sound, in the place of words that say nothing new by then
+                    id: sound
+                    objectName: "carAudio"; visible: plane.carAudio > 0 && plane.stage === 6 && !plane.videoBad && !plane.lacking
+                    x: 4; y: 164; width: parent.width - 8; height: 88; name: "Sound"; values: [2, 1]; texts: ["Car audio", "Phone"]; now: plane.carAudio
+                    onPicked: { if (value !== now) plane.command(36, value); }
                 }
                 Row {                              // how far the connection is
                     x: 28; y: 268; spacing: 8; visible: !plane.lacking
@@ -498,7 +506,7 @@ Item {
                 Column {
                     id: three
                     width: parent.width
-                    Choice { objectName: "keepRadio"; visible: plane.oldUnit30 === 0; width: parent.width; height: 76; name: "Keep radio on"; values: [0, 1]; texts: ["Off", "On"]; now: plane.keepRadio; onPicked: plane.command(35, value) }
+                    Choice { objectName: "keepRadio"; visible: plane.oldUnit30 === 0; width: parent.width; height: 76; name: "Car audio"; values: [0, 1]; texts: ["Stops", "Stays on"]; now: plane.keepRadio; onPicked: plane.command(35, value) }
                     Choice { objectName: "voiceSource"; visible: plane.oldUnit30 === 0; width: parent.width; height: 76; name: "Voice channel"; values: [0, 1]; texts: ["With music", "Car's own"]; now: plane.voiceSource; onPicked: plane.command(22, value) }
                     Choice { objectName: "carPosition"; visible: plane.oldUnit30 === 0; width: parent.width; height: 76; name: "Position"; values: [0, 1]; texts: ["Phone", "Car"]; now: plane.carPosition; onPicked: { if (value !== now) { plane.command(28, value); plane.askAnew(); } } }
                 }

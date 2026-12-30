@@ -208,7 +208,7 @@ int picture_whole(const u8 *p, u32 n);                 /* cluster.c. 1: its firs
 /* ---- screen.c ---- */
 int screen_start(void);
 void screen_place(int x, int y, int w, int h, int part);     /* part: as session_part */
-void screen_holes(int x1, int y1, int x2, int y2, int r);   /* two round holes in it, through which the buttons of the page are seen; r 0: none */
+void screen_holes(int x1, int y1, int x2, int y2, int r, int third);      /* two round holes in it, or three in a row, through which the buttons of the page are seen; r 0: none */
 int video_brightest(int from, int to);                 /* in these lines of the newest picture, 0 to 255; -1: there is none */
 void screen_draw(void);
 extern volatile unsigned screen_drawn;
@@ -226,6 +226,7 @@ void sound_mic(int on);                                /* the phone listens, or 
 void sound_runs(void);                                 /* the session is up */
 void sound_playing(int on);                            /* the phone says that its music plays, or stands still */
 int sound_claimed(void);                               /* the phone plays by right, or somebody has just asked for it */
+void sound_forget(void);                               /* what the user did before does not count any more */
 void sound_user(void);                                 /* the user has just done something in the car that may start music: see keep_radio */
 void mic_start(void);
 void mic_open(int on);
@@ -295,6 +296,8 @@ void radio_start(void);
 void radio_dare(void);
 void radio_opened(int on);                             /* the app is on the screen, or not */
 int radio_unasked(void);                               /* 1: the sound came to us because the unit opened the app, and is being given back */
+int radio_state(void);                                 /* whose sound plays: 0 not known or not to be changed, 1 the phone's, 2 the car's */
+void radio_pick(int car);                              /* the button for it: 1 the car's, as it played last; 0 this app's */
 int radio_take(void);                                  /* 1: the car is asked to make this app its source */
 /* ---- wheel.c: the voice button on the steering wheel ---- */
 void wheel_start(void);

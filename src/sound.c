@@ -36,6 +36,7 @@ static volatile int way;
  * Forgotten as a session begins, before its phone can say a word; not as one ends: the microphone is closed after that, on a thread of its own, and would be remembered. */
 #define JUST_NOW 10000                                 /* ms */
 static volatile u32 acted;                             /* 0: not in this session */
+void sound_forget(void) { __atomic_store_n(&acted, 0, __ATOMIC_RELEASE); }
 void sound_user(void) { __atomic_store_n(&acted, GetTickCount() | 1, __ATOMIC_RELEASE); }
 
 /* Or if play was pressed on the phone itself. Its wish is the same as that of music which goes on by itself, so it is told by what came before: the phone has said that it stands
@@ -446,6 +447,15 @@ static DWORD voice_device(void)                        /* the wave device called
   }
   return sound_device(3, "directions");
 }
+/* The device's buffers are filled as fast as there is speech, not at the speed of the clock. So a stream is asked only for what it has: 160 ms at its
+ * beginning, whole buffers after that, and the rest once nothing more has come for 100 ms. Else it runs dry in the middle of a word, again and again. */
+static int own(int s, int *mix)
+{
+  u32 have = waiting(s), need = rings[s].playing ? rates[s] / 50 + 2 : rates[s] / 25 * 4;
+  if (have < need && GetTickCount() - rings[s].last <= 100) return 0;
+  return add(s, mix, V_FRAMES, 16000, voice_level());
+}
+
 static DWORD voice_thread(void *unused)
 {
   static short v_samples[V_BUFFERS][V_FRAMES];
@@ -491,7 +501,7 @@ static DWORD voice_thread(void *unused)
     for (int i = 0; i < V_BUFFERS; i++) { if (*(volatile DWORD *)&v_header[i].flags & DONE) { if (k < 0) k = i; } else all = 0; }
     if (k >= 0 && !stop) {
       memset(mix, 0, sizeof mix);
-      lock_in(&voice_lk); any = add(AA_GUIDANCE, mix, V_FRAMES, 16000, voice_level()) | add(AA_SPEECH, mix, V_FRAMES, 16000, voice_level()); lock_out(&voice_lk);
+      lock_in(&voice_lk); any = own(AA_GUIDANCE, mix) | own(AA_SPEECH, mix); lock_out(&voice_lk);
       if (any) {
         for (int i = 0; i < V_FRAMES; i++) v_samples[k][i] = (short)(mix[2 * i] > 32767 ? 32767 : mix[2 * i] < -32768 ? -32768 : mix[2 * i]);
         v_header[k].flags &= ~(DWORD)DONE;

@@ -27,6 +27,7 @@ static lock lk;                                        /* one message at a time 
 static volatile int begun, usable, hold, failed;       /* usable: the source can be read and asked for; failed: requests in a row that changed nothing */
 static volatile int playing, pending;                  /* the source, 0: not known; pending: it is being changed back */
 static volatile u32 since, shown_at, took_at;
+static volatile int picked;                            /* by the button: 1 the car's sound, 2 the phone's */
 static int visible;
 static u32 back_at[3];                                 /* when it was given back: at most three times a minute */
 static int often(void) { return back_at[0] && (int)(GetTickCount() - back_at[0]) < 60000; }
@@ -124,8 +125,22 @@ int radio_unasked(void)
 int radio_take(void)
 {
   if (!able()) return 0;
+  u32 t = __atomic_load_n(&took_at, __ATOMIC_ACQUIRE);
+  if (t && playing != OURS && (int)(GetTickCount() - t) < PATIENCE) return 1;      /* it is on its way */
   __atomic_store_n(&took_at, GetTickCount() | 1, __ATOMIC_RELEASE);
   return request(OURS);
+}
+
+int radio_state(void) { int p = __atomic_load_n(&playing, __ATOMIC_ACQUIRE); return !able() || !p || !g_set.last_source ? 0 : p == OURS ? 1 : 2; }
+void radio_pick(int car) { __atomic_store_n(&picked, car ? 1 : 2, __ATOMIC_RELEASE); }
+static void pick(int what)
+{
+  LOG("[radio] the button: %s", what == 1 ? "the car's sound" : "the phone's");
+  if (what == 2) { if (playing != OURS) radio_take(); return; }
+  if (playing != OURS || !g_set.last_source) return;
+  sound_forget();                                      /* or a touch a moment ago would let the phone have it back at once */
+  __atomic_store_n(&took_at, 0, __ATOMIC_RELEASE);
+  if (request(g_set.last_source)) comes(g_set.last_source, PATIENCE); else failed++;
 }
 
 void radio_opened(int on)                              /* the app is on the screen, or not */
@@ -161,6 +176,8 @@ static DWORD radio_thread(void *unused)
       if (!(f = find())) { Sleep(i < 20 ? 100 : 2000); continue; }
       if (f < 0) return 0;
     }
+    int button = __atomic_exchange_n(&picked, 0, __ATOMIC_ACQ_REL);
+    if (button && able()) pick(button);
     int now = source(), was = playing;
     if (!now) {                                        /* it has ended, or was never told */
       u32 v;
@@ -176,7 +193,7 @@ static DWORD radio_thread(void *unused)
       }
     }
     u32 t = __atomic_load_n(&took_at, __ATOMIC_ACQUIRE);
-    if (t != judged && (int)(GetTickCount() - t) > PATIENCE) {
+    if (t && t != judged && (int)(GetTickCount() - t) > PATIENCE) {
       judged = t;
       if (playing != OURS && ++failed == 2) LOG("[radio] it does not follow: not asked again until the app is started anew");
     }
