@@ -3113,7 +3113,7 @@ def story_170():
     w = words("lt" if CPU == "A9" else "pl")
     Hud.kind = 2; hud_on(); start(); place(4); every.append(Hud.live); advance(1500); check("the log says which, and by whom", "[lang] %s, by %s: there, %d texts" % ("lt" if CPU == "A9" else "pl", how, len(w)) in the_log(), the_log()[-400:])
     said = props["wording"].split("\n"); check("the pages get all of it", dict(zip(said[::2], said[1::2])) == w, len(said))
-    check("what the app says is in that language too, and the log in English", props["head"] == w["Starting"] and "[ui] Starting" in the_log(), props["head"])
+    check("what the app says is in that language too, and the log in English", props["head"] == w["Connect your phone"] and "[ui] Connect your phone" in the_log(), props["head"])
     p = new_phone(); plug(p); check("a phone", session(p)); last = lambda: Dim.shown[-1][1] if Dim.shown else None
     p.message(9, 0x8003, pb((1, 1)))
     for sides, word in (((2, 4), "Right"), ((1, 4), "Left"), ((1, 3), "Slight left"), ((2, 5), "Sharp right"), ((1, 6), "U-turn left"), ((3, 14), "Straight on")):
