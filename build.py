@@ -94,7 +94,7 @@ def program(test=False):
     helper = [obj("helper.c", "hud"), obj("guard.s", "hud")]
     mine += [(tc.cc + tc.cflags + inc + ["-Wall", "-Wextra"], os.path.join(HERE, "hud", "helper.c"), helper[0], False), (tc.cc, os.path.join(HERE, "hud", "guard.s"), helper[1], False)]
     compile_all(jobs + mine)
-    tc.link(HUD, helper, ["coredll"], "hud_arm_entry")
+    tc.link(HUD, helper, ["coredll"], "hud_arm_entry")  # ARM entry stub (the SDK check wants an even entry); the loader reads kick's address from its literal word, so the DLL needs no export table
     service = tc.link(SERVICE, [mine[0][2], obj(os.path.join(CORE, "util.c"))], ["coredll"])
     return tc.link(CONF["ViewProcess"], [j[2] for j in jobs], ["coredll", "qt"]), service
 
