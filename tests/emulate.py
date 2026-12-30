@@ -223,6 +223,22 @@ class Car:
     decodes = False                                    # on an IHU 3.0: the car's own decoder is at work, in another program, so its named events exist
 
 
+class Voice:                                           # IPILib as an IHU 3.2 has it, as far as guide.c uses it, and the wave device "RG Output"
+    AT, there, plays, named = 0x71000000, False, True, True
+    iface, receiver, asks, gives, got, done = 0, 0, 0, 0, bytearray(), []
+    PLACES = {"?GetInstance@IPI_ExternalInterface": 0x1000, "??0IPI_ExternalInterface": 0x33FE8, "?Initialize@IPI_Ext": 0x32678, "?NotifyEventHandler@IPI_Ext": 0x326FC, "?MsgWaitLoop@IPI_Ext": 0x32AB4,
+              "?QuitWait@IPI_Ext": 0x32A10, "?GetInstance@IPI_Navi": 0x63958, "?ConnectProc@IPI_Core": 0x337F4, "?IsConnected@IPI_Core": 0x33854, "?GetSoundOutStatusWithMute@": 0x100, "?GetSoundOutStatus@": 0x200,
+              "??0IPI_HMIReplyEventReceiver": 0x300, "?receiver@IPI_HMIReplyEvent@": 0x400, "?Stop@NEventHandler": 0x70000, "??0NEventHandler": 0x703B4, "?EventWaitLoop@NEventHandler": 0x71288}
+    @staticmethod
+    def find(name):
+        if not Voice.there: return 0
+        at = next((Voice.AT + a for k, a in Voice.PLACES.items() if name.startswith(k)), 0)
+        if at and "GetSoundOutStatusWithMute" in name:   # the answer comes to the receiver's third call, before the function returns 0
+            uc.mem_write(at, struct.pack("<11I", 0xE92D4010, 0xE59F0018, 0xE59F1018, 0xE5902000, 0xE5922008, 0xE12FFF32, 0xE3A00000, 0xE8BD8010, 0, 0, Voice.AT + 0x500)); w32(Voice.AT + 0x500 + 36, 21)
+        elif at and not name.startswith("?receiver"): uc.mem_write(at, struct.pack("<II", 0xE51FF004, stub(name)))
+        return at
+
+
 class Usb:                                             # aoap.dll and the bus, as read
     phone, connected, there, ident, known, registered = None, False, False, None, [], None
     # as in the car: a phone nobody wants is DUM0:; the driver's named events wake one listener; the car's own app begins when it hears of a phone
@@ -496,7 +512,7 @@ def on_call(_uc, at, _size, _):
     elif n == "AddVectoredExceptionHandler": Car.crash = arg(1); r = 1
     elif n == "LoadLibraryW": name = wstr(arg(0)); r = 0 if name in missing else handle(name); last_error = 126 if not r else 0
     elif n == "GetProcAddressW":
-        name = wstr(arg(1)); r = 0 if name in missing else stub(name); asked.add((files.get(arg(0)), name))
+        name = wstr(arg(1)); r = 0 if name in missing else Voice.find(name) or stub(name); asked.add((files.get(arg(0)), name))
     elif n in ("CreateToolhelp32Snapshot",): r = handle([arg(0)])
     elif n in ("Process32First", "Process32Next", "Module32First", "Module32Next"):
         s = files[arg(0)]
@@ -684,6 +700,19 @@ def on_call(_uc, at, _size, _):
             else: drawn[drawn["bound"]] = (arg(4), arg(5), arg(6), part)
         elif n == "glViewport": drawn["last"] = tuple(arg(i) for i in range(4))
         elif n == "glDrawArrays": drawn["at"] = drawn["last"]; drawn["mixed"] = drawn.get("mix") if drawn.get("blend") else None
+    # the car's own source for directions
+    elif Voice.there and n.startswith("?GetInstance@IPI_"): r = Voice.iface if "External" in n else 0x7000F200
+    elif n.startswith("??0IPI_ExternalInterface"): Voice.iface = r = arg(0); w32(r + 128, arg(1)); w32(r + 132, 1)
+    elif n.startswith("??0IPI_HMIReplyEventReceiver"): r = arg(0); w32(r, Voice.AT + 0x600); w32(Voice.AT + 0x400, r); w32(Voice.AT + 0x100 + 36, r)
+    elif Voice.there and n.startswith("?IsConnected@IPI_Core"): r = 1
+    elif Voice.there and n.startswith(("?MsgWaitLoop@IPI_", "?EventWaitLoop@NEvent")): return pause("Sleep", now + 1e9)
+    elif n.startswith("?GetSoundOutStatus@"): Voice.gives += 1; r = 0
+    elif n == "waveOutGetNumDevs": r = 3
+    elif n == "waveOutGetDevCaps": wput(arg(1) + 8, "RG Output" if arg(0) == 2 and Voice.there and Voice.named else "Audio Output")
+    elif n == "waveOutOpen" and arg(1) == 2: w32(arg(0), 79); Voice.done, Voice.asks = [], Voice.asks + 1
+    elif n in ("waveOutReset", "waveOutClose") and arg(0) == 79: Voice.done = []
+    elif n == "waveOutWrite" and arg(0) == 79:
+        a, length = u32(arg(1)), u32(arg(1) + 4); Voice.got += bytes(uc.mem_read(a, length)); Voice.done.append((max([now] + [x[0] for x in Voice.done]) + length / 32, arg(1)))
     # sound: played at the speed of the clock
     elif n == "waveOutOpen": w32(arg(0), 77); f = struct.unpack("<HHI", uc.mem_read(arg(2), 8)); Car.rate, Car.out = f[2], arg(1); Car.log.append(("open", arg(1), f[2])); Car.played.setdefault(arg(1), bytearray())
     elif n in ("waveOutPrepareHeader", "waveInPrepareHeader", "waveOutUnprepareHeader", "waveInUnprepareHeader", "waveInStart", "waveInReset"): pass
@@ -955,6 +984,7 @@ def advance(ms):
         usb_time()
         if Usb.back_at and now >= Usb.back_at: Usb.back_at = 0; attach(); Usb.phone = Usb.phone if Usb.phone.stage == "greeting" else new_phone()
         for x in [x for x in wave_done if x[0] <= now]: wave_done.remove(x); w32(x[1] + 16, u32(x[1] + 16) | 1)
+        for x in [x for x in Voice.done if Voice.plays and x[0] <= now]: Voice.done.remove(x); w32(x[1] + 16, u32(x[1] + 16) | 1)
         if Car.mic_open and Car.mic_add and Car.mic_flows and now >= Car.mic_at + 64:
             Car.mic_at += 64; b = Car.mic_add.pop(0); uc.mem_write(u32(b), struct.pack("<1024h", *[(i * 9) % 2000 - 1000 for i in range(1024)])); w32(b + 8, 2048); w32(b + 16, 1)
         ran = False
@@ -969,7 +999,7 @@ def advance(ms):
         for f in every: f()
         if ran and any(t.wake <= now or (t.on and t.on()) for t in threads) or born or pending: continue
         if now >= end: return
-        soon = [end] + [t.wake for t in threads if t.wake > now] + [t[1] for t in timers.values() if t[1] > now] + [x[0] for x in wave_done]
+        soon = [end] + [t.wake for t in threads if t.wake > now] + [t[1] for t in timers.values() if t[1] > now] + [x[0] for x in wave_done] + [x[0] for x in Voice.done if Voice.plays]
         soon += [t for t in (Usb.back_at, Usb.enum_at, Usb.delete_at, Usb.disable_at, Usb.unheard) if t]
         if Car.mic_open and Car.mic_flows: soon.append(Car.mic_at + 64)
         now = max(now + .01, min(soon))
@@ -3094,6 +3124,27 @@ def story_158():
     p.message(0, 18, pb((1, 1))); advance(600); Car.sound_free = False; tell_car(6, 0); advance(400); check("a call takes the sound", p.last(0, 19)[0] == (1, 3), p.last(0, 19))
     p.message(0, 18, pb((1, 4))); advance(2000); Car.sound_free = True; tell_car(6, 1); advance(800)
     allowed, loud = direction(p); check("after the call: allowed and heard", allowed and loud > 1000, (allowed, loud, the_log()[-600:]))
+
+
+def story_195():
+    """speech on the car's own source for directions: it plays, then it takes the samples and plays nothing (#51), and a car without its wave device"""
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("guidance_source = 1\r\nvoice_volume = 100\r\n")
+    uc.mem_map(Voice.AT, 0x80000); Voice.there = True
+    start(); place(4); advance(2500); p = new_phone(); plug(p); check("a phone is connected, and the car's source can be asked for", session(p) and "[guide] the car's own source for directions can be asked for" in the_log(), the_log()[-1500:])
+    p.message(0, 18, pb((1, 1))); advance(500); p.message(4, 0x8001, pb((1, 8), (2, 0))); p.message(5, 0x8001, pb((1, 2), (2, 0)))
+    def say(ms=1000):
+        """a direction: how many ms of it the car's source was given, and how many are in the mix"""
+        a, b = len(Voice.got), len(Car.played[5])
+        for k in range(ms // 20): p.data(5, k * 20000, struct.pack("<320h", *[3000] * 320)); advance(20)
+        advance(3500); s = struct.unpack("<%dh" % ((len(Car.played[5]) - b) // 2), Car.played[5][b:]); return (len(Voice.got) - a) // 32, sum(abs(v) > 2500 for v in s) // 96
+    r = say(); check("it plays: all of a direction is there, nothing in the mix", 960 <= r[0] <= 1040 and r[1] == 0 and Voice.gives == 1, (r, Voice.gives))
+    Voice.plays = False; r = say(); check("it takes the samples and plays none: all of the direction is heard in the mix", r[0] <= 160 and 960 <= r[1] <= 1040 and "has stopped playing" in the_log(), (r, the_log()[-800:]))
+    check("and the source is given back", Voice.gives == 2, Voice.gives)
+    n = Voice.asks; r = say(), say(); check("so are the ones after it, and the car is not asked again", all(x[0] == 0 and 960 <= x[1] <= 1040 for x in r) and Voice.asks == n, (r, Voice.asks, n))
+    advance(31000); r = say(); check("nor later", r[0] == 0 and 960 <= r[1] <= 1040 and Voice.asks == n, (r, Voice.asks))
+    Voice.plays = True; emit("command(int,int)", 22, 1); advance(500); r = say(); check("until the setting is chosen anew", 960 <= r[0] <= 1040 and r[1] == 0, r)
+    Voice.plays = False; r = say(); Voice.plays = True; Voice.named = False; emit("command(int,int)", 22, 1); advance(500); n = Voice.asks; r = say()
+    check("a car without the wave device: in the mix, and nothing goes to another one", r[0] == 0 and 960 <= r[1] <= 1040 and Voice.asks == n and 23 not in Car.played and "there is no wave device" in the_log(), (r, list(Car.played), the_log()[-600:]))
 
 
 try:

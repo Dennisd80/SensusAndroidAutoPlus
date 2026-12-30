@@ -36,6 +36,7 @@ static HANDLE rx, dispatch, made;
 static volatile int state, reply, hold;                /* state 0: not begun, 1: starting, 2: ready, 3: it does not work, 4: closed. reply 1: permitted, 2: denied */
 static int held;                                       /* the source is asked for or ours */
 static u32 refused_at;
+static volatile int silent;                            /* it was given to us and played nothing: not asked for until the setting is chosen anew */
 
 static void marker(wchar_t *w) { wsprintfW(w, L"%sguide.try", g_data); }
 static void mark(int on)
@@ -55,7 +56,7 @@ void guide_check(void)                                 /* at the start, as plane
   hold = 1;
   LOGE("[guide] the last run ended while the car's source for directions was starting: it is left alone until the setting is chosen anew");
 }
-void guide_dare(void) { if (hold) { mark(0); hold = 0; } }
+void guide_dare(void) { silent = 0; if (hold) { mark(0); hold = 0; } }
 int guide_held(void) { return hold; }
 
 /* the car's answer, on the library's thread: an event with the state at +28 (0: permitted) and the kind of source at +36 */
@@ -146,7 +147,7 @@ void guide_start(void)                                 /* once, and only if the 
   if (!thread_start("guide start", starting, 0, 65536, 251)) __atomic_store_n(&state, 3, __ATOMIC_RELEASE);
 }
 
-int guide_ready(void) { return g_set.guidance_source && __atomic_load_n(&state, __ATOMIC_ACQUIRE) == 2 && owner() == (void *)iface && connected(nav) == 1; }
+int guide_ready(void) { return g_set.guidance_source && !silent && __atomic_load_n(&state, __ATOMIC_ACQUIRE) == 2 && owner() == (void *)iface && connected(nav) == 1; }
 
 /* 1: asked, the answer comes to guide_reply. After a refusal (a call has the sound, say) it is not asked again for half a minute: asking,
  * being refused and giving back several times a second left a car without the sound of a call, as that other program found */
@@ -163,6 +164,7 @@ int guide_ask(void)
 }
 int guide_reply(void) { return __atomic_load_n(&reply, __ATOMIC_ACQUIRE); }
 void guide_refused(void) { refused_at = GetTickCount() | 1; }
+void guide_silent(void) { silent = 1; }
 void guide_give_back(void)
 {
   if (!held) return;

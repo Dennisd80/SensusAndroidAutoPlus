@@ -363,7 +363,7 @@ static DWORD sound_thread(void *unused)
 #define V_FRAMES 320                                   /* 20 ms at 16000 a second, in one channel, as the car's own Android Auto gives it */
 #define V_BUFFERS 8
 static void voice_set(int way) { lock_in(&voice_lk); __atomic_store_n(&voice_way, way, __ATOMIC_RELEASE); lock_out(&voice_lk); }
-static DWORD voice_device(void)                        /* the wave device called "RG Output"; else the one the car names for its second output */
+static DWORD voice_device(void)                        /* the wave device called "RG Output". There is no other: the car's second output is granted and then heard nowhere (guide.c) */
 {
   HANDLE dll = dll_load("coredll.dll");
   UINT (*count)(void) = dll_function(dll, "waveOutGetNumDevs");
@@ -379,7 +379,8 @@ static DWORD voice_device(void)                        /* the wave device called
     for (int j = 0; j < 10; j++) same &= c.name[j] == want[j];
     if (same) { LOGD("[sound] wave device %u is \"RG Output\"", i); return i; }
   }
-  return sound_device(3, "directions");
+  LOG("[sound] there is no wave device \"RG Output\" among %u", n);
+  return 0xFFFFFFFFu;
 }
 static DWORD voice_thread(void *unused)
 {
@@ -387,7 +388,8 @@ static DWORD voice_thread(void *unused)
   static wave_header v_header[V_BUFFERS];
   static int mix[V_FRAMES * 2];
   HANDLE out = 0;
-  u32 talked = 0, asked = 0, played = 0, prompts = 0;
+  u32 talked = 0, asked = 0, played = 0, prompts = 0, moved = 0, from[2] = { 0, 0 };
+  int back = 0, came = 0;                              /* buffers that are not the device's; whether it has ever given one back */
   (void)unused;
   for (;;) {
     int way = voice_way, on = __atomic_load_n(&ready, __ATOMIC_ACQUIRE) && guide_ready();
@@ -405,14 +407,15 @@ static DWORD voice_thread(void *unused)
       int r = __atomic_load_n(&mic_on, __ATOMIC_ACQUIRE) ? 2 : guide_reply(), e = -1;
       if (r == 1) {
         wave_format f = { 1, 1, 16000, 32000, 2, 16, 0 };
-        e = w_open(&out, voice_device(), &f, 0, 0, 0);
+        DWORD device = voice_device();
+        if (device != 0xFFFFFFFFu) e = w_open(&out, device, &f, 0, 0, 0);
         for (int i = 0; i < V_BUFFERS && !e; i++) {
           memset(&v_header[i], 0, sizeof v_header[i]);
           v_header[i].data = (char *)v_samples[i]; v_header[i].length = V_FRAMES * 2;
           if ((e = w_prepare(out, &v_header[i], sizeof v_header[i]))) { w_close(out); break; }
           v_header[i].flags |= DONE;
         }
-        if (!e) { if (prompts++ < 200) LOG("[sound] the car's source for directions is ours after %u ms: speech is played there, with the car's volume for it", now - asked); played = 0; voice_set(V_OWN); continue; }
+        if (!e) { if (prompts++ < 200) LOG("[sound] the car's source for directions is ours after %u ms: speech is played there, with the car's volume for it", now - asked); played = 0; back = V_BUFFERS; came = 0; moved = now; from[0] = rings[AA_GUIDANCE].out; from[1] = rings[AA_SPEECH].out; voice_set(V_OWN); continue; }
         out = 0;
       }
       if (r || now - asked > 800) {
@@ -422,15 +425,27 @@ static DWORD voice_thread(void *unused)
       continue;
     }
     /* V_OWN */
-    int all = 1, k = -1, any = 0, stop = __atomic_load_n(&mic_on, __ATOMIC_ACQUIRE) || !__atomic_load_n(&ready, __ATOMIC_ACQUIRE);
-    for (int i = 0; i < V_BUFFERS; i++) { if (*(volatile DWORD *)&v_header[i].flags & DONE) { if (k < 0) k = i; } else all = 0; }
+    int all = 1, k = -1, any = 0, n = 0, stop = __atomic_load_n(&mic_on, __ATOMIC_ACQUIRE) || !__atomic_load_n(&ready, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < V_BUFFERS; i++) { if (*(volatile DWORD *)&v_header[i].flags & DONE) { n++; if (k < 0) k = i; } else all = 0; }
+    if (n > back) came = 1;
+    if (n != back || all) moved = now;
+    back = n;
+    if (!stop && now - moved > 1000) {                 /* all of it together is 160 ms: the car takes the samples and plays nothing. Without this it waited for ever, and every direction after it was lost */
+      LOGE("[sound] the car's source for directions has stopped playing: speech is mixed into the music until the setting is chosen anew");
+      guide_silent(); stop = 1;
+      if (!came) {                                     /* nothing of it was heard: from the beginning, then */
+        lock_in(&lk);
+        for (int s = 0; s < 2; s++) { ring *r = &rings[s ? AA_SPEECH : AA_GUIDANCE]; if (ring_in(r) - from[s] <= RING) { ring_set_out(r, from[s]); r->playing = 0; } }
+        lock_out(&lk);
+      }
+    }
     if (k >= 0 && !stop) {
       memset(mix, 0, sizeof mix);
       lock_in(&voice_lk); any = add(AA_GUIDANCE, mix, V_FRAMES, 16000, voice_level()) | add(AA_SPEECH, mix, V_FRAMES, 16000, voice_level()); lock_out(&voice_lk);
       if (any) {
         for (int i = 0; i < V_FRAMES; i++) v_samples[k][i] = (short)(mix[2 * i] > 32767 ? 32767 : mix[2 * i] < -32768 ? -32768 : mix[2 * i]);
         v_header[k].flags &= ~(DWORD)DONE;
-        if (w_write(out, &v_header[k], sizeof v_header[k])) { LOGE("[sound] the source for directions takes nothing"); stop = 1; } else played += 20;
+        if (w_write(out, &v_header[k], sizeof v_header[k])) { LOGE("[sound] the source for directions takes nothing"); stop = 1; } else { played += 20; back--; }
       }
     }
     if (stop || (all && !any && now - talked > 1500)) {      /* said, or the phone listens now: the rest of it is mixed */
