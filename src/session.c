@@ -252,6 +252,8 @@ static void shape(int *pw, int *ph, int *uw, int *uh)
     used_w = w;
     used_h = (w * g_set.full_h / g_set.full_w + 2) & ~3;
     if (used_h > h) used_h = h;
+  } else if (g_set.exact && h == 1080 && !plane && g_set.full_w <= w && g_set.full_h <= h) {      /* nothing is scaled: a point of the phone is a point here. Even, as the colours have half the points */
+    used_w = g_set.full_w & ~1; used_h = g_set.full_h & ~1;
   } else {
     used_h = h;
     used_w = plane ? 640 : (h * g_set.full_w / g_set.full_h + 2) & ~3;

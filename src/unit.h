@@ -80,6 +80,8 @@ typedef struct {
   int hud_guidance;                                    /* 1: the next turn on the head-up display and in the driver display's own place for it (hud.c), in a car that has a head-up display. Off as it comes */
   int car_position;                                    /* 1: the phone is offered the position from the car's own GPS (an IHU 3.2). 0, as it comes: the phone uses its own */
   int live_touch;                                      /* 1: a test. The phone is told that the driver display takes fingers, and Map zoom on the settings page sends a pinch. settings.txt only */
+  int exact;                                           /* 1: with 1080 lines the phone lays itself out on as many points as the full-screen place has, and the picture is shown point for
+                                                          point instead of being made smaller. Off as it comes: tried in one car, a V60 of 2020 with an IHU 3.2 */
 } settings;
 extern settings g_set;
 void settings_load(void);

@@ -1798,6 +1798,23 @@ def story_18():
     check("still with 720 lines, and so it stays", (v[1], v[3], v[4]) == (2, 652, 0) and "portrait = 0" in s and "resolution = 720" in s, (v, s))
 
 
+def story_160():
+    """1080 lines, shown point for point"""
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("resolution = 1080\r\nexact = 1\r\n")
+    start(); place(4); advance(2500); p = new_phone(); plug(p); check("a phone is connected", session(p), the_log()[-1500:])
+    v = dict(unpb(one(p.services[1][1], 4))); check("1920x1080 is asked for, and all but 748x856 of it is margin", (v[1], v[3], v[4], v[5]) == (3, 1172, 224, 160), v)
+    check("the touch area is what is shown", dict(unpb(one(p.services[2][1], 2))) == {1: 748, 2: 856, 3: 1})
+    advance(300); y, uv = picture(0, 1920, 1080, 1920, 1088); cut = lambda b, a, n: b"".join(b[i * 1920 + 586:i * 1920 + 586 + 748] for i in range(a, a + n))
+    check("the part between the margins, point for point", drawn[11] == (748, 856, 0x1909, cut(y, 112, 856)) and drawn[12] == (374, 428, 0x190A, cut(uv, 56, 428)), {k: v[:3] for k, v in drawn.items() if k in (11, 12)})
+    check("on as many points of the screen", drawn.get("at") == (10, 1024 - 56 - 856, 748, 856), drawn.get("at"))
+    emit("finger(int,int,int,int)", 0, 1, 5000, 9990); emit("finger(int,int,int,int)", 1, 1, 5000, 9990); advance(200); check("a finger near its lower edge", p.touches == [(0, 0, [(374, 855, 0)]), (1, 0, [(374, 855, 0)])], p.touches)
+    place(3); advance(1000); check("the small view is not stretched either", drawn.get("at") and drawn["at"][2] == 748, drawn.get("at"))
+    place(4); advance(1000); check("and back in full screen", drawn.get("at") == (10, 1024 - 56 - 856, 748, 856), drawn.get("at"))
+    emit("command(int,int)", 3, 720); advance(300); unplug(); advance(3000); p = new_phone(); plug(p); check("the next phone, with 720 lines", session(p))
+    v = dict(unpb(one(p.services[1][1], 4))); check("is asked as ever", (v[1], v[3], v[4]) == (2, 652, 0), v)
+    s = open(os.path.join(DATA, "settings.txt")).read(); check("the choice is kept", "exact = 1" in s and "resolution = 720" in s, s)
+
+
 def story_19():
     """the car starts the app: collapsed, and full screen is taken back"""
     global resume, clock_ahead, now
