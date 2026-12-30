@@ -3103,7 +3103,7 @@ def uneven(p, n):
 def steps(frames): return [round(b[0] - a[0]) for a, b in zip(frames, frames[1:])]
 
 
-def story_168():
+def story_228():
     """an IHU 3.0: its live map is a smoother one, with nothing to choose, and it shows the right pictures"""
     p = own_memory("11.207", 0x1A2); Plane.map(); a = p.acks[11]; Plane.looks.clear(); k = len(Plane.frames); pictures(p, 60)
     check("with a third buffer", len(Plane.pieces) == 3 and "smoother map: smooth" in the_log(), len(Plane.pieces))
@@ -3120,7 +3120,7 @@ def story_168():
     check("closed with it on the display", close()); check("the car's map is back before the program ends", all_back() and not Map.dec, (Plane.regs, Plane.pieces))
 
 
-def story_160():
+def story_220():
     """a smoother map, a crash with the third buffer on the display"""
     p = own_memory("11.207", 0x1A2); pictures(p, 5); third = struct.unpack("<3I", open(os.path.join(DATA, "plane.own3"), "rb").read())[2]
     for i in range(6):
@@ -3132,7 +3132,7 @@ def story_160():
     n = len(Plane.frames); pictures(p, 10); check("it lives on: the map does not come back in memory of its own, and all of that is given back", len(Plane.frames) == n and all_back(), (len(Plane.frames) - n, Plane.pieces))
 
 
-def story_166():
+def story_226():
     """an IHU 3.0 with Smooth: when the display takes a new picture is looked at and written down, by a thread of its own, and nothing is changed by it"""
     p = own_memory("11.207", 0x1A2); pictures(p, 40); check("not in the first pictures", Plane.asked == 0 and "[refresh] the counter" not in the_log(), Plane.asked)
     k = len(Plane.frames); pictures(p, 420); t = the_log(); r = [l for l in t.splitlines() if "[refresh]" in l]
@@ -3144,7 +3144,7 @@ def story_166():
     unplug(); advance(2500); n = Plane.asked; advance(8000); check("without our map nothing is asked", Plane.asked == n and all_back(), (n, Plane.asked))
     p = new_phone(); plug(p); check("the next session", session(p)); with_map(p); advance(300); k = len(Plane.frames); pictures(p, 200); check("the map and the looks are there again", len(Plane.frames) - k > 180 and Plane.asked > n, (len(Plane.frames) - k, Plane.asked - n))
     check("closed", close()); check("the car's map is back", all_back(), (Plane.regs, Plane.pieces))
-def story_167():
+def story_227():
     """the same, and the driver stops answering that question: it is not asked again, and the map goes on"""
     p = own_memory("11.207", 0x1A2); Plane.fails = "which"; pictures(p, 100); n, k = Plane.asked, len(Plane.frames); pictures(p, 150)
     check("asked no more, and said so", Plane.asked == n == 31 and "no more looks in this run: the driver does not answer" in the_log(), (n, Plane.asked))
@@ -3158,7 +3158,7 @@ def shown_each(p, n, first=0):
     for i in range(n): map_part(p, first + i); advance(33 + (i % 3 == 0))
     f = [x[0] for x in Plane.frames[k + 6:]]; seen = [round((t + Plane.ahead(t) - Plane.grid) / Plane.PERIOD) for t in f]
     return [round(Plane.ahead(t), 1) for t in f], [b - a for a, b in zip(seen, seen[1:])]
-def story_169():
+def story_229():
     """an IHU 3.0 with Smooth, whose navigation flips on the display's refreshes: they are found, each picture is held for whole ones; the display jumps: noticed"""
     p = own_memory("11.207", 0x1A2); Plane.grid = now + 5.0; pictures(p, 70); check("as it comes a 3.0 has Smooth", "smoother map: smooth" in the_log()); check("not known at once", "refreshes are known" not in the_log())
     t0 = now; ok = until(lambda: "refreshes are known" in the_log(), 40000); t = the_log(); check("the refreshes are found within a quarter of a minute", ok and now - t0 < 16000, (now - t0, [l for l in t.splitlines() if "[refresh]" in l][-6:]))
@@ -3171,24 +3171,24 @@ def story_169():
     check("held to the new ones", all(3 <= x <= 13.5 for x in lead) and stay.count(2) >= len(stay) * .93, (sorted(lead), stay)); advance(20000)      # a while: these stamps count pictures, not time, and a short pause would look like pictures that are late
     r = [l for l in the_log().splitlines() if "of 100 pictures held" in l]; print("\n".join(r)); check("the log says it", any((": known; 16.6" in l or ": known; 16.7" in l) and "unheld they would be" in l for l in r), r)
     unplug(); advance(2500); check("all is given back", all_back(), (Plane.regs, Plane.pieces)); check("closed", close())
-def story_170():
+def story_230():
     """the same, and its navigation hardly ever flips: nothing is known, nothing is held, and the log says why"""
     p = own_memory("11.207", 0x1A2); Plane.grid, Plane.some = now + 5.0, 900; pictures(p, 310); advance(50000); lead, stay = shown_each(p, 90, 310)
     check("nothing is remembered of it", not os.path.exists(os.path.join(DATA, "refresh.known"))); check("not known", "refreshes are known" not in the_log() and "too few changes" in the_log() and "0 of 100 pictures held" in the_log(), [l for l in the_log().splitlines() if "[refresh]" in l][-4:])
     check("the pictures come when their own clock says", len(lead) >= 80 and len(Plane.frames) >= 380, len(lead)); check("closed", close()); check("the car's map is back", all_back(), (Plane.regs, Plane.pieces))
-def story_172():
+def story_232():
     """a later run: the period is known from an earlier one, so a few looks are enough; what is found anew is kept; a damaged note is not believed"""
     p = own_memory("11.207", 0x1A2, crystal=16.6875); Plane.grid = now + 5.0; note = os.path.join(DATA, "refresh.known"); was = open(note, "rb").read(); pictures(p, 62); t0 = now
     ok = until(lambda: "refreshes are known" in the_log(), 30000); check("found within some seconds", ok and now - t0 < 7000 and "an earlier run found 16687" in the_log(), (now - t0, [l for l in the_log().splitlines() if "[refresh]" in l][-6:]))
     lead, stay = shown_each(p, 90, 62); check("held to them at once", all(3 <= x <= 13.5 for x in lead) and stay.count(2) >= len(stay) * .95, (sorted(lead)[:5], stay))
     Plane.PERIOD = 16.687; advance(75000); v = struct.unpack("<2I", open(note, "rb").read()); check("the note is whole, and near it", v[0] == v[1] ^ 0xFFFFFFFF and abs(v[0] / 65536000 - 16.687) < .002, (v[0] / 65536000, was))
     unplug(); advance(2500); check("all is given back", all_back(), (Plane.regs, Plane.pieces)); check("closed", close())
-def story_173():
+def story_233():
     """the thread that looks gets no processor for a whole look, again and again, as in a car: it does not give up over that"""
     p = own_memory("11.207", 0x1A2); Plane.fails = "starved"; Plane.grid = now + 5.0; pictures(p, 70)
     ok = until(lambda: "refreshes are known" in the_log(), 60000); advance(30000); check("found all the same, and looked at to the end", ok and "no more looks" not in the_log() and Plane.asked > 1000, (ok, Plane.asked, [l for l in the_log().splitlines() if "[refresh]" in l][-4:]))
     unplug(); advance(2500); check("all is given back", all_back(), (Plane.regs, Plane.pieces)); check("closed", close())
-def story_174():
+def story_234():
     """a car that stands: the phone's map trembles by a step or two. Its buffers are shown in turns, so they must hold the very same, or it flickers like stitches"""
     p = own_memory("11.207", 0x1A2); pictures(p, 30); seen = lambda f: f[1][44 * 2560:411 * 2560]
     for i in range(30): map_part(p, i, n=2400); advance(40)
@@ -3203,7 +3203,7 @@ def story_174():
     for i in range(12): map_part(p, i, n=2480); advance(40)
     n = len(Plane.frames) - k; check("more than half of it trembles: that is not paid for, %d kB a picture" % ((Plane.wrote - w) // max(n, 1) >> 10), n == 12 and (Plane.wrote - w) / n < 200 * 1024, n)
     unplug(); advance(2500); check("all is given back", all_back(), (Plane.regs, Plane.pieces)); check("closed", close())
-def story_171():
+def story_231():
     """a smoother map: while it moves much the rows under the car's frame wait, once it is calm none of the three buffers keeps an old one"""
     p = own_memory("11.207", 0x1A2); pictures(p, 40); hidden = lambda f: f[1][:32 * 2560] + f[1][416 * 2560:]; row = lambda f, r: f[1][r * 2560:(r + 1) * 2560]
     even = lambda frames: [all(row(f, r)[4 * 10:4 * 11] == row(f, 100)[4 * 10:4 * 11] for r in (*range(32), *range(416, 480))) for f in frames]      # the stub gives these rows and row 100 the same point
@@ -3231,12 +3231,12 @@ def killed(which, more=True, same=True):
     Plane.old, Plane.at, Plane.goes, Plane.front = True, 0x1B6, True, 1; Plane.regs.update({0x1B6: v, 0x1B7: v}); open(f("own"), "wb").write(struct.pack("<4I", a, b, *Plane.cars))
     if more: open(f("own3"), "wb").write(struct.pack("<3I", a if same else b, b, c))
     start(); place(4); advance(3000); return v, not any(os.path.exists(f(x)) for x in ("own", "own3", "fix")), [Plane.regs[0x1B6], Plane.regs[0x1B7]]
-def story_161():
+def story_221():
     """a smoother map, and the last run was killed with the third buffer on the display: the car's addresses are put back at the start"""
     v, gone, now_ = killed(2); check("they are back, and both notes are gone", now_ == Plane.cars and gone and "put back: done" in the_log(), (now_, gone, the_log()[-900:]))
 
 
-def story_162():
+def story_222():
     """a smoother map where the display's registers are not as we know them: two threads, and the car's own two buffers"""
     p = own_memory(lost=True); pictures(p, 40); t = the_log()
     check("no register is written, no memory is kept, the map is there", not Plane.frames and not Plane.pieces and Map.out and len(Map.drawn) >= 30 and "shares the car's own two buffers" in t, (len(Map.drawn), t[-1500:]))
@@ -3245,7 +3245,7 @@ def story_162():
     Map.can_draw = True; unplug(); advance(2500); p = new_phone(); plug(p); check("one more", session(p)); with_map(p); advance(300); pictures(p, 5); check("the next one tries again", Map.out)
 
 
-def story_163():
+def story_223():
     """a smoother map without memory for a third buffer: on with two. And the cable in and out while it is painted"""
     p = own_memory("11.207", 0x1A2, fails="third"); pictures(p, 40); check("two buffers, right pictures", len(Plane.pieces) == 2 and right(Plane.frames[-30:]) and "no third buffer: no video memory" in the_log() and not os.path.exists(os.path.join(DATA, "plane.own3")), Plane.pieces)
     Plane.fails = ""
@@ -3255,13 +3255,13 @@ def story_163():
     emit("command(int,int)", 12, 0); advance(600); check("switched off: given back", all_back() and not Map.dec, Plane.pieces)
 
 
-def story_164():
+def story_224():
     """a smoother map, and the unit gives no thread for the painter: one does it all, as before"""
     p = own_memory("11.207", 0x1A2, fails="helper"); pictures(p, 40); t = the_log()
     check("two buffers, right pictures", len(Plane.pieces) == 2 and right(Plane.frames[-30:]) and "no thread for a smoother map" in t, (len(Plane.pieces), t[-900:])); unplug(); advance(1500); check("given back", all_back() and not Map.dec)
 
 
-def story_165():
+def story_225():
     """a smoother map that moves: it is timed whether four points at a time or sixteen are quicker here, and what is on the display is what was painted"""
     p = own_memory("11.207", 0x1A2)
     for i in range(460):
