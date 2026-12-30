@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs build/pkg/AAProdigy.exe, the very file for the unit, in an ARM emulator, with the stand-in phone (phone.py) on its cable.
 
-  python tests/emulate.py <1..46, 101..120, 132..155> [-v]     one of the stories below; tests/run.py runs them all at once
+  python tests/emulate.py <1..46, 101..120, 132..159, 171..175> [-v]     one of the stories below; tests/run.py runs them all at once
   on the processor of an IHU 3.0; with CPU=A15 in the environment on that of a 3.2
   needs: pip install unicorn
 
@@ -3080,6 +3080,140 @@ def story_158():
     p.message(0, 18, pb((1, 1))); advance(600); Car.sound_free = False; tell_car(6, 0); advance(400); check("a call takes the sound", p.last(0, 19)[0] == (1, 3), p.last(0, 19))
     p.message(0, 18, pb((1, 4))); advance(2000); Car.sound_free = True; tell_car(6, 1); advance(800)
     allowed, loud = direction(p); check("after the call: allowed and heard", allowed and loud > 1000, (allowed, loud, the_log()[-600:]))
+
+
+# ---- from 171 on: what happens on any day ----
+TONE = struct.pack("<3840h", *[8000, -8000] * 1920)     # 40 ms of the phone's music
+
+
+class Drive:
+    """a phone in use: it sends pictures while the car shows them, and begins with a whole one each time it is shown again; and music while it has the sound"""
+    def __init__(self, p):
+        self.p, self.i, self.sent, self.t0, self.shown, self.music = p, 1, 0, now, True, False
+        every[:] = [self.go]
+
+    def go(self):
+        p = self.p; shows = p.last(1, 0x8008)[0][1] == 1; told = p.last(0, 19)
+        if shows and not self.shown: self.i += 1; video(p, self.i, 60000, config=True)
+        self.shown = shows; k = int((now - self.t0) / 66)
+        if k > self.sent:
+            self.sent = k
+            if shows: self.i += 1; video(p, self.i, 4000)
+            if self.music and told and told[0][1] == 1: p.data(4, k * 40000, TONE); p.data(4, k * 40000 + 20000, TONE)
+
+    def play(self): self.music = True; self.p.message(0, 18, pb((1, 1))); advance(300); self.p.message(4, 0x8001, pb((1, 1), (2, 0))); advance(1200)
+
+
+def heard(ms=1000):
+    """how many seconds of sound the car plays from now on for so long, and how loud it is"""
+    was = {k: len(v) for k, v in Car.played.items()}; advance(ms)
+    new = b"".join(bytes(v[was.get(k, 0):]) for k, v in Car.played.items()); s = struct.unpack("<%dh" % (len(new) // 2), new)
+    return sum(abs(x) > 1000 for x in s) / 96000, max((abs(x) for x in s), default=0)
+
+
+def moves(ms=1000):
+    """how many pictures are drawn from now on for so long"""
+    n = gl_calls["glDrawArrays"]; advance(ms); return gl_calls["glDrawArrays"] - n
+
+
+def direction_heard(p):
+    """the phone asks to speak and does so for 400 ms: is it allowed, and is it heard"""
+    was = {k: len(v) for k, v in Car.played.items()}
+    p.message(0, 18, pb((1, 3))); advance(500); allowed = p.last(0, 19)[0][1] != 3; p.message(5, 0x8001, pb((1, 9), (2, 0)))
+    for i in range(20): p.data(5, i * 20000, struct.pack("<320h", *[3000, 3000] * 160)); advance(20)
+    advance(700); new = b"".join(bytes(v[was.get(k, 0):]) for k, v in Car.played.items()); p.message(5, 0x8002); p.message(0, 18, pb((1, 4))); advance(400)
+    return allowed and max(struct.unpack("<%dh" % (len(new) // 2), new), default=0) > 2000
+
+
+def touch(p):
+    n = len(p.touches); emit("finger(int,int,int,int)", 0, 1, 5000, 5000); emit("finger(int,int,int,int)", 1, 1, 5000, 5000); advance(150); return len(p.touches) - n
+
+
+def story_171():
+    """calls: one that is asked for by voice, one that comes in while the phone listens, one after the other, with music and the map on"""
+    start(); place(4); advance(2000); p = new_phone(); plug(p); check("up", session(p)); d = Drive(p); d.play()
+    check("music and pictures", heard()[0] > .8 and moves() > 8)
+
+    def call(what, listens):
+        opened = len(Car.log)
+        if listens != "no": p.message(7, 0x8005, pb((1, 1), (4, 2))); advance(1500); check(what + ": the phone listens", Car.mic_open)
+        if listens == "until the call": p.message(7, 0x8005, pb((1, 0))); advance(300); check(what + ": the microphone is free before the call begins", not Car.mic_open)
+        Car.sound_free = Car.second_free = False; tell_car(6, 0); advance(300)
+        if listens == "into the call": p.message(7, 0x8005, pb((1, 0))); advance(300); check(what + ": the microphone is free a moment after the phone has let go of it", not Car.mic_open)
+        s = heard(3000); check(what + ": we are silent while it lasts", s == (0, 0), s)
+        check(what + ": the car's microphone was never claimed, nor its mode set: the call would have no sound", not [x for x in Car.log[opened:] if x[0] in ("claims", "mode")], Car.log[opened:])
+        check(what + ": the map goes on and can be touched", moves() > 8 and touch(p) == 2)
+        Car.sound_free = Car.second_free = True; tell_car(6, 1); advance(1000)
+        s = heard(); check(what + ": the music is back after it", p.last(0, 19)[0] == (1, 1) and s[0] > .8, (p.last(0, 19), s))
+        check(what + ": and a direction is heard", direction_heard(p)); p.message(0, 18, pb((1, 1))); advance(300)
+    call("asked for by voice", "until the call"); call("comes in while the phone listens", "into the call"); call("comes in", "no"); call("and another", "until the call")
+
+
+def story_172():
+    """two phones in one car: the driver's, then the passenger's, then the driver's again"""
+    start(); place(4); advance(2000)
+    def drive(p, serial, vid, song):
+        plug(p, serial, vid); check(song + ": connected", session(p), (p.stage, the_log()[-900:])); d = Drive(p); advance(500)
+        check(song + ": nothing of the other phone is shown", not any(props.get(k) for k in ("guiding", "songTitle", "songArtist", "playing")), {k: props.get(k) for k in ("guiding", "songTitle", "songArtist", "playing")})
+        d.play(); p.message(10, 0x8003, pb((1, song), (2, "Band of " + song))); p.message(10, 0x8001, pb((1, 2)))
+        p.message(9, 0x8004, pb((1, "Street of " + song), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); advance(500)
+        check(song + ": its own song and turn", (props["songTitle"], props["turn"], props["guiding"]) == (song, "Street of " + song, 1), (props["songTitle"], props["turn"]))
+        check(song + ": its pictures, its music, a finger", moves() > 8 and heard()[0] > .8 and touch(p) == 2)
+    a, b = new_phone(), new_phone(); drive(a, "R58M12345", 0x04E8, "One"); unplug(); every.clear(); advance(4000); n = len(a.touches), len(a.got)
+    check("the first is gone: the app waits for a phone, and shows no turn", props["head"] == "Connect your phone" and not props["guiding"] and not props["projecting"], (props["head"], props["guiding"]))
+    drive(b, "PX8-0001", 0x18D1, "Two"); check("nothing goes to the first one any more", (len(a.touches), len(a.got)) == n)
+    unplug(); every.clear(); advance(4000); drive(new_phone(), "R58M12345", 0x04E8, "Three")
+
+
+def story_173():
+    """a short stop with the route and the music on, and a cable that does not sit well"""
+    start(); place(4); advance(2000); p = new_phone(); plug(p); check("up", session(p)); asked_full = len(full_asked)
+    def ride(p):
+        d = Drive(p); d.play(); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); advance(400)
+        return props["guiding"] == 1 and moves() > 8 and heard()[0] > .8 and direction_heard(p)
+    check("under way: route, music, directions", ride(p))
+    for what, away in (("fuel, three minutes", 180000), ("out and in at once", 1200), ("out and in at once, again", 700), ("ten seconds", 10000)):
+        unplug(); every.clear(); advance(min(away, 700)); s = heard(100) if away > 3000 else (0, 0); check(what + ": no turn is left standing, and no sound", not props["guiding"] and s == (0, 0), (props["guiding"], s))
+        advance(max(0, away - 800)); t0 = now; p = new_phone(); plug(p); ok = session(p); t = now - t0
+        check(what + ": the phone is back within 15 s, untouched (%.1f s)" % (t / 1000), ok and t < 15000, (t, props["head"], the_log()[-900:]))
+        check(what + ": route, music, directions as before", ride(p), (props["guiding"], p.last(0, 19)))
+    check("still in full screen, without asking the car for it anew", len(full_asked) == asked_full and drawn.get("at") == (10, 1024 - 56 - 856, 748, 856), (len(full_asked), asked_full))
+
+
+def story_174():
+    """a week of parking overnight: the unit sleeps, its clock jumps, and the phone is taken along or stays in its socket"""
+    global clock_ahead
+    start(); place(4); advance(2000); p = new_phone(); plug(p); check("up", session(p)); Drive(p).play(); h0 = 0; lives = lambda: sum(sizes.values())
+    going, every[:] = every[:], []
+    for i in range(30): video(p, 100 + i, 700000); advance(100)      # the app keeps room for 24 pictures, each as large as the largest that came to it: now all are
+    every[:] = going
+    for day in range(7):
+        left = day in (2, 5)                             # the phone was forgotten in the car: it is seen to come anew when the unit wakes
+        if not left: unplug(); every.clear(); advance(2500)
+        place(2); advance(1500); clock_ahead += 9 * 3600
+        if left: unplug(); every.clear()
+        advance(800); place(4); advance(1500); p = new_phone(); plug(p); ok = session(p)
+        check("day %d, the phone %s: connected by itself" % (day + 2, "stayed in the car" if left else "was taken along"), ok, (p.stage, props["head"], the_log()[-900:])); Drive(p).play()
+        check("day %d: pictures, music, directions, a finger" % (day + 2), moves() > 8 and heard()[0] > .8 and direction_heard(p) and touch(p) == 2)
+        if day == 2: h0 = lives()
+    check("no memory is lost from day to day: %d kB more" % ((lives() - h0) >> 10), lives() - h0 < 64 << 10)
+    check("one decoder at a time, each given back", [x[0] for x in Decoder.log].count("freed") >= 7, [x for x in Decoder.log if x[0] != "picture"][-8:])
+
+
+def story_175():
+    """parking: the camera comes and goes over the picture; then the radio's page and back, from the small view and from the large one"""
+    start(); place(4); advance(2000); p = new_phone(); plug(p); check("up", session(p)); d = Drive(p); d.play()
+    focus = lambda: p.last(1, 0x8008)[0]
+    for k, (away, back) in enumerate(((4000, 3000), (700, 500), (300, 300), (150, 200), (2500, 2000))):
+        place(2); advance(away); s = heard(400); place(4); advance(back)
+        check("the camera, %d: the music never stops, and the map is back" % (k + 1), s[0] > .3 and moves(600) > 4 and focus() == (1, 1), (s, focus()))
+    for first, then in ((3, 4), (4, 3), (3, 3), (4, 4)):
+        place(first); advance(1500); place(2); advance(6000); check("another page: the phone sends no pictures", focus() == (1, 2), focus())
+        place(then); advance(1200); whole = [x for x in Decoder.log if x[0] == "picture"][-1:]
+        at = (10, 1024 - 56 - 856, 748, 856) if then == 4 else (8, 1024 - 499 - 397, 748, 397)
+        check("%s, another page, %s: the map is there and moves, in its right place" % ({3: "small", 4: "large"}[first], {3: "small", 4: "large"}[then]), moves() > 8 and drawn.get("at") == at and focus() == (1, 1), (drawn.get("at"), focus()))
+        if first == 3 and then == 3: place(4); advance(1200); check("small, then large, as from the small view's button", moves() > 8 and drawn.get("at") == (10, 1024 - 56 - 856, 748, 856), drawn.get("at"))
+    check("a finger still reaches the phone, and the music has gone on", touch(p) == 2 and heard()[0] > .8)
 
 
 try:
