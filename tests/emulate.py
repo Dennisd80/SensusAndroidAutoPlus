@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Runs build/pkg/AAProdigy.exe, the very file for the unit, in an ARM emulator, with the stand-in phone (phone.py) on its cable.
 
-  python tests/emulate.py <1..46, 101..120, 121..131, 132..155, 160..162> [-v]     one of the stories below; tests/run.py runs them all at once
+  python tests/emulate.py <a number> [-v]     one of the stories below, `STORIES` in tests/run.py has the numbers; tests/run.py runs them all at once
   on the processor of an IHU 3.0; with CPU=A15 in the environment on that of a 3.2
   needs: pip install unicorn
 
 Windows CE, Qt, OpenGL ES, the USB driver, the decoder and the car are stand-ins written here from what was read out of the unit's
 files. So this shows that the program does what it should with them, not that the unit behaves like them. Time is made up."""
+import ctypes
 import io
 import json
+import mmap
 import os
 import random
 import re
@@ -56,7 +58,39 @@ uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
 uc.ctl_set_cpu_model({"A9": UC_CPU_ARM_CORTEX_A9, "A15": UC_CPU_ARM_CORTEX_A15}[CPU])
 uc.reg_write(UC_ARM_REG_C1_C0_2, uc.reg_read(UC_ARM_REG_C1_C0_2) | (0xF << 20))
 uc.reg_write(UC_ARM_REG_FPEXC, 0x40000000)
-u32 = lambda a: struct.unpack("<I", uc.mem_read(a, 4))[0]
+
+# ---- the short way to its memory and registers ----
+# The heap, the stacks and the program lie in memory of ours, so that a word or a copy of them needs no call into Unicorn: of the three million calls
+# that story 1 answers most are memcpy, and most of the time went into asking for its arguments. Without these inner parts of Unicorn it goes on, slower.
+try:
+    from unicorn.unicorn_py3.unicorn import uclib, uc_hook_h, HOOK_CODE_CFUNC
+    handle_of_uc = uc._uch; uclib.uc_reg_read, uclib.uc_reg_read_batch
+except (ImportError, AttributeError): uclib = None
+ours = []                                              # (first address, end, where it is here, as bytes)
+
+
+set_reg = uc.reg_write
+if uclib:
+    _new = ctypes.c_uint32(); _new_ref = ctypes.byref(_new)
+
+    def set_reg(k, v):
+        _new.value = v
+        if uclib.uc_reg_write(handle_of_uc, k, _new_ref): raise UcError(1)
+
+
+def ours_map(at, size, perms=7):
+    if uclib is None: return uc.mem_map(at, size)
+    b = mmap.mmap(-1, size); here = ctypes.addressof(ctypes.c_char.from_buffer(b))      # zeros, and no memory is taken for what is never touched
+    uc.mem_map_ptr(at, size, perms, here); ours.append((at, at + size, here, b))
+
+
+def u32(a):
+    for first, end, _, b in ours:
+        if first <= a <= end - 4: return word.unpack_from(b, a - first)[0]
+    return word.unpack(uc.mem_read(a, 4))[0]
+
+
+word = struct.Struct("<I")
 i32 = lambda a: struct.unpack("<i", uc.mem_read(a, 4))[0]
 s32 = lambda v: v - (1 << 32) if v >> 31 else v
 w32 = lambda a, *v: uc.mem_write(a, struct.pack("<%dI" % len(v), *[x & 0xFFFFFFFF for x in v]))
@@ -80,9 +114,9 @@ def wstr(a, n=None):
 wput = lambda a, t: uc.mem_write(a, t.encode("utf-16le") + b"\0\0")
 
 # ---- memory ----
-uc.mem_map(HEAP, HEAP_SIZE)
+ours_map(HEAP, HEAP_SIZE, 3)
 uc.mem_map(STUBS, 0x100000)
-uc.mem_map(STACKS, 96 * STACK)
+ours_map(STACKS, 96 * STACK, 3)
 heap_at, sizes, spare = HEAP, {}, {}
 
 
@@ -110,10 +144,12 @@ pe = struct.unpack_from("<I", exe, 0x3C)[0]
 opt = pe + 24
 entry, base = struct.unpack_from("<I", exe, opt + 16)[0], struct.unpack_from("<I", exe, opt + 28)[0]
 size = (struct.unpack_from("<I", exe, opt + 56)[0] + 0xFFF) & ~0xFFF
-uc.mem_map(base, size)
+ours_map(base, size)
 for i in range(struct.unpack_from("<H", exe, pe + 6)[0]):
-    vs, va, rs, ro = struct.unpack_from("<4I", exe, opt + struct.unpack_from("<H", exe, pe + 20)[0] + 40 * i + 8)
+    head = opt + struct.unpack_from("<H", exe, pe + 20)[0] + 40 * i
+    vs, va, rs, ro = struct.unpack_from("<4I", exe, head + 8)
     uc.mem_write(base + va, exe[ro:ro + min(rs, vs)])
+    if struct.unpack_from("<I", exe, head + 36)[0] >> 29 == 6: uc.mem_protect(base + va, (vs + 0xFFF) & ~0xFFF, 3)      # its variables: no code, and Unicorn need not look for some at every write
 names, by_name = [], {}
 
 
@@ -146,13 +182,13 @@ class Thread:
         self.low = STACKS + STACK * self.place
         self.top = self.low + STACK - 64
         uc.mem_write(self.low, b"\xCD" * (STACK - 64))
-        for r in R: uc.reg_write(r, 0)
-        for r, a in zip(R, args): uc.reg_write(r, a & 0xFFFFFFFF)
+        for r in R: set_reg(r, 0)
+        for r, a in zip(R, args): set_reg(r, a & 0xFFFFFFFF)
         sp = self.top
         for i, a in enumerate(args[4:]): w32(sp + 4 * i, a)
-        uc.reg_write(UC_ARM_REG_SP, sp)
-        uc.reg_write(UC_ARM_REG_LR, BACK | 1)
-        uc.reg_write(UC_ARM_REG_PC, fn)
+        set_reg(UC_ARM_REG_SP, sp)
+        set_reg(UC_ARM_REG_LR, BACK | 1)
+        set_reg(UC_ARM_REG_PC, fn)
         self.ctx, self.pc = uc.context_save(), fn
 
     def used(self):
@@ -164,7 +200,7 @@ def run(t, result=None):
     global current, stop
     current, stop = t, None
     uc.context_restore(t.ctx)
-    if result is not None: uc.reg_write(R[0], result & 0xFFFFFFFF)
+    if result is not None: set_reg(R[0], result & 0xFFFFFFFF)
     try: uc.emu_start(t.pc, BACK)
     except UcError as e:
         print("CRASH in", t.name, e, "pc %x lr %x sp %x" % tuple(uc.reg_read(r) for r in (UC_ARM_REG_PC, UC_ARM_REG_LR, UC_ARM_REG_SP)))
@@ -195,11 +231,11 @@ def call(fn, *args):
     global in_call, current
     before, current = current, gui
     uc.context_restore(gui.ctx)
-    for r, v in zip(R, args): uc.reg_write(r, v & 0xFFFFFFFF)
+    for r, v in zip(R, args): set_reg(r, v & 0xFFFFFFFF)
     if args[4:]:                                       # the rest on the stack
-        sp = (uc.reg_read(UC_ARM_REG_SP) - 4 * len(args)) & ~7; uc.reg_write(UC_ARM_REG_SP, sp)
+        sp = (uc.reg_read(UC_ARM_REG_SP) - 4 * len(args)) & ~7; set_reg(UC_ARM_REG_SP, sp)
         for i, a in enumerate(args[4:]): w32(sp + 4 * i, a)
-    uc.reg_write(UC_ARM_REG_LR, BACK | 1)
+    set_reg(UC_ARM_REG_LR, BACK | 1)
     in_call = 1
     uc.emu_start(fn, BACK)
     in_call = 0; current = before
@@ -300,6 +336,15 @@ class Decoder:
 
 def real(path): return os.path.join(UNIT, *[p for p in path.split("\\") if p])
 def arg(i): return uc.reg_read(R[i]) if i < 4 else u32(uc.reg_read(UC_ARM_REG_SP) + 4 * (i - 4))
+
+
+if uclib:
+    _cells = [ctypes.c_uint32() for _ in range(5)]; _refs = [ctypes.byref(c) for c in _cells]; _ids = R + [UC_ARM_REG_SP]
+
+    def arg(i):
+        k = i if i < 4 else 4
+        if uclib.uc_reg_read(handle_of_uc, _ids[k], _refs[k]): raise UcError(1)
+        return _cells[k].value if i < 4 else u32(_cells[4].value + 4 * (i - 4))
 
 
 def handle(v):
@@ -451,7 +496,7 @@ def on_call(_uc, at, _size, _):
     elif n == "EventModify": events[arg(0)] = arg(1) == 3; r = 1; assert arg(1) in (2, 3)
     elif n == "WaitForSingleObject":
         e, ms = arg(0), arg(1)
-        if e in mutexes: assert mutexes[e] is None, "a mutex is held while its thread sleeps"; mutexes[e] = current; uc.reg_write(R[0], 0); return
+        if e in mutexes: assert mutexes[e] is None, "a mutex is held while its thread sleeps"; mutexes[e] = current; set_reg(R[0], 0); return
 
         def end():
             if events[e]: events[e] = False; return 0
@@ -837,7 +882,7 @@ def on_call(_uc, at, _size, _):
         if "InputE" in n: Car.log.append(("claims", "microphone"))
         if "OutputE" in n: Car.asked += 1
         slot, yes = (4, Car.sound_free) if "OutputE" in n else (1, Car.second_free) if "OutputI" in n else (10, Car.mic_free)
-        uc.reg_write(R[0], Car.listener); uc.reg_write(R[1], int(yes)); uc.reg_write(UC_ARM_REG_PC, u32(u32(Car.listener) + 4 * slot))
+        set_reg(R[0], Car.listener); set_reg(R[1], int(yes)); set_reg(UC_ARM_REG_PC, u32(u32(Car.listener) + 4 * slot))
         return
     elif n.startswith("?RequestStartNoiseCanceler"): Car.log.append(("mode", "microphone")); r = 1
     elif n.startswith("?ReleaseAudio"): Car.log.append(("gives", n[13:25])); r = 1
@@ -857,7 +902,7 @@ def on_call(_uc, at, _size, _):
     elif n.startswith("?GetDriverDisplaySkin"): r = Car.theme
     elif n.startswith("?GetMonitorMode"): r = Car.mode
     elif n.startswith("??0"): r = arg(0)
-    uc.reg_write(R[0], r & 0xFFFFFFFF)
+    set_reg(R[0], r & 0xFFFFFFFF)
 
 
 class Map: dec, out, can_open, can_draw, takes, draws, got, drawn, last, answers, log, by = 0, 0, True, True, 5, 0, [], [], [], [], [], None
@@ -880,8 +925,30 @@ class Ink: at, size, alive, drawn, font, high = 0, (0, 0), 0, [], "", 0
 
 
 born, asked, wave_done, pending, called = [], set(), [], [], set()
-uc.hook_add(UC_HOOK_CODE, on_call, begin=STUBS, end=STUBS + 0xEFFF)
 if STORY == "201": [uc.mem_write(a, b"\x70\x47\x00\xbf") for a in Guide.at]; uc.hook_add(UC_HOOK_CODE, lambda uc, at, size, data: at in Guide.at and on_call(uc, at, size, data), begin=Guide.A, end=Guide.B + 0xFFF)
+copy_at = stub("memcpy") & ~1 if uclib else None        # made now: the program looks it up by its name only as it runs
+if copy_at is None: uc.hook_add(UC_HOOK_CODE, on_call, begin=STUBS, end=STUBS + 0xEFFF)
+else:
+    if copy_at > STUBS: uc.hook_add(UC_HOOK_CODE, on_call, begin=STUBS, end=copy_at - 1)
+    uc.hook_add(UC_HOOK_CODE, on_call, begin=copy_at + 4, end=STUBS + 0xEFFF)
+    _to, _from, _n = _three = [ctypes.c_uint32() for _ in range(3)]
+    _three_ids, _three_at = (ctypes.c_int * 3)(*R[:3]), (ctypes.c_void_p * 3)(*[ctypes.addressof(c) for c in _three])
+
+    def on_copy(_h, at, size, _):                      # the same as on_call does for it, for memory of ours
+        try:
+            if uclib.uc_reg_read_batch(handle_of_uc, _three_ids, _three_at, 3): raise UcError(1)
+            to, from_, n = _to.value, _from.value, _n.value
+            for first, end, there, _b in ours:
+                if first <= to and to + n <= end:
+                    for first2, end2, here, _b in ours:
+                        if first2 <= from_ and from_ + n <= end2: called.add("memcpy"); ctypes.memmove(there + to - first, here + from_ - first2, n); return
+            on_call(uc, at, size, None)
+        except Exception as e:                         # as Unicorn's own wrapper does it: the run ends, and emu_start raises it
+            if uc._hook_exception is None: uc._hook_exception = e
+            uc.emu_stop()
+
+    _on_copy, _copy_hook = HOOK_CODE_CFUNC(on_copy), uc_hook_h()
+    assert uclib.uc_hook_add(handle_of_uc, ctypes.byref(_copy_hook), UC_HOOK_CODE, ctypes.cast(_on_copy, ctypes.c_void_p), None, ctypes.c_uint64(copy_at), ctypes.c_uint64(copy_at + 3)) == 0
 
 
 # ---- the decoder ----
@@ -3856,6 +3923,140 @@ def story_192():
     emit("command(int,int)", 35, 1); advance(300); check("switched on: kept, and the phone plays on", props["keepRadio"] == 1 and "keep_radio = 1" in text() and r.heard(500) > 400, text())
     tell_car(6, 0); advance(300); check("the radio is picked: from now on it is refused", r.wants(1) == LOSS); emit("command(int,int)", 35, 0); advance(300)
     check("switched off: at once as before", r.wants(1) == GAIN and "keep_radio = 0" in text())
+
+
+# ---- from 171 on: what happens on any day ----
+TONE = struct.pack("<3840h", *[8000, -8000] * 1920)     # 40 ms of the phone's music
+
+
+class Drive:
+    """a phone in use: it sends pictures while the car shows them, and begins with a whole one each time it is shown again; and music while it has the sound"""
+    def __init__(self, p):
+        self.p, self.i, self.sent, self.t0, self.shown, self.music = p, 1, 0, now, True, False
+        every[:] = [self.go]
+
+    def go(self):
+        p = self.p; shows = p.last(1, 0x8008)[0][1] == 1; told = p.last(0, 19)
+        if shows and not self.shown: self.i += 1; video(p, self.i, 60000, config=True)
+        self.shown = shows; k = int((now - self.t0) / 66)
+        if k > self.sent:
+            self.sent = k
+            if shows: self.i += 1; video(p, self.i, 4000)
+            if self.music and told and told[0][1] == 1: p.data(4, k * 40000, TONE); p.data(4, k * 40000 + 20000, TONE)
+
+    def play(self): self.music = True; self.p.message(0, 18, pb((1, 1))); advance(300); self.p.message(4, 0x8001, pb((1, 1), (2, 0))); advance(1200)
+
+
+def heard(ms=1000):
+    """how many seconds of sound the car plays from now on for so long, and how loud it is"""
+    was = {k: len(v) for k, v in Car.played.items()}; advance(ms)
+    new = b"".join(bytes(v[was.get(k, 0):]) for k, v in Car.played.items()); s = struct.unpack("<%dh" % (len(new) // 2), new)
+    return sum(abs(x) > 1000 for x in s) / 96000, max((abs(x) for x in s), default=0)
+
+
+def moves(ms=1000):
+    """how many pictures are drawn from now on for so long"""
+    n = gl_calls["glDrawArrays"]; advance(ms); return gl_calls["glDrawArrays"] - n
+
+
+def direction_heard(p):
+    """the phone asks to speak and does so for 400 ms: is it allowed, and is it heard"""
+    was = {k: len(v) for k, v in Car.played.items()}
+    p.message(0, 18, pb((1, 3))); advance(500); allowed = p.last(0, 19)[0][1] != 3; p.message(5, 0x8001, pb((1, 9), (2, 0)))
+    for i in range(20): p.data(5, i * 20000, struct.pack("<320h", *[3000, 3000] * 160)); advance(20)
+    advance(700); new = b"".join(bytes(v[was.get(k, 0):]) for k, v in Car.played.items()); p.message(5, 0x8002); p.message(0, 18, pb((1, 4))); advance(400)
+    return allowed and max(struct.unpack("<%dh" % (len(new) // 2), new), default=0) > 2000
+
+
+def touch(p):
+    n = len(p.touches); emit("finger(int,int,int,int)", 0, 1, 5000, 5000); emit("finger(int,int,int,int)", 1, 1, 5000, 5000); advance(150); return len(p.touches) - n
+
+
+def story_211():
+    """calls: one that is asked for by voice, one that comes in while the phone listens, one after the other, with music and the map on"""
+    start(); place(4); advance(2000); p = new_phone(); plug(p); check("up", session(p)); d = Drive(p); d.play()
+    check("music and pictures", heard()[0] > .8 and moves() > 8)
+
+    def call(what, listens):
+        opened = len(Car.log)
+        if listens != "no": p.message(7, 0x8005, pb((1, 1), (4, 2))); advance(1500); check(what + ": the phone listens", Car.mic_open)
+        if listens == "until the call": p.message(7, 0x8005, pb((1, 0))); advance(300); check(what + ": the microphone is free before the call begins", not Car.mic_open)
+        Car.sound_free = Car.second_free = False; tell_car(6, 0); advance(300)
+        if listens == "into the call": p.message(7, 0x8005, pb((1, 0))); advance(300); check(what + ": the microphone is free a moment after the phone has let go of it", not Car.mic_open)
+        s = heard(3000); check(what + ": we are silent while it lasts", s == (0, 0), s)
+        check(what + ": the car's microphone was never claimed, nor its mode set: the call would have no sound", not [x for x in Car.log[opened:] if x[0] in ("claims", "mode")], Car.log[opened:])
+        check(what + ": the map goes on and can be touched", moves() > 8 and touch(p) == 2)
+        Car.sound_free = Car.second_free = True; tell_car(6, 1); advance(1000)
+        s = heard(); check(what + ": the music is back after it", p.last(0, 19)[0] == (1, 1) and s[0] > .8, (p.last(0, 19), s))
+        check(what + ": and a direction is heard", direction_heard(p)); p.message(0, 18, pb((1, 1))); advance(300)
+    call("asked for by voice", "until the call"); call("comes in while the phone listens", "into the call"); call("comes in", "no"); call("and another", "until the call")
+
+
+def story_212():
+    """two phones in one car: the driver's, then the passenger's, then the driver's again"""
+    start(); place(4); advance(2000)
+    def drive(p, serial, vid, song):
+        plug(p, serial, vid); check(song + ": connected", session(p), (p.stage, the_log()[-900:])); d = Drive(p); advance(500)
+        check(song + ": nothing of the other phone is shown", not any(props.get(k) for k in ("guiding", "songTitle", "songArtist", "playing")), {k: props.get(k) for k in ("guiding", "songTitle", "songArtist", "playing")})
+        d.play(); p.message(10, 0x8003, pb((1, song), (2, "Band of " + song))); p.message(10, 0x8001, pb((1, 2)))
+        p.message(9, 0x8004, pb((1, "Street of " + song), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); advance(500)
+        check(song + ": its own song and turn", (props["songTitle"], props["turn"], props["guiding"]) == (song, "Street of " + song, 1), (props["songTitle"], props["turn"]))
+        check(song + ": its pictures, its music, a finger", moves() > 8 and heard()[0] > .8 and touch(p) == 2)
+    a, b = new_phone(), new_phone(); drive(a, "R58M12345", 0x04E8, "One"); unplug(); every.clear(); advance(4000); n = len(a.touches), len(a.got)
+    check("the first is gone: the app waits for a phone, and shows no turn", props["head"] == "Connect your phone" and not props["guiding"] and not props["projecting"], (props["head"], props["guiding"]))
+    drive(b, "PX8-0001", 0x18D1, "Two"); check("nothing goes to the first one any more", (len(a.touches), len(a.got)) == n)
+    unplug(); every.clear(); advance(4000); drive(new_phone(), "R58M12345", 0x04E8, "Three")
+
+
+def story_213():
+    """a short stop with the route and the music on, and a cable that does not sit well"""
+    start(); place(4); advance(2000); p = new_phone(); plug(p); check("up", session(p)); asked_full = len(full_asked)
+    def ride(p):
+        d = Drive(p); d.play(); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); advance(400)
+        return props["guiding"] == 1 and moves() > 8 and heard()[0] > .8 and direction_heard(p)
+    check("under way: route, music, directions", ride(p))
+    for what, away in (("fuel, three minutes", 180000), ("out and in at once", 1200), ("out and in at once, again", 700), ("ten seconds", 10000)):
+        unplug(); every.clear(); advance(min(away, 700)); s = heard(100) if away > 3000 else (0, 0); check(what + ": no turn is left standing, and no sound", not props["guiding"] and s == (0, 0), (props["guiding"], s))
+        advance(max(0, away - 800)); t0 = now; p = new_phone(); plug(p); ok = session(p); t = now - t0
+        check(what + ": the phone is back within 15 s, untouched (%.1f s)" % (t / 1000), ok and t < 15000, (t, props["head"], the_log()[-900:]))
+        check(what + ": route, music, directions as before", ride(p), (props["guiding"], p.last(0, 19)))
+    check("still in full screen, without asking the car for it anew", len(full_asked) == asked_full and drawn.get("at") == (10, 1024 - 56 - 856, 748, 856), (len(full_asked), asked_full))
+
+
+def story_214():
+    """a week of parking overnight: the unit sleeps, its clock jumps, and the phone is taken along or stays in its socket"""
+    global clock_ahead
+    start(); place(4); advance(2000); p = new_phone(); plug(p); check("up", session(p)); Drive(p).play(); h0 = 0; lives = lambda: sum(sizes.values())
+    going, every[:] = every[:], []
+    for i in range(30): video(p, 100 + i, 700000); advance(100)      # the app keeps room for 24 pictures, each as large as the largest that came to it: now all are
+    every[:] = going
+    for day in range(7):
+        left = day in (2, 5)                             # the phone was forgotten in the car: it is seen to come anew when the unit wakes
+        if not left: unplug(); every.clear(); advance(2500)
+        place(2); advance(1500); clock_ahead += 9 * 3600
+        if left: unplug(); every.clear()
+        advance(800); place(4); advance(1500); p = new_phone(); plug(p); ok = session(p)
+        check("day %d, the phone %s: connected by itself" % (day + 2, "stayed in the car" if left else "was taken along"), ok, (p.stage, props["head"], the_log()[-900:])); Drive(p).play()
+        check("day %d: pictures, music, directions, a finger" % (day + 2), moves() > 8 and heard()[0] > .8 and direction_heard(p) and touch(p) == 2)
+        if day == 2: h0 = lives()
+    check("no memory is lost from day to day: %d kB more" % ((lives() - h0) >> 10), lives() - h0 < 64 << 10)
+    check("one decoder at a time, each given back", [x[0] for x in Decoder.log].count("freed") >= 7, [x for x in Decoder.log if x[0] != "picture"][-8:])
+
+
+def story_215():
+    """parking: the camera comes and goes over the picture; then the radio's page and back, from the small view and from the large one"""
+    start(); place(4); advance(2000); p = new_phone(); plug(p); check("up", session(p)); d = Drive(p); d.play()
+    focus = lambda: p.last(1, 0x8008)[0]
+    for k, (away, back) in enumerate(((4000, 3000), (700, 500), (300, 300), (150, 200), (2500, 2000))):
+        place(2); advance(away); s = heard(400); place(4); advance(back)
+        check("the camera, %d: the music never stops, and the map is back" % (k + 1), s[0] > .3 and moves(600) > 4 and focus() == (1, 1), (s, focus()))
+    for first, then in ((3, 4), (4, 3), (3, 3), (4, 4)):
+        place(first); advance(1500); place(2); advance(6000); check("another page: the phone sends no pictures", focus() == (1, 2), focus())
+        place(then); advance(1200); whole = [x for x in Decoder.log if x[0] == "picture"][-1:]
+        at = (10, 1024 - 56 - 856, 748, 856) if then == 4 else (8, 1024 - 499 - 397, 748, 397)
+        check("%s, another page, %s: the map is there and moves, in its right place" % ({3: "small", 4: "large"}[first], {3: "small", 4: "large"}[then]), moves() > 8 and drawn.get("at") == at and focus() == (1, 1), (drawn.get("at"), focus()))
+        if first == 3 and then == 3: place(4); advance(1200); check("small, then large, as from the small view's button", moves() > 8 and drawn.get("at") == (10, 1024 - 56 - 856, 748, 856), drawn.get("at"))
+    check("a finger still reaches the phone, and the music has gone on", touch(p) == 2 and heard()[0] > .8)
 
 
 try:
