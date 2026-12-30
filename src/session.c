@@ -352,8 +352,12 @@ void session_open(int wireless)
   c.location = g_set.car_position && !old_unit();      /* only if it is wanted, and only seen on a 3.2 */
   plain_why = 0; got_to = 0; far_at = GetTickCount() - 1000;
   sound_way(wireless);
-  put(c.bluetooth, sizeof c.bluetooth, g_set.bluetooth);
-  if (!wireless) net_hotspot(&c);
+  c.bluetooth[0] = 0; c.bluetooth_waits = 0;
+  if (!str_eq(g_set.bluetooth, "off")) {               /* bluetooth_address = off: calls as up to 3.8.17, the phone is told nothing */
+    put(c.bluetooth, sizeof c.bluetooth, g_set.bluetooth);
+    net_calls(&c);
+    if (!wireless) net_hotspot(&c);
+  }
   put(c.name, sizeof c.name, "Android Auto+");
   put(c.version, sizeof c.version, APP_VERSION);
   random_bytes(c.seed, 32);
@@ -478,6 +482,7 @@ void session_tick(void)
   u32 now = GetTickCount();
   lock_in(&lk);
   aa_tick(core);
+  if (net_met()) aa_calls(core);
   if (look && now - part_at >= (look == 2 ? 1500 : 5000) && aa_stage_of(core) == AA_RUNNING) {      /* laid out anew, the phone leaves the hidden part black */
     int l = video_brightest(part_h + 12, used_h);
     if (l >= 0) { look--; LOG("[session] small view, %d of %d lines: the phone %s (brightest point below: %d)", part_h, used_h, l < 24 ? "has laid itself out for it" : "still draws below it", l); }

@@ -2,7 +2,7 @@
 #include "unit.h"
 #include "join.h"
 
-settings g_set = { 720, 30, 100, 1, 0, 0, 4, 0, 1, 1, 0, 748, 856, 1, 2, 0, 240, 1, "", "", 0, 1, 1, 0, 0, 0, 0, 1, 20, 140, 0, 0, 0, 1, -1, -1, -1, 0, 0, 175, 0, 0, 3, 0, 0, 0, 0, 0, "", 0, 0, 0, 1 };
+settings g_set = { 720, 30, 100, 1, 0, 0, 4, 0, 1, 1, 0, 748, 856, 1, 2, 0, 240, 1, "", "", 0, 1, 1, 0, 0, 0, 0, 1, 20, 140, 0, 0, 0, 1, -1, -1, -1, 0, 0, 175, 0, 0, 3, 0, 0, 0, 0, 0, "", 0, 0, 0, 0 };
 static const struct { const char *name; int *at, from, to; } all[] = {
   { "map_song", &g_set.map_song, 0, 1 }, { "song_alone", &g_set.song_alone, 0, 1 }, { "car_position", &g_set.car_position, 0, 1 }, { "hud_guidance", &g_set.hud_guidance, 0, 1 }, { "live_map_touch", &g_set.live_touch, 0, 1 },
   { "resolution", &g_set.resolution, 480, 1080 }, { "fps", &g_set.fps, 30, 60 }, { "size", &g_set.size, 60, 180 }, { "microphone", &g_set.mic, 0, 1 },
@@ -94,6 +94,11 @@ void settings_load(void)
                                                           and stays. Not on an IHU 3.0, which has the one size. A phone that sends no upright picture gets the lying one again, see session_smaller */
     if (g_set.resolution == 720 && !g_set.portrait && !ihu30()) { g_set.portrait = 1; LOG("[settings] the picture is upright from now on, 720x1280: set once, and to be changed under Resolution"); }
     g_set.defaults = 2;
+    if (had) settings_save();
+  }
+  if (g_set.defaults < 3) {                            /* and once more: 3.8.16 and 3.8.17 claimed the car's microphone as they came, and the car may refuse a call its sound for that */
+    if (g_set.mic_claim) { g_set.mic_claim = 0; LOG("[settings] the microphone is shared again, for the sake of calls: set once, and to be changed under Mic channel"); }
+    g_set.defaults = 3;
     if (had) settings_save();
   }
 }

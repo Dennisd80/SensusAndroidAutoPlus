@@ -392,6 +392,20 @@ int net_guest(void)
   }
 }
 
+void net_calls(aa_config *c)
+{
+  int there = shared();
+  if (c->bluetooth[0]) { LOG("[net] calls: the phone is told the address in settings.txt"); return; }
+  if (!there || !__atomic_load_n(&us->car_is, __ATOMIC_ACQUIRE)) {
+    LOG("[net] calls: the car's Bluetooth is not known here, so the phone sends them where it can: %s", there ? "the car has not told it yet" : "the service does not run");
+    return;
+  }
+  fmt(c->bluetooth, sizeof c->bluetooth, "%s", us->car);
+  c->bluetooth_waits = !us->met;
+  LOG("[net] calls: the phone is told the car's Bluetooth, %s", us->met ? "which has a phone or had one" : "which has had no phone yet");
+}
+int net_met(void) { return us && us->met; }
+
 void net_hotspot(aa_config *c)
 {
   if (!g_set.wireless || !g_set.hotspot[0] || !shared() || !__atomic_load_n(&us->offers, __ATOMIC_ACQUIRE)) return;

@@ -45,6 +45,8 @@ static struct {
 
 static u32 at32(const u8 *p) { u32 v; memcpy(&v, p, 4); return v; }
 static volatile int phone_there; static volatile u32 phone_for, phone_for_at;     /* what BT.exe says it is connected for (calls, music ...), and since when that is so */
+/* for calls, see `calls`: the car's address in Bluetooth as BT.exe tells it, and the state of a call's sound over Bluetooth */
+static char car_told[18]; static volatile int car_known; static volatile u32 sco_status, sco_factor, sco_news;
 static volatile int pan_said = -1;                     /* its answer to having been asked for the phone's internet */
 static DWORD answers(void *unused)
 {
@@ -60,6 +62,23 @@ static DWORD answers(void *unused)
       for (int i = 0; i < 2 && o + 4 <= n; i++) { k = at32(b + o); o = k <= 1000 ? o + 4 + 2 * k : n; }
       if (o + 4 <= n) { k = at32(b + o); if (k != phone_for || !phone_for_at) { phone_for = k; phone_for_at = GetTickCount() | 1; } phone_there = k != 0; EventModify(wake, 3); }
       memset(b, 0, n);                                 /* neither is kept */
+      continue;
+    }
+    if (n >= 22 && at32(b) == 0x114d) {                /* BT.exe about the car itself: how it went, whether Bluetooth is on, its name, its address as twelve digits */
+      u32 o = 18, k = at32(b + o);
+      char v[13]; u32 i = 0;
+      u8 mac[6];
+      o = k <= 1000 ? o + 4 + 2 * k : n;
+      if (o + 4 + 24 <= n && at32(b + o) >= 12) for (; i < 12 && !b[o + 5 + 2 * i]; i++) v[i] = (char)b[o + 4 + 2 * i];
+      if (i == 12 && !car_known && mac_read(mac, v, 12) && (mac[0] | mac[1] | mac[2] | mac[3] | mac[4] | mac[5])) { mac_text(car_told, mac); __atomic_store_n(&car_known, 1, __ATOMIC_RELEASE); }
+      memset(b, 0, n); memset(v, 0, sizeof v);
+      EventModify(wake, 3);
+      continue;
+    }
+    if (n >= 18 && at32(b) == 0x1141) {                /* BT.exe: the sound of a call over Bluetooth, and why it has changed; then the phone's address */
+      sco_status = at32(b + 10); sco_factor = at32(b + 14); sco_news++;
+      memset(b, 0, n);
+      EventModify(wake, 3);
       continue;
     }
     if (n >= 14 && at32(b) == 0x114a) { pan_said = (int)(at32(b + 10) & 0xFFFF); EventModify(wake, 3); continue; }     /* BT.exe: how RequestDataProfileConnect went */
@@ -83,6 +102,7 @@ static DWORD answers(void *unused)
 }
 
 static int (*bt_tell)(void), (*bt_enough)(void);       /* see wait_for_phone */
+static int (*bt_car)(void), (*bt_sound)(void), (*bt_sound_enough)(void);     /* see calls; they may be missing */
 static int (*bt_connect)(int);                         /* a profile for data; 2: the phone's internet */
 static int radio_load(void)
 {
@@ -98,6 +118,8 @@ static int radio_load(void)
   radio.telematics = dll_function(ipi, "?IPI_APLNAME_TELEMATICS@@3VNString@@B");
   bt_tell = dll_function(ipi, "?SubscribeConnectDeviceStatus@IPI_BT@@SA?AW4IPI_RESULT@@XZ"); bt_enough = dll_function(ipi, "?UnsubscribeConnectDeviceStatus@IPI_BT@@SA?AW4IPI_RESULT@@XZ");
   bt_connect = dll_function(ipi, "?RequestDataProfileConnect@IPI_BT@@SA?AW4IPI_RESULT@@W4IPI_BT_DATA_COMM_PROFILE@@@Z");
+  bt_car = dll_function(ipi, "?RequestGetBluetoothInfo@IPI_BT@@SA?AW4IPI_RESULT@@XZ");
+  bt_sound = dll_function(ipi, "?SubscribeSCOConnectStatus@IPI_BT@@SA?AW4IPI_RESULT@@XZ"); bt_sound_enough = dll_function(ipi, "?UnsubscribeSCOConnectStatus@IPI_BT@@SA?AW4IPI_RESULT@@XZ");
   if (!bt_tell || !instance || !make || !make_queue || !create || !radio.receive || !radio.request || !radio.telematics) return 0;
   u32 *me = instance();
   if (!me) { me = ihu_alloc(0x800); if (!me) return 0; memset(me, 0, 0x800); make(me); }
@@ -856,6 +878,44 @@ static void nudge(void)
   say("[phone] it has not looked for the service: it is asked to, once: %d (0 and 2 are good)", e);
 }
 
+/* ---- calls ----
+ * The sound of a call goes from the phone to the car over Bluetooth, also when Android Auto runs on the cable. The car's own Android Auto tells the phone
+ * the car's address, and the phone (18.2, read) then connects for calls, looks after that connection and sends calls there; a phone that is not told
+ * sends them where it can, which may be itself. So BT.exe is asked for the address, as the car's own program does it: a question that changes nothing,
+ * asked with `wireless = 0` as well. For the log it also tells when a call's sound comes and goes. */
+static int bt_told;
+static void calls(void)
+{
+  static u32 car_at, sound_at, tell_at, news; static int car_said = -1, tries_left = 24, sound_on, sound_tries = 3;
+  if (!bt_told && (!tell_at || since(tell_at) > 5000)) {
+    static int told = -1;
+    tell_at = GetTickCount() | 1;
+    int e = bt_tell();
+    if (e != told) say("[wireless] to be told of phones: %d (0 is good)", e);
+    told = e; bt_told = !e;
+  }
+  if (car_known && !us->car_is) {
+    memcpy(us->car, car_told, 18);
+    __atomic_store_n(&us->car_is, 1, __ATOMIC_RELEASE);
+    say("[calls] the car has told its address in Bluetooth: phones are told it");
+  }
+  if (!car_known && bt_car && (!car_at || since(car_at) > (tries_left > 0 ? 5000u : 60000u))) {     /* at the start of the car BT.exe may not be there yet, or not know it */
+    car_at = GetTickCount() | 1;
+    if (tries_left > 0) tries_left--;
+    int e = bt_car();
+    if (e != car_said) say("[calls] the car is asked for its address in Bluetooth: %d (0 is good)", e);
+    car_said = e;
+  }
+  if (bt_told && !sound_on && sound_tries && bt_sound && (!sound_at || since(sound_at) > 5000)) {
+    sound_at = GetTickCount() | 1; sound_tries--;
+    int e = bt_sound();
+    sound_on = !e;
+    say("[calls] to be told of their sound: %d (0 is good)", e);
+  }
+  if (phone_there && !us->met) { us->met = 1; say("[calls] the car has a phone in its Bluetooth"); }
+  if (news != sco_news) { news = sco_news; say("[calls] their sound over Bluetooth: state %u, reason %u, message %u", sco_status, sco_factor, news); }
+}
+
 static void offers(void)                               /* for a phone on the cable, see together.h */
 {
   static u32 asked;
@@ -876,7 +936,6 @@ static void offers(void)                               /* for a phone on the cab
 
 /* Is the car done with connecting to the phone? BT.exe says what it is connected for, each time that changes: eight seconds without a change, and twenty
  * in all. If nothing is heard of it, half a minute, which was enough in the other car. */
-static int bt_told;
 static int settled(void) { u32 t = since(link.near_at); return t > (forced() ? 10000u : 30000u) || (t > 20000 && phone_for && phone_for_at && since(phone_for_at) > 8000); }
 
 /* Somebody has tapped "Force Wi-Fi". What was given up or turned off on this drive is forgotten, and the hotspot and the phone's internet do not wait for
@@ -920,9 +979,9 @@ static void by_hand(void)
 
 static void connection(void)
 {
-  static u32 tell_at, heard;
-  if (!bt_told && (!tell_at || since(tell_at) > 5000)) { tell_at = GetTickCount() | 1; bt_told = !bt_tell(); }
-  if (phone_for != heard) { heard = phone_for; say("[phone] what the car is connected to it for: %x", heard); }
+  static u32 heard;
+  calls();
+  if (phone_for != heard) { heard = phone_for; say("[phone] what the car is connected to it for: %x, calls: %s", heard, heard & 1 ? "yes" : "no"); }
   if (pan_said >= 0) { say("[internet] the car's answer to being asked for the phone's: %d (0 is good; else mostly Bluetooth tethering is off on the phone)", pan_said); pan_said = -1; }
   if (nudge_open) { nudge_open = 0; bt.close(nudge_at); say("[phone] it was asked, and that connection is closed again"); }
   if (link.old && !now.linked) { link.old = 0; if (bt.shown) say("[bluetooth] the service is taken back until the car is done with the phone: %d (0 is good)", record_down()); }
@@ -960,7 +1019,9 @@ static void connection(void)
   /* the phone's internet is the last thing the car connects to, so with it the car is done with the phone */
   int near = link.near || !bt.near;
   int done = near && ((link.source && link.blue) || !bt.near || settled());
-  if ((allowed && done ? !bt.shown : bt.shown && bt.ours && !now.linked && (!allowed || !near)) && (!link.record_at || since(link.record_at) >= 2000)) {
+  /* Not while one is on the cable: the phone would look every 5 s, be sent away each time, and was seen to lose the car's Bluetooth over it, calls and all */
+  int cable = us->session == WITH_CABLE && view_runs();
+  if ((allowed && done && !cable ? !bt.shown : bt.shown && bt.ours && !now.linked && (!allowed || !near || cable)) && (!link.record_at || since(link.record_at) >= 2000)) {
     int up = !bt.shown, e = up ? record_up() : record_down();
     static int told = -1;
     link.record_at = GetTickCount() | 1;
@@ -983,8 +1044,8 @@ static void connection(void)
  * Bluetooth's own has to be touched to know it. */
 static void wait_for_phone(void)                       /* comes back when there is something to do */
 {
-  u32 asked = 0, read = GetTickCount(), begun = read;
-  int told = -1, early = risk.count[AT_START] <= '1' && risk.count[AT_BLUETOOTH] == '0' && risk.count[AT_TALK] == '0' && proven(0);
+  u32 read = GetTickCount(), begun = read;
+  int early = risk.count[AT_START] <= '1' && risk.count[AT_BLUETOOTH] == '0' && risk.count[AT_TALK] == '0' && proven(0);
   if (early) say("[wireless] it has worked here before, and the last start went well: ready from the start of the car on");
   else say("[wireless] nothing is done until a phone is connected to the car's Bluetooth");
   while (!leaving) {
@@ -992,12 +1053,7 @@ static void wait_for_phone(void)                       /* comes back when there 
     if (us->tries != tries) return;                    /* see by_hand */
     if ((before >= 0 || before_from >= 0) && since(begun) > 120000) give_back();     /* no phone on this drive */
     if (allowed && phone_there) { say("[wireless] a phone is connected to the car's Bluetooth"); return; }     /* it goes on telling, see `settled` */
-    if (allowed && told && (!asked || since(asked) > 5000)) {
-      asked = GetTickCount() | 1;
-      int e = bt_tell();
-      if (e != told) say("[wireless] to be told of phones: %d (0 is good)", e);
-      told = e; bt_told = !e;
-    }
+    calls();
     WaitForSingleObject(wake, 1000);
     us->alive++;
     if (since(risk.at[AT_START]) > 30000) risk_over(AT_START);
@@ -1050,7 +1106,9 @@ static DWORD wireless(void *unused)
     u8 mac[6];
     char text[18];
     for (int i = 0; i < 6; i++) mac[i] = own[5 - i];
-    mac_text(text, mac); memcpy(us->car, text, 18);
+    mac_text(text, mac);
+    if (!us->car_is) memcpy(us->car, text, 18);        /* only for a phone that is given the hotspot, until the car itself has told it */
+    else say("[calls] Bluetooth's library names the same address: %s", str_eq(us->car, text) ? "yes" : "NO, the car's own word is taken");
   }
   say("[wireless] ready for a phone");
   while (!leaving) {
@@ -1071,6 +1129,7 @@ static DWORD wireless(void *unused)
   if (now.linked) bt.close(bt.at);
   record_down();
   if (bt_told && bt_enough) bt_enough();
+  if (bt_told && bt_sound_enough) bt_sound_enough();
   int a = bt.end_user && nudge_user ? bt.end_user(nudge_user) : 0, b = bt.end_service ? bt.end_service(bt.me, bt.service) : -1, c = bt.end_user ? bt.end_user(bt.me) : -1;
   say("[bluetooth] signed off: %d %d %d (0 is good)", a, b, c);
   left = 1;

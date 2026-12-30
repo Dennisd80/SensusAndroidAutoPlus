@@ -36,7 +36,7 @@ def build():
     dll = os.path.join(OUT, "core.dll")
     rsp = os.path.join(OUT, "link.rsp")
     open(rsp, "w").write("\n".join('"%s"' % o.replace("\\", "/") for o in objs))
-    names = "aa_new aa_identity aa_start aa_feed aa_next_out aa_tick aa_bye aa_drop aa_stage_of aa_touch aa_key aa_voice aa_map aa_map_again aa_map_done aa_video_focus aa_video_done aa_audio_focus aa_driving aa_night aa_location aa_mic id_make pb_text aac_size aac_init aac_reset aac_push aac_trouble fingers_reset fingers_sample fingers_tick fingers_let_go fingers_down fingers_counted"
+    names = "aa_new aa_identity aa_calls aa_start aa_feed aa_next_out aa_tick aa_bye aa_drop aa_stage_of aa_touch aa_key aa_voice aa_map aa_map_again aa_map_done aa_video_focus aa_video_done aa_audio_focus aa_driving aa_night aa_location aa_mic id_make pb_text aac_size aac_init aac_reset aac_push aac_trouble fingers_reset fingers_sample fingers_tick fingers_let_go fingers_down fingers_counted"
     d = os.path.join(OUT, "core.def")
     open(d, "w").write("EXPORTS\n" + "\n".join(names.split()) + "\n")
     subprocess.check_call(zig + ["cc", "-shared", "-o", dll, "@" + rsp] + ([d] if os.name == "nt" else []))
@@ -55,7 +55,7 @@ class Host(C.Structure):
 
 class Config(C.Structure):
     _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w map_pic_w map_pic_h map_beside map_ahead map_theme map_edge_x map_edge_top map_edge_y map_touch silence aac sound_ahead location turn_pictures touch_micros ui_theme".split()] + \
-               [("bluetooth", C.c_char * 20), ("protocol", C.c_int), ("name", C.c_char * 40), ("version", C.c_char * 24), ("seed", C.c_ubyte * 32), ("wifi_address", C.c_char * 20), ("wifi_name", C.c_char * 36), ("wifi_key", C.c_char * 68), ("wifi_channel", C.c_int)]
+               [("bluetooth", C.c_char * 20), ("bluetooth_waits", C.c_int), ("protocol", C.c_int), ("name", C.c_char * 40), ("version", C.c_char * 24), ("seed", C.c_ubyte * 32), ("wifi_address", C.c_char * 20), ("wifi_name", C.c_char * 36), ("wifi_key", C.c_char * 68), ("wifi_channel", C.c_int)]
 
 
 class Point(C.Structure):
@@ -77,7 +77,7 @@ class Unit:
         L = self.L = C.CDLL(dll)
         L.aa_new.restype = C.c_void_p
         for n in ("aa_identity", "aa_start", "aa_feed", "aa_next_out", "aa_tick", "aa_bye", "aa_drop", "aa_stage_of", "aa_touch", "aa_key", "aa_video_focus",
-                  "aa_video_done", "aa_audio_focus", "aa_driving", "aa_night", "aa_mic"):
+                  "aa_video_done", "aa_audio_focus", "aa_driving", "aa_night", "aa_calls", "aa_mic"):
             getattr(L, n).argtypes = None
         self.now, self.lines, self.events, self.video, self.audio, self.covers, self.turn_pictures = 5000, [], [], [], {0: b"", 1: b"", 2: b""}, [], []
         self.maps, self.aac = [], b""
@@ -448,6 +448,12 @@ def main():
     p.open_all(); p.message(4, 0x8000, pb((1, 4))); p.message(4, 0x8001, pb((1, 6))); u.aac, u.audio[0] = b"", b""; p.message(4, 1, b"\x11\x90"); p.data(4, 7, b"part one, "); p.data(4, 8, b"part two"); p.data(5, 8, b"\1\0"); talk(u, p)
     check("it comes as it is, more of it ahead, and every piece is answered, its settings too", (u.aac, u.audio[0], p.last(4, 0x8003)[1], p.acks[4], p.last(4, 0x8004)[0]) == (b"part one, part two", b"", (2, 16), 3, (1, 6)), (u.aac, u.audio[0], p.last(4, 0x8003), p.acks))
     p.message(4, 0x8000, pb((1, 1))); u.aac = b""; p.data(4, 9, b"\1\2\3\4"); talk(u, p); check("a phone that sends samples all the same is heard as well", (u.aac, u.audio[0]) == (b"", b"\1\2\3\4"), (u.aac, u.audio[0]))
+    ask = lambda p: (p.message(8, 0x8001, pb((1, "5C:F3:70:00:11:22"), (2, 4))), talk(u, p)); said = lambda p: [m for c, _, i, m in p.got if (c, i) == (8, 0x8002)]
+    p = told(bluetooth=b"00:11:22:33:44:55"); p.open_all(); ask(p); check("a phone that asks for the car's Bluetooth may connect", said(p) == [[(1, 0), (2, 1)]], said(p))
+    p = told(bluetooth=b"00:11:22:33:44:55", bluetooth_waits=1); p.open_all(); ask(p); check("or is to wait", said(p) == [[(1, (1 << 64) - 10), (2, 0)]], said(p))
+    u.calls(); talk(u, p); u.calls(); talk(u, p); check("until the car has one there, said once", said(p)[1:] == [[(1, 0), (2, 1)]], said(p))
+    p = told(bluetooth=b"00:11:22:33:44:55", bluetooth_waits=1); u.calls(); talk(u, p); check("one that has not asked is told nothing", said(p) == [], said(p)); p.open_all(); ask(p); check("and may connect at once when it does", said(p) == [[(1, 0), (2, 1)]], said(p))
+    check("no address is in the log", not [x for x in u.lines if "00:11:22" in x or "5C:F3" in x])
     all_of_it = dict(bluetooth=b"00:11:22:33:44:55", wifi_address=b"00:10:02:1A:2B:40", wifi_name=b"Our car", wifi_key=b"a good password", wifi_channel=6)
     p = told(**all_of_it); check("the car's hotspot is offered to a phone on the cable, with its address", p.services[14] == (14, [(1, b"00:10:02:1A:2B:40")]) and p.services[8][1][0] == (1, b"00:11:22:33:44:55"), p.services.get(14))
     p.open_all(); talk(u, p); check("it is told the rest as it opens the channel", p.last(14, 0x8002) == [(1, b"a good password"), (2, 5), (3, b"Our car"), (4, 6), (5, 1)], p.last(14, 0x8002))

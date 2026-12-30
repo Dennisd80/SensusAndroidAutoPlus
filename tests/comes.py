@@ -26,6 +26,7 @@ class World:
     due = []                                           # [(when, function)]
     activated, view_opens = [], True
     socket = 0x900
+    car_asked, car_from, car_text, sound_told = [], 0, None, False      # when BT.exe was asked for the car's own address; from when on it knows it; what it says in place of it; who is told of a call's sound
     devices, blinks, left_behind, taken_away, signed_off, answers_pan, options, channel = 0, 0, None, [], [], True, [], 3     # on the hotspot; how long a new choice for the internet takes it away; a record of an earlier start
     # the app's side
     ear, waiting, ear_port, guests, listening, absent = None, [], 0, 0, False, False
@@ -80,6 +81,11 @@ def bind(e):
         text = lambda s: struct.pack("<I", len(s) + 1) + (s + "\0").encode("utf-16le")
         if W.told_of: W.replies.append(struct.pack("<IIHII", 0x1140, 0, 0, 5, 5) + (text("001122334455") + text("Somebody's phone") if W.on_car else text("") + text("")) + struct.pack("<II", 0x0B if W.on_car else 0, 0x0F) + b"\0" * 260)
     W.notice = staticmethod(notice)
+
+    def call_sound(state, why=0):
+        """a call's sound over Bluetooth comes or goes: state, reason, the phone's address, two numbers more"""
+        assert W.sound_told; s = "001122334455\0"; W.replies.append(struct.pack("<IIHIII", 0x1141, 0, 0, state, why, len(s)) + s.encode("utf-16le") + struct.pack("<II", 1, 0))
+    W.call_sound = staticmethod(call_sound)
 
     def lets_go(back=5000):
         if not W.linked: return
@@ -216,6 +222,13 @@ def bind(e):
             if W.asks_told <= W.bt_up: return 4          # BT.exe is not there yet
             W.told_of = True; at(5, notice); return 0
         if n.startswith("?UnsubscribeConnectDeviceStatus@IPI_BT"): W.told_of = False; return 0
+        if n.startswith("?RequestGetBluetoothInfo@IPI_BT"):
+            W.car_asked.append(clock())
+            if W.asks_told <= W.bt_up: return 4
+            text = lambda s: struct.pack("<I", len(s) + 1) + (s + "\0").encode("utf-16le")      # as IPILib packs it: how it went, on or off, the car's name, its address
+            at(8, lambda: W.replies.append(struct.pack("<IIHII", 0x114D, 0, 0, 0, 1) + text("My car") + text(W.car_text if W.car_text is not None else W.car_mac.hex().upper() if clock() >= W.car_from else ""))); return 0
+        if n.startswith("?SubscribeSCOConnectStatus@IPI_BT"): W.sound_told = True; return 0
+        if n.startswith("?UnsubscribeSCOConnectStatus@IPI_BT"): W.sound_told = False; return 0
         if n == "BT_Startup": W.not_ready -= 1; return 14 if W.not_ready >= 0 else 0
         if n == "BTRF_RegisterUser":
             if W.callback: assert not W.nudge_cb; W.nudge_cb = arg(0); w32(arg(1), 0x12); return 0

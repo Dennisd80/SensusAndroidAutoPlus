@@ -12,7 +12,10 @@ typedef struct {
   volatile u32 listens, session, arrived, tries;       /* the app's: it takes connections at AIR_PORT; WITH_...; how many have come; grows when somebody taps "Force Wi-Fi" */
   u32 unused[4];
   volatile u32 alive, state;                           /* the service's: grows while it runs; COMES_... */
-  u32 unused2[6];
+  /* The service's too, for calls. Their sound goes over Bluetooth, never over the cable or Wi-Fi, and only a phone that is told the car's address looks
+   * after that connection. car_is: `car` below is there; met: a phone has been in the car's Bluetooth since the service began */
+  volatile u32 car_is, met;
+  u32 unused2[4];
   /* The service's too: the car's hotspot and its address in Bluetooth, which a phone on the cable is given to keep, see session.c. Only the service
    * knows them, as Bluetooth's library is not for a program that is to end when it is closed. Never in a log. */
   volatile u32 offers;                                 /* 1: the rest is there */

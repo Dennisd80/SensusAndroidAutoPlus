@@ -80,7 +80,9 @@ typedef struct {
   int ui_theme;                                        /* 0: the phone chooses the colours of its own bars and menus (dark, as seen). 1: told light by day and dark by night as it
                                                           connects, and kept until it connects again. 2: told anew when day turns to night, into a picture that has run a while, which ended
                                                           the connection with the one phone it was tried on. 3: told "automatic", for the phone to go by the night sensor itself */
-  char bluetooth[20];                                  /* the car's address, "" to leave calls to the car's own Bluetooth */
+  char bluetooth[20];                                  /* the car's address: the phone then sees to it that it is connected for calls, and sends their sound there. "": it is not told, and a call goes
+                                                          where the phone finds a way at that moment, which may be the phone itself */
+  int bluetooth_waits;                                 /* 1: a phone that asks is told to wait until aa_calls. One that the car does not know would try to pair again and again */
   int protocol;                                        /* 1 to 7: version 1.x is asked for; from 10 on both numbers, 43 is 4.3. From there on the phone leaves its card with the next turn out of the map */
   char name[40], version[24];
   u8 seed[32];                                         /* random */
@@ -129,6 +131,7 @@ void aa_map_done(aa *s, int frames);
 void aa_audio_focus(aa *s, int state, int by_itself);  /* AA_FOCUS_..., by_itself: not the answer to a wish of the phone */
 void aa_driving(aa *s, int bits);
 void aa_night(aa *s, int night);
+void aa_calls(aa *s);                                  /* with bluetooth_waits: a phone has been in the car's Bluetooth, so this one need not wait any more */
 void aa_location(aa *s, int lat_e7, int lon_e7);       /* where the car is, in degrees x 10^7 */
 void aa_mic(aa *s, const short *pcm, int samples);
 typedef struct { u32 in_bytes, out_bytes, in_frames, video_frames, video_bytes, audio_bytes[AA_STREAMS], mic_bytes, mic_left_out, touches, ping_ms, queued, foreign, music_kind; } aa_counts;      /* music_kind: what the phone has set the music up as, 1 plain, 4 AAC, 0 not yet; foreign: signs, before TLS is up, that another program reads or writes as well */

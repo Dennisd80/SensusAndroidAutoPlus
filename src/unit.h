@@ -83,7 +83,7 @@ typedef struct {
   int live_touch;                                      /* 1: a test. The phone is told that the driver display takes fingers, and Map zoom on the settings page sends a pinch. settings.txt only */
   int keep_radio;                                      /* 1: a phone that wants to play as it connects, without anybody having asked for it in the car, does not get the car's sound: a radio that plays goes on. 0, as it comes: it gets it. Not on an IHU 3.0 */
   int last_source;                                     /* the number of the car's source that played last and was not a phone's, kept by radio.c */
-  int mic_claim;                                       /* 1, as it comes: the car is asked for its microphone and for its noise canceler, as the unit's own Qt does it; 0: it is only opened. Not on an IHU 3.0 */
+  int mic_claim;                                       /* 1: the car is asked for its microphone and for its noise canceler, as the unit's own Qt does it, and may then refuse a call its sound; 0, as it comes: it is only opened. Not on an IHU 3.0 */
 } settings;
 extern settings g_set;
 void settings_load(void);
@@ -117,6 +117,8 @@ enum { AIR_NONE, AIR_RUNS, AIR_STARTS, AIR_FAILED };
 int net_air(void);                                     /* that service: not in this package, runs, is being started, does not start */
 int net_waits(void);                                   /* 1: that service runs: a phone needs nothing but the car's Bluetooth */
 void net_hotspot(aa_config *c);                        /* a phone on the cable is given the car's hotspot to keep, if all of it is known */
+void net_calls(aa_config *c);                          /* the phone is told the car's address in Bluetooth, if the service knows it: see aa_config */
+int net_met(void);                                     /* 1: a phone has been in the car's Bluetooth */
 void net_session(int with);                            /* the service is told: WITH_... of together.h */
 int net_comes(char *head, int head_cap, char *text, int cap);     /* 1: the service is at it, and this is what the screen says; 2: it is not, and this is why; 3: the same, as the answer to the button */
 

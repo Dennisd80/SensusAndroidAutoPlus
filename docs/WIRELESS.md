@@ -87,7 +87,7 @@ If the phone does not find the hotspot four times, two of each, it is given up u
 In the other developer's car a phone that was told no address refused the hotspot altogether. So do not expect much without it.
 
 ## Safety
-- **A cable goes first.** While one is in use, phones without one are sent away.
+- **A cable goes first.** While one is in use, the service is taken back from the car's Bluetooth, and a phone that asks all the same is sent away. Up to 3.8.17 it stayed there: a phone on the cable then asked every 5 seconds, and in one log lost the car's Bluetooth, calls included, after five times. Whether that was the reason is not proven.
 - **If you close the app during a drive**, it stays closed until you open it, or until the next drive.
 - **If you turn the hotspot off** on the car's page, it stays off for ten minutes or until the car has been parked.
 - **A service that crashes would take the unit down again and again.** It cannot know that a crash was its own. Before something risky it writes a note (`data\wireless.try`), and takes it back when that has gone well. A note that is still there at the next start counts as a bad end.
@@ -107,7 +107,8 @@ In the other developer's car a phone that was told no address refused the hotspo
 | `[internet] the car's choice is set to Bluetooth ...` / `to what it was before` | changed for the phone, and given back |
 | `[internet] none from the phone in 40 s; chosen in the car: ...` | Bluetooth tethering is off on the phone, or the car does not connect to it. The unit's networks are listed below it |
 | `[hotspot] its address is not typed in` | type it in: most phones do not join without it |
-| `[phone] what the car is connected to it for: ...` | BT.exe's number for calls, music and so on; it changes while the car connects |
+| `[phone] what the car is connected to it for: ...` | BT.exe's number for calls, music and so on; it changes while the car connects. `calls: yes` if the lowest bit is there, which is taken to be calls |
+| `[calls] ...` | the car's address in Bluetooth is known (never written), and a call's sound comes or goes. See [Telephone calls](DETAILS.md#telephone-calls) |
 | `[internet] the car's answer to being asked for the phone's: 0` | good. Another number: refused, mostly as Bluetooth tethering is off on the phone |
 | `[hotspot] devices on it, as the module counts them: ...` | 1 or more: a phone has really joined |
 | `[bluetooth] an earlier start has left its service behind` | that one crashed; its record is taken away |
