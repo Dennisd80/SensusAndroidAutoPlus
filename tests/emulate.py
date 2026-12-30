@@ -7,7 +7,9 @@
 
 Windows CE, Qt, OpenGL ES, the USB driver, the decoder and the car are stand-ins written here from what was read out of the unit's
 files. So this shows that the program does what it should with them, not that the unit behaves like them. Time is made up."""
+import ctypes
 import io
+import mmap
 import os
 import random
 import re
@@ -52,7 +54,39 @@ uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
 uc.ctl_set_cpu_model({"A9": UC_CPU_ARM_CORTEX_A9, "A15": UC_CPU_ARM_CORTEX_A15}[CPU])
 uc.reg_write(UC_ARM_REG_C1_C0_2, uc.reg_read(UC_ARM_REG_C1_C0_2) | (0xF << 20))
 uc.reg_write(UC_ARM_REG_FPEXC, 0x40000000)
-u32 = lambda a: struct.unpack("<I", uc.mem_read(a, 4))[0]
+
+# ---- the short way to its memory and registers ----
+# The heap, the stacks and the program lie in memory of ours, so that a word or a copy of them needs no call into Unicorn: of the three million calls
+# that story 1 answers most are memcpy, and most of the time went into asking for its arguments. Without these inner parts of Unicorn it goes on, slower.
+try:
+    from unicorn.unicorn_py3.unicorn import uclib, uc_hook_h, HOOK_CODE_CFUNC
+    handle_of_uc = uc._uch; uclib.uc_reg_read, uclib.uc_reg_read_batch
+except (ImportError, AttributeError): uclib = None
+ours = []                                              # (first address, end, where it is here, as bytes)
+
+
+set_reg = uc.reg_write
+if uclib:
+    _new = ctypes.c_uint32(); _new_ref = ctypes.byref(_new)
+
+    def set_reg(k, v):
+        _new.value = v
+        if uclib.uc_reg_write(handle_of_uc, k, _new_ref): raise UcError(1)
+
+
+def ours_map(at, size, perms=7):
+    if uclib is None: return uc.mem_map(at, size)
+    b = mmap.mmap(-1, size); here = ctypes.addressof(ctypes.c_char.from_buffer(b))      # zeros, and no memory is taken for what is never touched
+    uc.mem_map_ptr(at, size, perms, here); ours.append((at, at + size, here, b))
+
+
+def u32(a):
+    for first, end, _, b in ours:
+        if first <= a <= end - 4: return word.unpack_from(b, a - first)[0]
+    return word.unpack(uc.mem_read(a, 4))[0]
+
+
+word = struct.Struct("<I")
 i32 = lambda a: struct.unpack("<i", uc.mem_read(a, 4))[0]
 s32 = lambda v: v - (1 << 32) if v >> 31 else v
 w32 = lambda a, *v: uc.mem_write(a, struct.pack("<%dI" % len(v), *[x & 0xFFFFFFFF for x in v]))
@@ -76,9 +110,9 @@ def wstr(a, n=None):
 wput = lambda a, t: uc.mem_write(a, t.encode("utf-16le") + b"\0\0")
 
 # ---- memory ----
-uc.mem_map(HEAP, HEAP_SIZE)
+ours_map(HEAP, HEAP_SIZE, 3)
 uc.mem_map(STUBS, 0x100000)
-uc.mem_map(STACKS, 96 * STACK)
+ours_map(STACKS, 96 * STACK, 3)
 heap_at, sizes, spare = HEAP, {}, {}
 
 
@@ -106,10 +140,12 @@ pe = struct.unpack_from("<I", exe, 0x3C)[0]
 opt = pe + 24
 entry, base = struct.unpack_from("<I", exe, opt + 16)[0], struct.unpack_from("<I", exe, opt + 28)[0]
 size = (struct.unpack_from("<I", exe, opt + 56)[0] + 0xFFF) & ~0xFFF
-uc.mem_map(base, size)
+ours_map(base, size)
 for i in range(struct.unpack_from("<H", exe, pe + 6)[0]):
-    vs, va, rs, ro = struct.unpack_from("<4I", exe, opt + struct.unpack_from("<H", exe, pe + 20)[0] + 40 * i + 8)
+    head = opt + struct.unpack_from("<H", exe, pe + 20)[0] + 40 * i
+    vs, va, rs, ro = struct.unpack_from("<4I", exe, head + 8)
     uc.mem_write(base + va, exe[ro:ro + min(rs, vs)])
+    if struct.unpack_from("<I", exe, head + 36)[0] >> 29 == 6: uc.mem_protect(base + va, (vs + 0xFFF) & ~0xFFF, 3)      # its variables: no code, and Unicorn need not look for some at every write
 names, by_name = [], {}
 
 
@@ -142,13 +178,13 @@ class Thread:
         self.low = STACKS + STACK * self.place
         self.top = self.low + STACK - 64
         uc.mem_write(self.low, b"\xCD" * (STACK - 64))
-        for r in R: uc.reg_write(r, 0)
-        for r, a in zip(R, args): uc.reg_write(r, a & 0xFFFFFFFF)
+        for r in R: set_reg(r, 0)
+        for r, a in zip(R, args): set_reg(r, a & 0xFFFFFFFF)
         sp = self.top
         for i, a in enumerate(args[4:]): w32(sp + 4 * i, a)
-        uc.reg_write(UC_ARM_REG_SP, sp)
-        uc.reg_write(UC_ARM_REG_LR, BACK | 1)
-        uc.reg_write(UC_ARM_REG_PC, fn)
+        set_reg(UC_ARM_REG_SP, sp)
+        set_reg(UC_ARM_REG_LR, BACK | 1)
+        set_reg(UC_ARM_REG_PC, fn)
         self.ctx, self.pc = uc.context_save(), fn
 
     def used(self):
@@ -160,7 +196,7 @@ def run(t, result=None):
     global current, stop
     current, stop = t, None
     uc.context_restore(t.ctx)
-    if result is not None: uc.reg_write(R[0], result & 0xFFFFFFFF)
+    if result is not None: set_reg(R[0], result & 0xFFFFFFFF)
     try: uc.emu_start(t.pc, BACK)
     except UcError as e:
         print("CRASH in", t.name, e, "pc %x lr %x sp %x" % tuple(uc.reg_read(r) for r in (UC_ARM_REG_PC, UC_ARM_REG_LR, UC_ARM_REG_SP)))
@@ -191,11 +227,11 @@ def call(fn, *args):
     global in_call, current
     before, current = current, gui
     uc.context_restore(gui.ctx)
-    for r, v in zip(R, args): uc.reg_write(r, v & 0xFFFFFFFF)
+    for r, v in zip(R, args): set_reg(r, v & 0xFFFFFFFF)
     if args[4:]:                                       # the rest on the stack
-        sp = (uc.reg_read(UC_ARM_REG_SP) - 4 * len(args)) & ~7; uc.reg_write(UC_ARM_REG_SP, sp)
+        sp = (uc.reg_read(UC_ARM_REG_SP) - 4 * len(args)) & ~7; set_reg(UC_ARM_REG_SP, sp)
         for i, a in enumerate(args[4:]): w32(sp + 4 * i, a)
-    uc.reg_write(UC_ARM_REG_LR, BACK | 1)
+    set_reg(UC_ARM_REG_LR, BACK | 1)
     in_call = 1
     uc.emu_start(fn, BACK)
     in_call = 0; current = before
@@ -250,6 +286,15 @@ class Decoder:
 
 def real(path): return os.path.join(UNIT, *[p for p in path.split("\\") if p])
 def arg(i): return uc.reg_read(R[i]) if i < 4 else u32(uc.reg_read(UC_ARM_REG_SP) + 4 * (i - 4))
+
+
+if uclib:
+    _cells = [ctypes.c_uint32() for _ in range(5)]; _refs = [ctypes.byref(c) for c in _cells]; _ids = R + [UC_ARM_REG_SP]
+
+    def arg(i):
+        k = i if i < 4 else 4
+        if uclib.uc_reg_read(handle_of_uc, _ids[k], _refs[k]): raise UcError(1)
+        return _cells[k].value if i < 4 else u32(_cells[4].value + 4 * (i - 4))
 
 
 def handle(v):
@@ -396,7 +441,7 @@ def on_call(_uc, at, _size, _):
     elif n == "EventModify": events[arg(0)] = arg(1) == 3; r = 1; assert arg(1) in (2, 3)
     elif n == "WaitForSingleObject":
         e, ms = arg(0), arg(1)
-        if e in mutexes: assert mutexes[e] is None, "a mutex is held while its thread sleeps"; mutexes[e] = current; uc.reg_write(R[0], 0); return
+        if e in mutexes: assert mutexes[e] is None, "a mutex is held while its thread sleeps"; mutexes[e] = current; set_reg(R[0], 0); return
 
         def end():
             if events[e]: events[e] = False; return 0
@@ -759,7 +804,7 @@ def on_call(_uc, at, _size, _):
     elif n.startswith(("?RequestAudioOutputE", "?RequestAudioOutputI", "?RequestAudioInputE")):       # it asks the listener, on the same thread, before it returns
         if "InputE" in n: Car.log.append(("claims", "microphone"))
         slot, yes = (4, Car.sound_free) if "OutputE" in n else (1, Car.second_free) if "OutputI" in n else (10, Car.mic_free)
-        uc.reg_write(R[0], Car.listener); uc.reg_write(R[1], int(yes)); uc.reg_write(UC_ARM_REG_PC, u32(u32(Car.listener) + 4 * slot))
+        set_reg(R[0], Car.listener); set_reg(R[1], int(yes)); set_reg(UC_ARM_REG_PC, u32(u32(Car.listener) + 4 * slot))
         return
     elif n.startswith("?RequestStartNoiseCanceler"): Car.log.append(("mode", "microphone")); r = 1
     elif n.startswith("?ReleaseAudio"): Car.log.append(("gives", n[13:25])); r = 1
@@ -779,7 +824,7 @@ def on_call(_uc, at, _size, _):
     elif n.startswith("?GetDriverDisplaySkin"): r = Car.theme
     elif n.startswith("?GetMonitorMode"): r = Car.mode
     elif n.startswith("??0"): r = arg(0)
-    uc.reg_write(R[0], r & 0xFFFFFFFF)
+    set_reg(R[0], r & 0xFFFFFFFF)
 
 
 class Map: dec, out, can_open, can_draw, takes, draws, got, drawn, last, answers, log, by = 0, 0, True, True, 5, 0, [], [], [], [], [], None
@@ -802,7 +847,29 @@ class Ink: at, size, alive, drawn, font, high = 0, (0, 0), 0, [], "", 0
 
 
 born, asked, wave_done, pending, called = [], set(), [], [], set()
-uc.hook_add(UC_HOOK_CODE, on_call, begin=STUBS, end=STUBS + 0xEFFF)
+copy_at = stub("memcpy") & ~1 if uclib else None        # made now: the program looks it up by its name only as it runs
+if copy_at is None: uc.hook_add(UC_HOOK_CODE, on_call, begin=STUBS, end=STUBS + 0xEFFF)
+else:
+    if copy_at > STUBS: uc.hook_add(UC_HOOK_CODE, on_call, begin=STUBS, end=copy_at - 1)
+    uc.hook_add(UC_HOOK_CODE, on_call, begin=copy_at + 4, end=STUBS + 0xEFFF)
+    _to, _from, _n = _three = [ctypes.c_uint32() for _ in range(3)]
+    _three_ids, _three_at = (ctypes.c_int * 3)(*R[:3]), (ctypes.c_void_p * 3)(*[ctypes.addressof(c) for c in _three])
+
+    def on_copy(_h, at, size, _):                      # the same as on_call does for it, for memory of ours
+        try:
+            if uclib.uc_reg_read_batch(handle_of_uc, _three_ids, _three_at, 3): raise UcError(1)
+            to, from_, n = _to.value, _from.value, _n.value
+            for first, end, there, _b in ours:
+                if first <= to and to + n <= end:
+                    for first2, end2, here, _b in ours:
+                        if first2 <= from_ and from_ + n <= end2: called.add("memcpy"); ctypes.memmove(there + to - first, here + from_ - first2, n); return
+            on_call(uc, at, size, None)
+        except Exception as e:                         # as Unicorn's own wrapper does it: the run ends, and emu_start raises it
+            if uc._hook_exception is None: uc._hook_exception = e
+            uc.emu_stop()
+
+    _on_copy, _copy_hook = HOOK_CODE_CFUNC(on_copy), uc_hook_h()
+    assert uclib.uc_hook_add(handle_of_uc, ctypes.byref(_copy_hook), UC_HOOK_CODE, ctypes.cast(_on_copy, ctypes.c_void_p), None, ctypes.c_uint64(copy_at), ctypes.c_uint64(copy_at + 3)) == 0
 
 
 # ---- the decoder ----
