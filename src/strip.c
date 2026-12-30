@@ -201,13 +201,13 @@ int strip_song(const char *title, const char *artist, const u32 *art, u32 number
   if (!plays) return 0;
   dot = song_dot; high = SONG_H;
   for (int j = 0; j < SONG_H; j++) for (int i = 0; i < STRIP_W; i++) dot[j][i] = 0xFF000000u | (light ? PAPER : DARK);
-  int x = 0, y = (SONG_H - SMALL_H - (t[0] && a[0] ? 38 : 0)) / 2;
+  int x = SONG_IN, y = (SONG_H - SMALL_H - (t[0] && a[0] ? 38 : 0)) / 2;
   if (number) {
-    for (int j = 0; j < SONG_ART; j++) for (int i = 0; i < SONG_ART; i++) dot[(SONG_H - SONG_ART) / 2 + j][i] = 0xFF000000u | (art[j * SONG_ART + i] & 0xFFFFFF);
-    x = SONG_ART + 14;
+    for (int j = 0; j < SONG_ART; j++) for (int i = 0; i < SONG_ART; i++) dot[(SONG_H - SONG_ART) / 2 + j][SONG_IN + i] = 0xFF000000u | (art[j * SONG_ART + i] & 0xFFFFFF);
+    x += SONG_ART + 14;
   }
-  if (t[0]) { song_waits |= write_line(2, &road_font, t, x, y, STRIP_W - 2, light ? PRINT : INK, 0); y += 38; }
-  if (a[0]) song_waits |= write_line(3, &road_font, a, x, y, STRIP_W - 2, light ? FAINT : SOFT, 0);
+  if (t[0]) { song_waits |= write_line(2, &road_font, t, x, y, STRIP_W - SONG_IN, light ? PRINT : INK, 0); y += 38; }
+  if (a[0]) song_waits |= write_line(3, &road_font, a, x, y, STRIP_W - SONG_IN, light ? FAINT : SOFT, 0);
   return 1;
 }
 

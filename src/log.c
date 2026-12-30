@@ -184,9 +184,11 @@ static void sticks(void)
       wsprintfW(to, L"\\%s\\%s", s.cFileName, APP_FOLDER);
       if (!ihu_file_exists(to)) CreateDirectoryW(to, 0);
       if (!before) { LOG("[stick] found: %S", s.cFileName); if (!settings_frozen) take_from(s.cFileName); }
-      HANDLE k = FindFirstFileW(pattern, &r);
+      wsprintfW(from, L"%s\\*", dir);                  /* the stand-in's too: the unit may go off before it has written its own there */
+      HANDLE k = FindFirstFileW(from, &r);
       if (k == INVALID_HANDLE_VALUE) continue;
       do {
+        if (r.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
         wsprintfW(from, L"%s\\%s", dir, r.cFileName);
         wsprintfW(to, L"\\%s\\%s\\%s", s.cFileName, APP_FOLDER, r.cFileName);
         if (bring(from, to)) any = 1;
@@ -211,6 +213,28 @@ void log_sample(const u8 *p, u32 n)
   WriteFile(sample, p, n, &put, 0);
   sampled += n;
   if (sampled > SAMPLE_MOST) { CloseHandle(sample); LOG("[frame] the first %u bytes of the pictures are kept in %S", sampled, sample_file); }
+}
+
+/* a navigation app's picture of a turn: an arrow, with no name or place in it. It goes to the stick with the logs, as its name begins as theirs does */
+void log_picture(const u8 *p, u32 n, u32 sum)
+{
+  WIN32_FIND_DATAW r;
+  wchar_t w[340];
+  DWORD put = 0;
+  int count = 0;
+  if (!started) return;
+  wsprintfW(w, L"%s", pattern);                        /* ...\view-* */
+  wsprintfW(w + ihu_wcslen(w) - 1, L"turn-*");
+  HANDLE h = FindFirstFileW(w, &r);
+  if (h != INVALID_HANDLE_VALUE) { do count++; while (FindNextFileW(h, &r)); FindClose(h); }
+  if (count >= 40) return;
+  wsprintfW(w + ihu_wcslen(w) - 1, L"%08x.png", sum);
+  if (ihu_file_exists(w)) return;
+  h = CreateFileW(w, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+  if (h == INVALID_HANDLE_VALUE) return;
+  WriteFile(h, p, n, &put, 0);
+  CloseHandle(h);
+  LOG("[log] a picture of a turn is kept beside the log: %08x, %u bytes", sum, put);
 }
 
 typedef struct { void *base, *first; u32 first_protect, size, state, protect, type; } vmem_info;

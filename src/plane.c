@@ -92,13 +92,23 @@ static void mark(int on)
   marker(w);
   if (!on) { DeleteFileW(w); return; }
   log_flush();
-  keep(w, "1", 1);
+  keep(w, settings_frozen ? "b" : "1", 1);             /* b: by the stand-in, see plane_check */
 }
 void plane_check(void)
 {
   wchar_t w[320];
   marker(w);
   if (!ihu_file_exists(w)) return;
+  DWORD n = 0;
+  char *who = ihu_read_file(w, &n);
+  int stand_in = who && n == 1 && who[0] == 'b';
+  if (who) ihu_free(who);
+  if (stand_in) {                                      /* it begins when the unit closes the app, so also in the last second before the car is switched off. That is no crash, and the app itself had shown the map by then.
+                                                          In a car the map stayed away for that at the next two starts, until "Live" was chosen anew */
+    DeleteFileW(w);
+    LOG("[plane] the stand-in was ended while its map was starting, as when the car is switched off: nothing is held back for that");
+    return;
+  }
   hold = marked = 1;
   LOGE("[plane] the last run ended while the live map was starting: it is left alone until \"Live\" is chosen anew");
 }

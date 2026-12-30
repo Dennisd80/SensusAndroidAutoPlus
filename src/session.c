@@ -102,7 +102,8 @@ static void on_map(void *c, const u8 *p, u32 n, int config)
   else cluster_push(p, n, 0, config);
 }
 static void on_cover(void *c, const u8 *p, u32 n) { (void)c; dim_cover(p, n); }
-static void on_turn_picture(void *c, const u8 *p, u32 n) { (void)c; dim_turn_picture(p, n); }
+static u32 turn_pic;                                   /* the one that came last, on the phone's thread only */
+static void on_turn_picture(void *c, const u8 *p, u32 n) { (void)c; dim_turn_picture(p, n); turn_pic = hud_turn_picture(p, n); }
 static void on_audio(void *c, int stream, const u8 *p, u32 n) { (void)c; sound_data(stream, p, n); }
 
 static void on_aac(void *c, const u8 *p, u32 n) { (void)c; sound_aac(p, n); }
@@ -150,7 +151,7 @@ static void on_event(void *c, int e, int a, int b, const char *t)
     lock_in(&ui_lk);
     if ((a != ui.sign || other_exit || ui.leaving != b >> 1 || !str_eq(ui.turn, t)) && GetTickCount() - far_at > 100) ui.distance[0] = 0, ui.distance_m = -1;
     other_exit = 0;
-    put(ui.turn, sizeof ui.turn, t); ui.sign = a; ui.guiding = b & 1; ui.leaving = b >> 1;
+    put(ui.turn, sizeof ui.turn, t); ui.sign = a; ui.guiding = b & 1; ui.leaving = b >> 1; ui.picture = (int)turn_pic;
     if (!b) ui.distance[0] = ui.lanes[0] = 0, ui.exit = ui.exit_said = ui.exit_angle = 0, ui.distance_m = -1;
     lock_out(&ui_lk);
     break;
@@ -288,7 +289,7 @@ void session_open(int wireless)
   c.touch_w = uw; c.touch_h = uh;
   c.unacked = wireless && g_set.unacked < 8 ? 8 : g_set.unacked;      /* an answer takes longer through the air */
   c.touch_micros = g_set.touch_micros; c.ui_theme = g_set.ui_theme;
-  c.turn_pictures = g_set.turn_pictures;
+  c.turn_pictures = g_set.turn_pictures || g_set.old_turns;      /* the older messages come with them, and Waze says the way out of a roundabout nowhere else */
   c.right_hand_drive = g_set.right_hand_drive; c.mic = 1 /* switched off it is silent, see mic.c */; c.hide_clock = g_set.hide_clock;
   c.protocol = g_set.protocol;
   c.silence = wireless ? 10000 : 5000;                 /* seen on the cable: a phone that takes and gives nothing until it is reset */

@@ -129,17 +129,18 @@ how exact the position is are not told yet. The log says that a position came (`
 
 ## The head-up display
 **This part is different in this fork.** With **Settings → Driver display → Head-up display** (`hud_queue = 1`; as it comes it is off, and then nothing below happens) the next turn of the phone's route is shown on the windscreen
-and in the driver display's own guidance: the arrow, the distance and the road, drawn by the car's `DIMManager.exe`.
+and in the driver display's own guidance: the arrow, the lanes, the distance and the road, drawn by the car's `DIMManager.exe`.
 
 The original loads a small library into `DIMManager.exe` for this. Here nothing is loaded into it: the app writes to the message queue over which the car's own software asks for turns. That way, its messages and the order in which arrows change were found by
 Elliot Nash (icanflyit): [feat/hud](https://github.com/elliotnash/SensusAndroidAutoPlus/tree/feat/hud), [sensus-hud-research](https://github.com/elliotnash/sensus-hud-research). What was changed after that is told at the top of `src/hud.c`.
 
-**How far it has been tried:** builds hud3 and hud4 showed turns of Google Maps and Waze on the head-up display of one car, a Volvo V60 of 2020 with an IHU 3.2. The present build, hud5, has been tested on a PC only. Another software version may behave differently.
+**How far it has been tried:** builds hud3 and hud4 showed turns of Google Maps and Waze on the head-up display of one car, a Volvo V60 of 2020 with an IHU 3.2. With hud5 the test arrow to the right was seen there too. The present build, hud6, with the lanes and the roundabouts of Waze, has been tested on a PC only. Another software version may behave differently.
 
 - The car is first asked for its head-up display. Without one, nothing is touched.
 - If the unit or the app stops before something has been shown for some seconds, the file `hudqueue.try` stays in the data folder, and the next run leaves the head-up display alone until the setting is chosen anew.
 - Google Maps gives the exit of a roundabout, so that has an arrow. Waze only says that a roundabout comes: then there is a word, and the arrow to the side when it is time to leave it.
-- *Waze exits* (`old_turns = 1`, off as it comes) is a test: the phone is asked for the older messages, which may have the number of the exit. It counts from the next connection.
+- *Waze exits* (`old_turns = 1`, off as it comes) is a test: the phone is asked for the older messages. In a car Waze gave no number of the exit in them either, but a picture of its own, and `core/turnpic.c` reads the direction from that. It counts from the next connection.
+- The lanes are below the arrow if the phone tells them; `hud_lanes = 0` leaves them out.
 - *Test arrow, 30 s* shows an arrow in a car that stands.
 
 While the car's own navigation guides too, both write to the same place, so use one of them. In the [log](#logs) look for `[hud]`.
@@ -178,7 +179,7 @@ phone the app cannot find on its own — not the network's gateway, not a usual 
 `hide_clock` 0/1, `right_hand_drive` 0/1, `bluetooth_address`, `keep_pictures` 0/1, `full_screen` 0/1, `small_layout` 0/1 (0: the phone is not asked to fit into the small view)
 
 ## Logs
-`\HDD3\homebrew\logs\AAProdigy\view.log`, the folder all homebrew apps share. **In this fork the logs are also copied to a USB stick** that is in the car, into the folder `AAProdigy`. The service writes a few lines per drive to
+`\HDD3\homebrew\logs\AAProdigy\view.log`, the folder all homebrew apps share. **In this fork the logs are also copied to a USB stick** that is in the car, into the folder `AAProdigy`, and with them up to 40 pictures of turns that a navigation app sent (`turn-*.png`: an arrow, no name or place). The service writes a few lines per drive to
 `view-service.log` in the app's own folder. No names, numbers, titles, streets, addresses or positions are in them.
 
 For a connection that breaks off: `[link]` tells every five seconds how the cable is doing, and every second how a phone that has gone quiet looks to the car's driver; `[box]` lists the last 96

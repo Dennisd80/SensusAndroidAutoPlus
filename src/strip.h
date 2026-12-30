@@ -6,7 +6,7 @@
 #include "unit.h"
 
 enum { STRIP_X = 100, STRIP_Y = 50, STRIP_W = 440, STRIP_H = 84,
-       SONG_Y = 274, SONG_H = 134, SONG_ART = 100, ALONE_Y = 160 };      /* where the map ends if a song is below it; the cover's side. The car's own frame covers the rows from 411 on (on a photograph) */
+       SONG_Y = 274, SONG_H = 134, SONG_ART = 100, SONG_IN = 30, ALONE_Y = 160 };      /* where the map ends if a song is below it; the cover's side; what is written of the song keeps SONG_IN from the strip's ends: there the gauges are widest, and in a car (IHU 3.2, the ordinary theme) the first letter was gone and half of the second (on a photograph). The car's own frame covers the rows from 411 on (on a photograph) */
 
 /* picture: CAR_SIGN x CAR_SIGN bytes to show in place of our own sign, or 0. It must stay as it is. angle: a roundabout's exit angle, 1..360 (0: not said), used only for a roundabout sign. lanes: as in AA_EV_LANES. clear: how transparent its ground is, in percent. 1: it is there now; 0: nothing to say, so it is not */
 int  strip_set(int sign, const u8 *picture, int angle, const char *distance, const char *road, const char *lanes, int clear);

@@ -36,7 +36,7 @@ def build():
     dll = os.path.join(OUT, "core.dll")
     rsp = os.path.join(OUT, "link.rsp")
     open(rsp, "w").write("\n".join('"%s"' % o.replace("\\", "/") for o in objs))
-    names = "aa_new aa_identity aa_start aa_feed aa_next_out aa_tick aa_bye aa_drop aa_stage_of aa_touch aa_key aa_voice aa_map aa_map_again aa_map_done aa_video_focus aa_video_done aa_audio_focus aa_driving aa_night aa_location aa_mic id_make pb_text aac_size aac_init aac_reset aac_push aac_trouble fingers_reset fingers_sample fingers_tick fingers_let_go fingers_down fingers_counted"
+    names = "aa_new aa_identity aa_start aa_feed aa_next_out aa_tick aa_bye aa_drop aa_stage_of aa_touch aa_key aa_voice aa_map aa_map_again aa_map_done aa_video_focus aa_video_done aa_audio_focus aa_driving aa_night aa_location aa_mic id_make pb_text aac_size aac_init aac_reset aac_push aac_trouble fingers_reset fingers_sample fingers_tick fingers_let_go fingers_down fingers_counted turnpic_read turnpic_way"
     d = os.path.join(OUT, "core.def")
     open(d, "w").write("EXPORTS\n" + "\n".join(names.split()) + "\n")
     subprocess.check_call(zig + ["cc", "-shared", "-o", dll, "@" + rsp] + ([d] if os.name == "nt" else []))
@@ -510,7 +510,34 @@ def main():
             while u.out(): pass
     check("400 sessions of nonsense", True)
     fingers(L)
+    roundabouts(L)
     sys.exit("FAILED: %s" % fails if fails else 0)
+
+
+def roundabouts(L):
+    """the way out of a roundabout, from the navigation app's picture of it"""
+    from PIL import Image, ImageDraw
+    from roundpics import icon, png
+    size = 256 * 256 * 10; room = (C.c_uint32 * (size // 4))(); w, h = C.c_int(), C.c_int(); at = C.addressof(room); rnd = random.Random(6)
+    def way(data, cw=0):
+        if not L.turnpic_read(data, len(data), C.c_void_p(at), size, C.byref(w), C.byref(h)): return None
+        return L.turnpic_way(C.c_void_p(at), w, h, cw, C.c_void_p(at + w.value * h.value * 4), size - w.value * h.value * 4)
+    ways = (45, 60, 90, 120, 135, 150, 180, 210, 225, 270, 300, 315)
+    looks = {"as Waze draws it": {}, "a gap beside the arrow": dict(gap=14), "a number in the middle": dict(number=3), "dark": dict(ink=(0, 0, 0, 255), faint=(0, 0, 0, 80)), "on a ground": dict(ground=(20, 24, 32, 255), faint=(90, 95, 110, 255)), "a longer road": dict(arm=.08, R=.15, head=.13),
+             "thin lines": dict(width=.06, head=.12), "the ring as solid as the route": dict(all_ink=True), "as thick as on the photograph": dict(R=.17, width=.15, head=.19, cy=.55, stem=.42), "beside the middle": dict(shift=(.06, -.02))}
+    for name, look in looks.items():
+        got = [[way(png(icon(a, cw, **look)), cw) for a in ways] for cw in (0, 1)]; check("a roundabout, %s: every way out, on both sides of the road" % name, got == [list(ways)] * 2, got)
+    im = icon(270); flat = Image.new("RGBA", im.size, (0, 0, 0, 255)); flat.alpha_composite(im)
+    kinds = [png(im, compress_level=0), png(im, compress_level=1), png(im, compress_level=9), png(im.convert("LA")), png(im.quantize(64)), png(im.quantize(16), bits=4), png(im.quantize(4), bits=2), png(flat.convert("RGB")), png(flat.convert("L"))]
+    check("in every kind of PNG", [way(k) for k in kinds] == [270] * 9, [way(k) for k in kinds]); check("smaller ones; a larger one than asked for is left alone", [way(png(icon(180, side=s))) for s in (128, 64, 300)] == [180, 180, None])
+    left = Image.new("RGBA", (256, 256)); d = ImageDraw.Draw(left); d.line((160, 250, 160, 100, 60, 100), fill=(255,) * 4, width=30); d.polygon([(20, 100), (70, 60), (70, 140)], fill=(255,) * 4)
+    no = [way(png(left)), way(png(Image.new("RGBA", (256, 256)))), way(png(Image.new("RGBA", (256, 256), (255,) * 4))), way(b"\xff\xd8\xff" + b"x" * 99) or -1] + [way(png(icon(a, 1)), 0) for a in (45, 90, 180, 270)]
+    check("what is no roundabout, or goes round the other way, has none", all(n < 0 for n in no), no)
+    for _ in range(1500):
+        b = bytearray(rnd.choice(kinds))
+        for _ in range(rnd.choice((1, 2, 5, 20))): b[rnd.randrange(len(b))] = rnd.randrange(256)
+        way(bytes(b[:rnd.randrange(len(b))] if rnd.random() < .3 else b))
+    check("1500 broken pictures", True)
 
 
 if __name__ == "__main__":
