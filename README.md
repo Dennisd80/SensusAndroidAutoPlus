@@ -4,7 +4,7 @@
 > **This is an unofficial fork of [aaayd/SensusAndroidAutoPlus](https://github.com/aaayd/SensusAndroidAutoPlus), and a trial version.** It is not made or supported by the makers of Android Auto+.
 > For normal use, take the original. Please do not report problems with this fork there.
 >
-> It is based on the 3.8.3 beta (commit [`4129878`](https://github.com/aaayd/SensusAndroidAutoPlus/commit/4129878)) and was made with an LLM too. Earlier builds (hud3 to hud5) were tried in one car, a Volvo V60 of 2020 with an IHU 3.2; the present one, hud6, has been tested on a PC only.
+> It is based on the 3.8.3 beta (commit [`4129878`](https://github.com/aaayd/SensusAndroidAutoPlus/commit/4129878)) and was made with an LLM too. Earlier builds (hud3 to hud5) were tried in one car, a Volvo V60 of 2020 with an IHU 3.2; of the present one, hud6, only the test arrows and their lanes have been seen in that car, standing still.
 
 What is different here:
 
