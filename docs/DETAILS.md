@@ -7,7 +7,7 @@ see-through there (`src/graph30.c`). The phone is asked for 1280x720 at 30 and u
 
 **Seen in a car (one S90 of 2018 with an IHU 3.0, by cable, December 2026), with this code on top of 1.2.1-beta:** the picture sharp and in full screen, the
 finger where the picture is, music, back to the tile and to full screen again, a phone that was plugged in before the app was there, and
-the [live map](#the-driver-display) on the driver display at the same time, also with the app closed to its tile. The app was a media app there (`Category = 1`, as in every build from 2.4.0-beta on), and so
+the [live map](#the-driver-display) on the driver display at the same time, also with the app closed to its tile. The app was a media app there (`Category = 1`, as in every build from 2.4.0-beta on but the tests 3.8.9 and 3.8.10), and so
 in the car's media place. The longest look at the log was three minutes with a phone: 4849 pictures came and 4848 were drawn. **Not seen in a car:** the same code on top of 1.12.0, a long drive, the reversing camera with this app, a call, and Wi-Fi.
 The small view does not show Android Auto on a 3.0 yet, but the page: the unit's video plane has only been tried in full screen. `portrait`, `fps` and `resolution` do
 nothing there. What a 3.1 has inside is not known.
@@ -66,6 +66,15 @@ If the car's own Android Auto comes to the screen all the same, turn its auto-la
 Hold the voice button on the steering wheel for about a second, and the phone's assistant listens, as with the car's own Android Auto. A short press is
 still the car's own voice control. This does not work in every car yet. In the log, `[wheel]` lines say whether the button was noticed, and `[aa]` lines after it
 whether the phone listened.
+
+## The radio beside Android Auto
+The car's home screen has four places: navigation, media, telephone and other. The app is in the media place, which is the radio's own (`Category = 1` in `app.conf`), so the
+two take turns there. Only the tests 3.8.9 and 3.8.10 were in the place for other apps. The unit remembers which app was open in each place: an update that changes the place makes the home screen wait for an app that never comes, so remove the app and restart the unit before such a one.
+
+- The car gives an app like this one the sound when the app starts, without being asked, so opening it stops the radio once. Choose the radio again then.
+- When the radio is chosen, the phone is told that the sound is gone, and stops its music. Directions are still spoken, on the car's second output (`guidance_over_radio`).
+- An app can neither ask for the sound later nor give it back: `RequestAudioOutputEntertainment` sends nothing, it only tells what the car's library knows. After the radio, the car decides when the app gets
+  the sound again. How that goes has not been seen in a car yet; a restart of the unit brings it back in any case. The log says it: `[sound] asked the car for its sound: 1, it is another's`.
 
 ## The driver display
 The display in front of the driver shows the song with its cover, and while the phone guides (Google Maps, Waze), the next turn in the
@@ -147,7 +156,7 @@ Made small, the app goes on showing Android Auto over the whole width, at the sa
 (*Open Android Auto* leads back) and make it full screen. The phone is asked to lay itself out for the smaller place; one that does not do it shows the upper part of its picture there. In the log, `[session] small view` says which. When the app is not on the screen at all, the phone stops sending pictures.
 
 **Full screen by itself** (*Settings*, on by default): the app goes to full screen a second after it is opened. When the car starts it, the unit puts it on the home screen collapsed and may take
-full screen back while it is still starting; then the app asks again, a few times at most, until it stays or you touch something in the small view. Off, it opens as the car opens it.
+full screen back while it is still starting, in some cars for a minute or two; so the app asks for it during two minutes, until it stays or you touch something in the small view. Off, it opens as the car opens it.
 
 ## The certificate
 A phone only talks to a car that shows a head unit certificate signed for Android Auto. Android Auto+ ships with the public one
@@ -158,7 +167,7 @@ folder named `AAProdigy`; the app takes them over and they override the built-in
 
 ## Settings from a stick
 `AAProdigy/settings.txt`, lines `name = value`; what is not in it stays as it is: `resolution` 480/720/1080, `portrait` 0/1 (1: the phone is asked for 720x1280, of which
-720x824 is shown instead of 628x720; also *Portrait* under Resolution on the settings page; a phone with Android Auto 18.2 does it, no car's decoder has been tried; if it fails the app goes back to 0 by itself), `fps` 30/60, `size` 60-180, `dpi` 60-400 (instead of `size`; 0: by `size`), `wireless` 0/1, `wifi_aac` 0/1 (1: over Wi-Fi the music comes as AAC), `driver_display` 0/1/2, `driver_display_map` 0/1/2/3, `phone_address` (rarely needed: the phone's address, for a
+720x824 is shown instead of 628x720; also *Portrait* under Resolution on the settings page; a phone with Android Auto 18.2 does it, no car's decoder has been tried; if it fails the app goes back to 0 by itself), `fps` 30/60, `size` 60-180, `dpi` 60-400 (instead of `size`; 0: by `size`), `wireless` 0/1, `wifi_aac` 0/1 (1: over Wi-Fi the music comes as AAC), `driver_display` 0/1/2, `driver_display_map` 0/1/2/3, `hotspot_address` (the address of the car's own hotspot, for [phones without a cable](WIRELESS.md); on the settings page too), `phone_address` (rarely needed: the phone's address, for a
 phone the app cannot find on its own — not the network's gateway, not a usual Android hotspot one, and not reached by the traceroute), `night` 0 car/1 day/2 night, `microphone` 0/1 (0: the phone gets silence; its switch, and that of `wireless`, is on the settings page only while it is off; it does not work with a unit that has none),
 `take_over` 0/1/2 (0: never switch the phone over ourselves, 2: dare it once more after a take-over from the car's own Android Auto went wrong; take the stick out afterwards), `guidance_over_radio` 0/1,
 `from_car_start` 0/1/2 (only the [build for the 3.0](#beside-the-cars-own-android-auto): the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off),
@@ -178,7 +187,7 @@ Up to 0.1.3 this app was called AAProdigy, and its files and folders still are. 
 Windows CE 7 and Qt 5.1, so its protocol and pages are written anew here.
 
 ## Building and testing
-`python build.py car <XX>` makes `build/car/*.vbf`, `python build.py car <XX> 3.0` the 3.0 build in `build/car-3.0`. `python tests/run.py` runs every test (`tests/vdp_same.py` only with a ROM image of your own, see there; needs `pip install "unicorn>=2" pillow PySide6-Essentials ziglang`, and OpenSSL).
+`python build.py car <XX>` makes `build/car/*.vbf`, `python build.py car <XX> 3.0` the 3.0 build in `build/car-3.0`, `python build.py car <XX> wireless` the one for [phones without a cable](WIRELESS.md) in `build/car-wireless`. `python tests/run.py` runs every test (`tests/vdp_same.py` only with a ROM image of your own, see there; needs `pip install "unicorn>=2" pillow PySide6-Essentials ziglang`, and OpenSSL).
 
 `core/` is the protocol and has nothing of the unit in it; `src/usb.c` and `src/net.c` are the two links, `video.c`, `graph30.c` (the 3.0's picture), `vdp.c` and `screen.c` the picture, `cluster.c` the map on the driver display, `sound.c` and `mic.c`
-the sound, `car.c` driving and night, `wheel.c` the voice button, `shell.cpp` the window. `service/service.c` is the second program of the 3.0 build, there from the start of the car.
+the sound, `car.c` driving and night, `wheel.c` the voice button, `shell.cpp` the window. `service/service.c` is the second program of the 3.0 build, there from the start of the car; with `service/wireless.c` it is that of the wireless build, and `core/join.c` is what is said over Bluetooth.

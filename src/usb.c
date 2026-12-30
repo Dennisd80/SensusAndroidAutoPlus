@@ -20,6 +20,7 @@
  * The driver looks at the socket first (CheckSupportPort, a list in the registry), and says nothing of a phone in another one: no event, no answer. In a
  * car with two sockets Android Auto works in the one with the white frame only. Such a phone is "mute" here, and any other one goes before it. */
 #include "unit.h"
+#include "together.h"
 
 enum { REGISTER = 0x80002000u, RESULT = 0x80002008u, REGISTERED_COUNT = 0x80002010u, REGISTERED = 0x80002014u, WRITE_TIMEOUT = 0x80002018u, READ_TIMEOUT = 0x8000201Cu,
        READ_RETURN = 0x80002020u, CONNECTED = 0x80002024u, SOCKET = 0x00222004u, RESET_PORT = 0x00222008u, DEVICE_INFO = 0x0022200Cu, INFO_SIZE = 0x352 };
@@ -498,7 +499,8 @@ static DWORD reader(void *unused)
 {
   static aoap_device known[20];
   static plugged now, before;
-  char air[200];
+  char air[240], come[60], why_not[240];
+  u32 told_until = 0;                                   /* how a phone's that came by itself has ended is on the screen for a moment */
   u32 air_at = 0;
   int held = 0;                                         /* over Wi-Fi: not again by itself */
   int told = 0;                                         /* over Wi-Fi: how it ended is on the screen, until the next try */
@@ -549,7 +551,9 @@ static DWORD reader(void *unused)
       ui_link(1, "Phone connected", "");
       u32 began = GetTickCount();
       stuck = 0;
+      net_session(WITH_CABLE);
       talk();
+      net_session(WITH_NOBODY);
       int stage = session_stage();
       if (GetTickCount() - began > 60000) failed = 0;  /* it went well for long: the next failure is a first one again */
       failed = stage == AA_FAILED || stuck ? failed + 1 : 0;
@@ -583,7 +587,25 @@ static DWORD reader(void *unused)
       away = !now.there && before.there && tries >= 2;
     }
     if (again) { again = 0; held = 0; air_at = 0; tries = 0; since = GetTickCount(); LOG("[usb] looking again"); registered(known, 20); listed = 0; }
-    /* no cable: a phone that waits on the Wi-Fi network? */
+    /* no cable: a phone that has come by itself, or one that waits on the Wi-Fi network? */
+    if (g_set.wireless && net_guest()) {
+      by_air = 1;
+      ui_link(1, "Phone connected over Wi-Fi", "");
+      net_session(WITH_AIR);
+      talk();
+      net_session(WITH_NOBODY);
+      net_close();
+      by_air = 0; held = 0; failed = 0; again = 0;
+      air_at = GetTickCount(); told = 1; told_until = air_at | 1;
+      continue;
+    }
+    if (g_set.wireless && !before.there && net_comes(come, sizeof come, air, sizeof air) == 1) {     /* the phone is on its way: nothing is looked for meanwhile */
+      ui_link(0, come, air);
+      air[0] = 0; told = 0; air_at = GetTickCount();
+      Sleep(100);
+      continue;
+    }
+    if (told_until && (int)(GetTickCount() - told_until) > 10000) { told_until = 0; told = 0; }
     if (g_set.wireless && !held && (!before.there || tries >= 2) && GetTickCount() - air_at > 3000) {
       told = 0;
       if (net_find(air, sizeof air)) {
@@ -605,7 +627,10 @@ static DWORD reader(void *unused)
     if (!before.there) {
       if (!listed) { listed = 1; list_devices(); }
       if (GetTickCount() - seen_list > 30000) { seen_list = GetTickCount(); registered(known, 20); }
-      if (!told) ui_link(0, "Connect your phone", g_set.wireless && air[0] ? air : aoa == INVALID_HANDLE_VALUE ? "The unit's USB driver for phones cannot be opened: only Wi-Fi is possible."
+      if (!told) ui_link(0, "Connect your phone", g_set.wireless && net_comes(come, sizeof come, why_not, sizeof why_not) == 3 ? why_not : g_set.wireless && air[0] ? air : aoa == INVALID_HANDLE_VALUE ? "The unit's USB driver for phones cannot be opened: only Wi-Fi is possible."
+              : g_set.wireless && net_comes(come, sizeof come, why_not, sizeof why_not) == 2 ? why_not
+              : g_set.wireless && net_waits() && !g_set.hotspot[0] ? "Plug it in and unlock it. Without a cable: first type in the address of the car's hotspot, under Settings."
+              : g_set.wireless && net_waits() ? "It connects by itself once the car has it in Bluetooth and gets its internet from it. Or plug it in and unlock it."
               : g_set.wireless ? "Plug it in and unlock it, or put the car on the phone's Wi-Fi hotspot." : "Plug it in with a USB cable and unlock it.");
     } else if (before.vendor == 0x05AC) ui_link(0, "This is an iPhone", "Android Auto needs an Android phone.");
     else if (!before.serial[0]) ui_link(0, "This device has no serial number", "The unit cannot ask it for Android Auto.");

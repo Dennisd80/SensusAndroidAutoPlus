@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """Runs build/pkg/AAProdigy.exe, the very file for the unit, in an ARM emulator, with the stand-in phone (phone.py) on its cable.
 
-  python tests/emulate.py <1..46, 101..120, 132..155> [-v]     one of the stories below; tests/run.py runs them all at once
+  python tests/emulate.py <1..46, 101..120, 121..131, 132..155, 160..162> [-v]     one of the stories below; tests/run.py runs them all at once
   on the processor of an IHU 3.0; with CPU=A15 in the environment on that of a 3.2
   needs: pip install unicorn
 
 Windows CE, Qt, OpenGL ES, the USB driver, the decoder and the car are stand-ins written here from what was read out of the unit's
 files. So this shows that the program does what it should with them, not that the unit behaves like them. Time is made up."""
 import io
+import json
 import os
 import random
 import re
 import shutil
 import struct
+import subprocess
 import sys
 import time
 
@@ -23,14 +25,16 @@ from unicorn.arm_const import *
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HERE, "tests"))
 from phone import Phone, one, pb, unpb  # noqa: E402
+import comes  # noqa: E402
 import second  # noqa: E402
 
 STORY = sys.argv[1] if len(sys.argv) > 1 else "1"
 VERBOSE = "-v" in sys.argv
 PKG = os.path.join(HERE, "build", "pkg")
+COMES = ("160", "170", "179", "121", "122", "123", "124", "125", "126", "127", "128", "129", "130", "131", "161", "162", "163", "164", "165", "166", "167", "168", "169", "171", "172", "173", "174", "175", "176", "177", "178")      # a phone without a cable: 160 the app's side (and 170, 179), the others the service's
 TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135", "139", "140", "141", "149") else None      # python build.py test: with stand-ins for the map's decoder and surface
 CPU = os.environ.get("CPU", "A9")                        # A9: the processor of an IHU 3.0; A15: of a 3.2
-OUT = os.path.join(HERE, "build", "emulate", CPU + "-" + STORY)
+OUT = os.path.join(HERE, "build", "emulate", CPU + "-" + STORY + os.environ.get("PLACE", ""))
 CERTS = os.path.join(HERE, "build", "host", "certs")
 UNIT = os.path.join(OUT, "unit")
 APP = "\\HDD3\\Qt\\0x000000da\\app\\"
@@ -101,7 +105,7 @@ def fences():
 
 # ---- the program ----
 thumb_threads = []                                     # threads begun at Thumb code
-exe = open(TEST or (os.path.join(HERE, "build", "ihu", "AAProdigyService.exe") if STORY == "109" else os.path.join(PKG, "AAProdigy.exe")), "rb").read()
+exe = open(TEST or (os.path.join(HERE, "build", "ihu", "AAProdigyService.exe") if STORY == "109" else os.path.join(HERE, "build", "ihu", "AAProdigyWireless.exe") if STORY in COMES[3:] else os.path.join(PKG, "AAProdigy.exe")), "rb").read()
 pe = struct.unpack_from("<I", exe, 0x3C)[0]
 opt = pe + 24
 entry, base = struct.unpack_from("<I", exe, opt + 16)[0], struct.unpack_from("<I", exe, opt + 28)[0]
@@ -225,6 +229,7 @@ class Car:
 
 class Usb:                                             # aoap.dll and the bus, as read
     phone, connected, there, ident, known, registered = None, False, False, None, [], None
+    spawned, spawns, service_runs = [], True, staticmethod(lambda: False)      # programs started by the app; whether that works; the service is there already
     # as in the car: a phone nobody wants is DUM0:; the driver's named events wake one listener; the car's own app begins when it hears of a phone
     events, stock_on, stock_first, stolen, place = {}, False, 0, 0, 0
     # and: it empties the driver's list of phones when one goes that it has not reset itself (seen in the car's log of 26 December), and lets go of a phone
@@ -241,6 +246,7 @@ class Air:                                             # the Wi-Fi network: what
     gateway, server, phone, open, tried, blocked, silent = "", False, None, False, 0, False, False
     rule, wants, registered, urls = False, None, "", []    # the rule in the firewall; what has to be registered; what is
     server_ip = ""                                     # the address that answers when it is not the gateway (a module in between)
+    ok = False
     hop2 = ""                                          # what a time-to-live-2 echo finds (the phone behind the module); "" = no reply
 
 
@@ -361,6 +367,11 @@ def on_call(_uc, at, _size, _):
     n = names[(at - STUBS) // 4]
     r = 0
     called.add(n)
+    if STORY in COMES:
+        r = world(n)
+        if r == "waits": return
+        if r is not None: uc.reg_write(R[0], r & 0xFFFFFFFF); return
+        r = 0
     if n == "EnterCriticalSection":
         o = locks.get(arg(0))
         assert o is None or o[0] is current, "%s waits for a lock that %s holds while it sleeps" % (current.name, o[0].name)
@@ -380,7 +391,7 @@ def on_call(_uc, at, _size, _):
         r = handle(None); events[r] = bool(arg(2)); last_error = 0
         if arg(3) and wstr(arg(3)).startswith("AAProdigy_"):     # the app's and its service's own: one for both, and there if either has made it
             name = wstr(arg(3)); last_error = 183 if name in Usb.events or (name == "AAProdigy_view" and Usb.view) else 0
-            if name == "AAProdigy_view" and STORY == "109": pass
+            if name == "AAProdigy_view" and (STORY == "109" or STORY in COMES[3:]): pass
             elif name in Usb.events: events.pop(r); r = Usb.events[name]
             else: Usb.events[name] = r
         elif arg(3): last_error = 0 if wstr(arg(3)).startswith("AVCDEC") and not Car.decodes else 183; Usb.events[wstr(arg(3))] = r; assert wstr(arg(3)) in ("AOA_DEVICEATTACH_EVENT", "AOA_DATA_RECV_EVENT", "AOA_AOAPCMD_COMPLETE_EVENT") or wstr(arg(3)).startswith("AVCDEC"), "the car's app needs to hear this one"
@@ -404,7 +415,8 @@ def on_call(_uc, at, _size, _):
     elif n == "InitializeCriticalSection": pass
     elif n == "CeGenRandom": uc.mem_write(arg(1), rnd.randbytes(arg(0))); r = 1
     elif n == "GetSystemTime": uc.mem_write(arg(0), struct.pack("<8H", 2026, 12, 6, 26, 9, 5, 7, 0))
-    elif n == "CreateMutexW": r = handle("mutex"); mutexes[r] = None; last_error = 0
+    elif n == "CreateMutexW": r = handle("mutex"); mutexes[r] = None; last_error = 183 if arg(2) and wstr(arg(2)) == "AAProdigy_service" and Usb.service_runs() else 0
+    elif n == "CreateProcessW": Usb.spawned.append((wstr(arg(0)), arg(1) and wstr(arg(1)), int(now))); r = int(Usb.spawns); last_error = 0 if Usb.spawns else 5; r and w32(arg(9), handle(None), handle(None), 1, 2)
     elif n == "ReleaseMutex": assert mutexes[arg(0)] is current; mutexes[arg(0)] = None; r = 1
     elif n == "MoveFileW":
         a, b = real(wstr(arg(0))), real(wstr(arg(1)))
@@ -949,6 +961,7 @@ def advance(ms):
             fn, a, reserve, by, h = born.pop(0)
             t = Thread(fn, (a,), "thread %d" % (100 + len(all_threads)), reserve); threads.append(t); all_threads.append(t)
         usb_time()
+        if STORY in COMES: comes.W.time()
         if Usb.back_at and now >= Usb.back_at: Usb.back_at = 0; attach(); Usb.phone = Usb.phone if Usb.phone.stage == "greeting" else new_phone()
         for x in [x for x in wave_done if x[0] <= now]: wave_done.remove(x); w32(x[1] + 16, u32(x[1] + 16) | 1)
         if Car.mic_open and Car.mic_add and Car.mic_flows and now >= Car.mic_at + 64:
@@ -968,6 +981,7 @@ def advance(ms):
         soon = [end] + [t.wake for t in threads if t.wake > now] + [t[1] for t in timers.values() if t[1] > now] + [x[0] for x in wave_done]
         soon += [t for t in (Usb.back_at, Usb.enum_at, Usb.delete_at, Usb.disable_at, Usb.unheard) if t]
         if Car.mic_open and Car.mic_flows: soon.append(Car.mic_at + 64)
+        if STORY in COMES: soon += comes.W.soon()
         now = max(now + .01, min(soon))
 
 
@@ -981,7 +995,7 @@ def until(what, ms=20000):
 
 def place(state):
     global layout
-    layout = {2: (0, 0, 0, 0, 0, 0, 2), 3: (8, 320, 748, 576, 8, 499, 3), 4: (10, 56, 748, 856, 10, 56, 4)}[state]
+    layout = {1: (0, 0, 0, 0, 0, 0, 1), 2: (0, 0, 0, 0, 0, 0, 2), 3: (8, 320, 748, 576, 8, 499, 3), 4: (10, 56, 748, 856, 10, 56, 4)}[state]
     emit("notifyWillSetWidgetState()"); advance(100); emit("notifyDidSetWidgetState()")
 
 
@@ -1021,6 +1035,7 @@ def the_log():
 
 
 TIMER_EVENT, SCRATCH, every, all_threads, fails = 6, alloc(256), [], [], []
+world = comes.bind(globals())
 new_phone = lambda: Phone(os.path.join(CERTS, "phone.pem"), os.path.join(CERTS, "phone.key"))
 
 
@@ -1803,12 +1818,13 @@ def story_19():
     global resume, clock_ahead, now
     resume = 0x32F301; start(2); asks = lambda: len(full_asked)
     advance(1500); check("collapsed: not at once", asks() == 0); advance(1500); check("then it asks for full screen", asks() == 1 and "started by the car" in the_log(), asks())
-    advance(20000); check("three times, and no more", asks() == 3, asks()); advance(20000); check("also later", asks() == 3, asks())
-    place(3); advance(700); check("opened: not at once", asks() == 3, asks()); advance(1500); check("but a second later", asks() == 4, asks())
-    place(4); advance(4600); place(3); advance(2500); check("taken back after 4.6 s, as seen in a car: asked for again", asks() == 5, asks())
-    place(4); advance(12000); check("it stays", "full screen stays" in the_log()); place(3); advance(15000); check("made small after that, it stays small", asks() == 5, asks())
-    advance(180000); clock_ahead += 7200; advance(3000); check("the unit has slept: asked for again", asks() == 6 and "the unit has slept" in the_log(), asks())
-    advance(1000); emit("finger(int,int,int,int)", 0, 1, 5000, 5000); emit("finger(int,int,int,int)", 1, 1, 5000, 5000); advance(20000); check("a finger in the small view: no more", asks() == 6, asks())
+    advance(20000); check("after 2, 7 and 15 s", asks() == 3, asks()); advance(20000); check("and then every ten seconds, as some cars need long to start", asks() == 5, asks())
+    place(1); advance(25000); check("something else is there: not asked for", asks() == 5, asks()); place(2); advance(3000); check("collapsed again: once, not all at once", asks() == 6, asks()); base = 6
+    place(3); advance(700); check("opened: not at once", asks() == base, asks()); advance(4500); check("but a little later", asks() == base + 1, asks()); base -= 3
+    place(4); advance(4600); place(3); advance(2500); check("taken back after 4.6 s, as seen in a car: asked for again", asks() == base + 5, asks())
+    place(4); advance(12000); check("it stays", "full screen stays" in the_log()); place(3); advance(15000); check("made small after that, it stays small", asks() == base + 5, asks())
+    advance(180000); clock_ahead += 7200; advance(3000); check("the unit has slept: asked for again", asks() == base + 6 and "the unit has slept" in the_log(), asks())
+    advance(1000); emit("finger(int,int,int,int)", 0, 1, 5000, 5000); emit("finger(int,int,int,int)", 1, 1, 5000, 5000); advance(20000); check("a finger in the small view: no more", asks() == base + 6, asks())
     clock_ahead += 7200; advance(1300); emit("command(int,int)", 14, 0); advance(15000); s = open(os.path.join(DATA, "settings.txt")).read(); n = asks()
     check("switched off, and kept", props["fullScreen"] == 0 and "full_screen = 0" in s, s); clock_ahead += 7200; advance(20000); check("it no longer asks", asks() == n, asks() - n)
 
@@ -1817,8 +1833,26 @@ def story_20():
     """the car starts the app, and full screen is taken back every time"""
     global resume
     resume = 1; start(2); advance(1000); place(3); asks = lambda: len(full_asked)
-    for k in range(5): advance(2500); place(4); advance(3000); place(3)
-    advance(20000); check("three times at most", asks() == 3 and "not asked for again" in the_log(), asks())
+    for k in range(2): advance(6000); check("asked for, time %d" % (k + 1), asks() == k + 1, asks()); place(4); advance(3000); place(3)
+    advance(6000); check("and once more", asks() == 3, asks()); place(4); advance(3000); place(3)
+    for k in range(2): advance(10000); check("then only after a longer wait", asks() == 3 + k, asks()); advance(7000); check("of 15 s", asks() == 4 + k, asks()); place(4); advance(3000); place(3)
+    advance(60000); check("five times at most", asks() == 5 and "not asked for again" in the_log(), asks())
+
+
+def story_180():
+    """the car needs long to start: full screen is asked for during two minutes, and then no more"""
+    global resume
+    resume = 1; start(2); asks = lambda: len(full_asked)
+    advance(121000); n = asks(); check("collapsed: asked for all the time (%d times)" % n, 12 <= n <= 14, n); advance(60000); check("two minutes, and no more", asks() == n, asks() - n)
+    place(3); advance(2500); check("opened after that: asked for once", asks() == n + 1, asks() - n); advance(60000); check("and not again", asks() == n + 1, asks() - n)
+
+
+def story_181():
+    """the car needs long to start, and does not answer while the app is open"""
+    global resume
+    resume = 1; start(2); advance(1000); place(3); asks = lambda: len(full_asked)
+    advance(100000); n = asks(); check("asked for every five seconds (%d times)" % n, 17 <= n <= 21, n); place(4); advance(11000); check("given late: it stays", "full screen stays" in the_log())
+    place(3); advance(20000); check("made small after that, it stays small", asks() == n, asks() - n)
 
 
 def story_21():
@@ -2932,6 +2966,483 @@ def story_156():
     check("the big screen has felt none of it", not p.touches, p.touches)
     p.map_touches.clear(); emit("command(int,int)", 31, 1); advance(100); unplug(); advance(3000); p = new_phone(); plug(p); check("the cable pulled in the middle of it: the next connection is as ever", session(p)); advance(1000)
     check("and nothing of the old pinch goes on there", not p.map_touches, p.map_touches); pinch(1, 120, 240); unplug(); advance(2500)
+
+
+# ---- a phone without a cable ----
+W = comes.W
+
+
+def together(i): return u32(shared["together"] + 4 * i)      # src/together.h: 0 listens, 1 session, 2 arrived; 8 alive, 9 state
+def service_log(): return open(os.path.join(DATA, "logs", "view-service.log")).read()
+def private(t): return [x for x in (W.name.decode(), W.key.decode(), W.radio, W.radio.lower(), "198.18.34", "192.168.55", W.pan_ip, "00:11:22", "00:10:02", "001122", "001002") if x in t]
+
+
+def service(app_opens=True, settings=None):
+    """the unit starts the service; the app is a stand-in: it runs 5 s after it was asked for, and listens"""
+    global gui
+    os.makedirs(DATA, exist_ok=True); W.view_opens = app_opens
+    if settings: open(os.path.join(DATA, "settings.txt"), "w", newline="").write(settings)
+
+    def view_starts(): Usb.view = True; w32(shared["together"], 1, 0, 0)
+    W.view_starts = staticmethod(view_starts)
+
+    def arrives():
+        if Usb.view and (W.routes or W.pan and W.manager): w32(shared["together"] + 8, together(2) + 1); w32(shared["together"] + 4, 2)
+    W.arrives = staticmethod(arrives)
+    cmd = alloc(256); wput(cmd, '0x000000da 0x00000005 "" "" 0:3:1:0:0x0a:2')
+    gui = Thread(base + entry, (1, 0, cmd), "GUI"); all_threads.append(gui)
+    check("the service reaches Qt's loop", run(gui) == "exec")
+
+
+def view_ends(): Usb.view = False
+
+
+def leave():
+    """the unit asks the service to leave, as it does whenever the car is turned off"""
+    gui.wake, gui.on, gui.then = now, None, lambda: 0
+    threads.append(gui)
+
+
+def story_121():
+    """the whole way, with nothing done by anybody: Bluetooth connects, the hotspot goes on and to 5 GHz, the app opens, Android Auto runs"""
+    W.not_ready = 3; W.bt_up = 2; service(); advance(40000)
+    check("no phone is connected: nothing of Bluetooth is touched, however long it takes", not [n for n in called if n.startswith("BT")] and W.asks_told == 3 and "until a phone is connected" in service_log(), [n for n in called if n.startswith("BT")])
+    check("the start itself has gone well by then", not os.path.exists(os.path.join(DATA, "wireless.try")))
+    W.pan_takes = 7000; W.near(); advance(6500); check("a phone is connected: the car's own business with it goes first, nothing is shown to it yet", not W.record and "BTRF_RegisterServerChannelEx" in called, W.record)
+    advance(2500); check("the car has its internet from the phone: now the service is there", W.record == ("4de17a0052cb11e6bdf40800200c9a66", "Android Auto Wireless") and len(W.shown_at) == 1, W.record)
+    check("until it asks nothing of the car is changed", not W.state_sets and not W.activated and not W.routes and W.mode == 1)
+    W.comes(); ok = until(lambda: W.listens, 3000); check("the phone is told at once where the app will listen: the unit's address on the side of its internet, not the one on the car's own network", ok and W.listens == (W.pan_ip, 5288), W.listens)
+    ok = until(lambda: W.bssids, 20000); check("the hotspot is turned on, the app is opened, and only then the phone gets the network", ok and W.state_sets == [2] and len(W.activated) == 1 and Usb.view and together(0) == 1, (W.state_sets, W.activated))
+    check("the hotspot was put to 5 GHz before that, once", W.band_sets == [1] and W.band == 1 and W.state_sets == [2], (W.band_sets, W.state_sets))
+    ok = until(lambda: together(1) == 2, 60000)
+    check("no address is known, any will do: the phone finds the right one itself, and Android Auto runs", ok and W.bssids == ["02:00:00:00:00:01"] and W.statuses == [0], (W.bssids, W.statuses))
+    check("the way back to the hotspot's guests is the unit's own: none is added beside it", not W.routes and "has a way back to its guests" in service_log(), W.routes)
+    n = W.pings; advance(30000); check("the phone's pings are answered all the time, and its credits given back", W.pings - n >= 29 and W.credits > 30 and together(9) == 0, (W.pings - n, W.credits))
+    check("the app was opened once", len(W.activated) == 1, W.activated)
+    t = service_log(); check("the log tells the band, and no name, password or address", "at 5 GHz, after" in t and "configuration for its band: 3" in t and not private(t), (private(t), t[-900:]))
+    f = os.path.join(DATA, "..", "..", "..", "homebrew", "logs", "AAProdigy", "service.log"); s = open(f).read() if os.path.exists(f) else ""
+    check("the same lines are in the folder all apps share, with nothing private", s.startswith("==== AAProdigy service, ") and len(t.splitlines()) - 2 <= len(s.splitlines()) - 1 <= len(t.splitlines()) and t.splitlines()[-1] in s and not private(s), (len(s.splitlines()), len(t.splitlines()), s[:200]))
+    # the car is parked, and driven again
+    w32(shared["together"] + 4, 0); W.comes_back = False; W.lets_go(); advance(100000); check("a minute and a half later the hotspot is still on", W.mode == 2)
+    advance(30000); check("after two minutes without a phone the car is back in the network it was in, and the way back is gone", W.mode == 1 and not W.routes and W.state_sets == [2, 1], (W.mode, W.state_sets))
+    W.leaves(); advance(15000); check("the phone has left: so has the service", not W.record and W.taken_back == 1 and "it has left the car's Bluetooth" in service_log(), (W.record, W.taken_back))
+    advance(1000); W.mode = 1; W.routes.clear(); global clock_ahead; clock_ahead += 3600; advance(1000); W.pan_ip = "10.72.9.88"      # parked: the unit slept, and has dropped the way back
+    k = len(W.bssids); W.comes(); ok = until(lambda: together(1) == 2, 60000)
+    check("the next drive: at the first go, and the band is there already", ok and len(W.bssids) == k + 1 and W.statuses[-1] == 0 and W.listens[0] == W.pan_ip and W.band_sets == [1] and "5 GHz already" in service_log(), (W.bssids[k:], W.band_sets))
+    advance(31000); check("no mark of a bad start is left once Android Auto has run for half a minute, and that it works here is kept", os.path.exists(os.path.join(DATA, "wireless.ok")) and not os.path.exists(os.path.join(DATA, "wireless.try")))
+
+
+def story_122():
+    """it has worked before; the car was in the hotspot's mode already, at 5 GHz; the app is open already"""
+    os.makedirs(DATA, exist_ok=True); W.band = 1
+    open(os.path.join(DATA, "wireless.ok"), "w").write("1")
+    W.mode = 2; service(); advance(3000); check("it has worked here before: ready from the start of the car on, before a phone is there", "BTRF_RegisterServerChannelEx" in called and not W.record and W.asks_told == 1)
+    W.view_starts(); W.comes()
+    t0 = now; ok = until(lambda: together(1) == 2, 20000)
+    check("from the phone's arrival to Android Auto within 22 seconds, sixteen of them the phone's own", ok and now - t0 < 22000 and W.statuses == [0], (now - t0, W.statuses))
+    check("nothing was opened or switched that was there", not W.activated and not W.state_sets and not W.band_sets)
+    # the hotspot is turned off on the car's page during the drive: the phone loses the connection, and comes again over Bluetooth
+    advance(5000); W.mode = 1; w32(shared["together"] + 4, 0); W.lets_go(); k = W.accepted; ok = until(lambda: "turned off by somebody else" in service_log(), 30000)
+    check("turned off by somebody: that is seen", ok, service_log()[-600:]); advance(60000)
+    check("and it is left off, however often the phone comes", W.mode == 1 and not W.state_sets and not W.routes and W.rejected >= 1 and W.accepted - k <= 1, (W.mode, W.state_sets, W.accepted - k, W.rejected))
+    advance(600000); W.comes(); ok = until(lambda: together(1) == 2, 60000); check("ten minutes later it is as ever", ok and W.state_sets == [2], W.state_sets)
+
+
+def story_123():
+    """the phone does not find the hotspot by itself (Google has not turned that on for it): the car gets its own Wi-Fi back, and is left alone"""
+    global clock_ahead
+    W.corrects = False; service(); advance(2000); W.comes(); ok = until(lambda: len(W.statuses) == 4 and not W.linked, 400000); advance(2000)
+    check("four times, then no more", ok and W.statuses == [-11] * 4 and "given up for this drive" in service_log(), (W.statuses, service_log()[-600:]))
+    check("with a made-up address and with none, in turn", W.bssids == ["02:00:00:00:00:01", ""] * 2, W.bssids)
+    check("the band is as before", W.band_sets == [1, 0] and W.band == 0 and not os.path.exists(os.path.join(DATA, "wireless.band")), W.band_sets)
+    k = W.accepted; advance(125000); check("the car is back in the network it was in", W.mode == 1 and W.state_sets == [2, 1] and not W.routes, (W.mode, W.state_sets))
+    W.comes(); advance(3000); check("the phone is sent away, and the screen still says why", W.accepted == k and W.rejected >= 1 and together(9) == 9 and "did not find the hotspot on this drive" in service_log(), (W.accepted - k, together(9)))
+    clock_ahead += 3600; advance(1000); W.comes(); ok = until(lambda: len(W.statuses) == 6 and not W.linked, 200000); advance(1000)
+    n = W.rejected; W.comes(); advance(1000); check("the next drive: one try of each", ok and W.rejected == n + 1 and W.band_sets == [1, 0, 1, 0] and W.bssids[4:] == ["02:00:00:00:00:01", ""], (W.statuses, W.band_sets, W.bssids))
+    W.corrects = True; clock_ahead += 3600; advance(1000); W.comes(); ok = until(lambda: together(1) == 2, 100000)
+    check("Google has turned it on: it works, and what was given up is forgotten", ok and not os.path.exists(os.path.join(DATA, "wireless.no")), W.statuses)
+
+
+def story_128():
+    """a car that may not use 5 GHz, and one whose module does not do it"""
+    global clock_ahead
+    W.may = 1; W.comes_back = False; service(); advance(2000); W.comes(); ok = until(lambda: W.statuses, 90000)
+    check("2.4 GHz only: the band is not touched, and the phone is asked all the same", ok and not W.band_sets and W.statuses == [-11] and "its own page does not offer 5" in service_log(), (W.band_sets, W.statuses))
+    check("the screen says it", until(lambda: together(9) == 9, 1000), together(9))
+    advance(2000); W.omits = True; W.comes(); ok = until(lambda: together(1) == 2, 60000)      # it has let go by then
+    check("a phone that joins by the name alone needs no band: the next try, without an address, works at 2.4 GHz", ok and W.bssids == ["02:00:00:00:00:01", ""] and not W.band_sets, (W.bssids, W.statuses, W.band_sets))
+
+
+def story_161():
+    """the module refuses 5 GHz"""
+    W.band_works = False; W.comes_back = False; service(); advance(2000); W.comes(); ok = until(lambda: W.statuses, 90000)
+    check("it is asked once, and the phone is told all the same", ok and W.band_sets == [1] and W.statuses == [-11] and "stays at 2.4 GHz: 1 errors" in service_log(), (W.band_sets, service_log()[-500:]))
+    check("no note says the band was changed", not os.path.exists(os.path.join(DATA, "wireless.band")))
+
+
+def story_162():
+    """a phone that joins by the name alone (Google's other switch): the try without an address works, and is the first from then on"""
+    W.corrects = False; W.omits = True; service(); advance(2000); W.comes(); ok = until(lambda: together(1) == 2, 200000)
+    check("with a made-up address it is not found, with none it is, and Android Auto runs", ok and W.bssids == ["02:00:00:00:00:01", ""] and W.statuses == [-11, 0], (W.bssids, W.statuses))
+    t = service_log(); check("that is kept and said, with nothing private", os.path.exists(os.path.join(DATA, "wireless.way")) and "with no address" in t and "by its name alone" in t and not private(t), (private(t), t[-900:]))
+    w32(shared["together"] + 4, 0); W.lets_go(); k = len(W.bssids); ok = until(lambda: together(1) == 2, 60000); check("the next time it is the first", ok and W.bssids[k:] == [""] and W.statuses[-1] == 0, (W.bssids[k:], W.statuses))
+    # another phone, which has the first switch only
+    W.omits = False; W.corrects = True; w32(shared["together"] + 4, 0); W.lets_go(); k = len(W.bssids); ok = until(lambda: together(1) == 2, 200000)
+    check("a phone of the other kind: one try later it runs too, and that is kept instead", ok and W.bssids[k:] == ["", "02:00:00:00:00:01"] and not os.path.exists(os.path.join(DATA, "wireless.way")), (W.bssids[k:], W.statuses))
+
+
+def story_124():
+    """the phone's Wi-Fi is off; the user closes the app; wireless = 0"""
+    global clock_ahead
+    W.wifi = False; service(settings="wireless = 1\r\n"); advance(2000); W.comes()
+    ok = until(lambda: W.statuses, 40000); check("the phone's Wi-Fi is off: that is what is said", ok and until(lambda: together(9) == 4, 1000) and len(W.bssids) == 1, (together(9), W.bssids))
+    advance(4000); check("that stays on the screen, though the phone has let go", together(9) == 4, together(9))
+    W.wifi = True; ok = until(lambda: together(1) == 2, 60000); check("with it on it goes on by itself", ok and len(W.bssids) == 2, W.bssids)
+    advance(1000); n, k = len(W.activated), W.accepted; w32(shared["together"] + 4, 0); view_ends(); advance(60000)
+    check("the user closes the app: it stays closed, and the phone is sent away", len(W.activated) == n and W.accepted == k and W.rejected >= 1 and "closed by the user" in service_log(), (len(W.activated) - n, W.accepted - k, W.rejected))
+    W.view_starts(); advance(1000); W.comes(); ok = until(lambda: together(1) == 2, 60000); check("opened by hand: the phone may come again", ok)
+    advance(1000); w32(shared["together"] + 4, 0); view_ends(); W.comes_back = False; W.lets_go(); advance(3000); W.comes(); advance(1000); check("closed again: sent away again", not W.linked)
+    clock_ahead += 1800; advance(1000); W.comes_back = True; W.comes(); ok = until(lambda: together(1) == 2, 60000); check("the car was parked for half an hour, the unit slept: it opens by itself", ok and "has slept" in service_log(), service_log()[-500:])
+    advance(1000)
+    w32(shared["together"] + 4, 0); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("wireless = 0\r\n"); W.lets_go(); k = W.accepted; advance(20000)
+    check("wireless = 0: no phone is taken", W.accepted == k and "off in the settings" in service_log(), service_log()[-500:])
+
+
+def story_125():
+    """a phone on the cable goes first; a phone that says nonsense; a car whose hotspot does not come on"""
+    service(); advance(2000); W.view_starts(); w32(shared["together"] + 4, 1); W.comes(); advance(9000)
+    check("Android Auto runs on the cable: the other way is refused, the hotspot stays as it is", W.rejected == 1 and not W.accepted and not W.state_sets)
+    w32(shared["together"] + 4, 0); W.comes_back = False; W.comes(); advance(1000); W.say(8, b""); advance(100); W.sent = b""
+    a = alloc(0x40); d = alloc(8); uc.mem_write(d, b"\xff\xff\xff\xff"); w32(a, 5, 0, 0, 0, 4, d); later(W.callback, a); advance(500)
+    check("nonsense: the talk is ended, nothing breaks", W.closed == 1 and "makes no sense" in service_log())
+    advance(70000); W.mode = 1; W.mode_takes = 1e9; W.comes(); ok = until(lambda: together(9) == 6, 40000); check("a hotspot that does not come on is said", ok and not W.bssids, together(9))
+
+
+def story_126():
+    """three starts that did not go well: from then on nothing, until the app has been opened by hand"""
+    os.makedirs(DATA, exist_ok=True); f = os.path.join(DATA, "wireless.try"); open(f, "w").write("3")
+    service(); advance(20000); check("the fourth start: no Bluetooth, no library, nothing", not W.record and "BT_Startup" not in called and "did not end well" in service_log())
+    check("the screen can say so", together(9) == 7, together(9))
+    Usb.view = True; advance(5000); check("the app was opened: the next start gets one try, not three", open(f).read() == "200" and not W.record, open(f).read())
+
+
+def story_127():
+    """a start counts as bad until half a minute has gone well; the phone gets to the hotspot, but not through to the unit"""
+    os.makedirs(DATA, exist_ok=True); f = os.path.join(DATA, "wireless.try"); open(f, "w").write("1")
+    service(); advance(3000); check("counted before anything is done", open(f).read() == "200", open(f).read())
+    W.arrives = staticmethod(lambda: None); W.comes(); ok = until(lambda: together(9) == 5, 120000)
+    t = service_log(); check("it is said on the screen, and the log has what is needed to see why", ok and "0 have come to the app. An echo to the hotspot: 1. The car's internet is from: 3" in t, t[-700:])
+    check("the phone is counted on the hotspot: so it did join", "as the module counts them: 1" in t, t[-900:])
+    advance(120000); check("it has run well for long enough", not os.path.exists(f))
+
+
+def story_130():
+    """one start of the unit for story 129: BOOT says at what the program dies and when the phone comes"""
+    how = json.loads(os.environ.get("BOOT", "{}")); os.makedirs(DATA, exist_ok=True)
+    for f, b in how.get("files", {}).items(): open(os.path.join(DATA, f), "w").write(b)
+    W.crash_at = how.get("dies"); died = ""
+    try:
+        service(); advance(how.get("comes", 5000)); W.comes(); advance(how.get("lasts", 60000))
+    except comes.Crash as e: died = str(e)
+    left = {f: open(os.path.join(DATA, f)).read() for f in ("wireless.try", "wireless.ok") if os.path.exists(os.path.join(DATA, f))}
+    if "BOOT" in os.environ: print("LEFT " + json.dumps([died, left, bool(W.record)])); sys.stdout.flush(); os._exit(0)
+
+
+def story_129():
+    """a program that crashes the unit, start after start: each start is a run of its own, and has only the files of the one before"""
+    from concurrent.futures import ThreadPoolExecutor
+    os.makedirs(os.path.join(DATA, "logs"), exist_ok=True)
+
+    def starts(name, n, **how):
+        files, out = dict(how.pop("files", {})), []
+        for k in range(n):
+            env = dict(os.environ, CPU=CPU, BOOT=json.dumps(dict(how, files=files)), PLACE=name)
+            p = subprocess.run([sys.executable, os.path.abspath(__file__), "130"], env=env, capture_output=True, text=True, errors="replace")
+            line = [x for x in p.stdout.splitlines() if x.startswith("LEFT ")]
+            assert line, p.stdout[-1500:] + p.stderr[-1500:]
+            died, files, record = json.loads(line[0][5:]); out.append((died, files.get("wireless.try", ""), record))
+        return out
+    accept, start = "BTRF_AcceptChannel", "BT_Startup"
+    with ThreadPoolExecutor(5) as pool:
+        a = pool.submit(starts, "a", 5, dies=accept, comes=5000); b = pool.submit(starts, "b", 5, dies=accept, comes=120000); c = pool.submit(starts, "c", 5, dies=start, comes=60000)
+        d = pool.submit(starts, "d", 5, dies="?GetInstance@IPI_ExternalInterface", comes=5000); e = pool.submit(starts, "e", 4, dies=start, comes=600000, files={"wireless.ok": "1"}); f = pool.submit(starts, "f", 6, comes=5000, lasts=8000)
+    died = lambda x: [bool(i[0]) for i in x.result()]
+    check("it crashes when a phone asks, soon after the start: three times, then never again", died(a) == [True] * 3 + [False] * 2, a.result())
+    check("it crashes when a phone asks, minutes after a start that went well: three times too", died(b) == [True] * 3 + [False] * 2, b.result())
+    check("the Bluetooth library crashes: three times", died(c) == [True] * 3 + [False] * 2, c.result())
+    check("it crashes in the first moment: three times", died(d) == [True] * 3 + [False] * 2, d.result())
+    check("once proven it is ready at the start; one crash there, and the next start waits for a phone again (its own note is taken back before that one comes); three in all", died(e) == [True] * 3 + [False] and [i[1] for i in e.result()] == ["110", "020", "030", "030"], e.result())
+    check("starts that end after a few seconds without a crash of its own look the same to it: off after three, as is said in the notes", [bool(i[2]) for i in f.result()][:3] == [True] * 3 and f.result()[-1][2] is False, f.result())
+
+
+def story_131():
+    """the phone was connected before, and does not look again: that is said, and the app still looks for others by itself"""
+    W.looks_again = 0; W.deaf = W.second = True; W.near(); service(); advance(5000); check("a phone that was there first is known from the last notice", W.record and not W.callback is None)
+    advance(20000); check("it is left alone while the car is still busy with it", not W.nudged, W.nudged)
+    advance(15000); check("then it is asked to look, and that connection is closed again", len(W.nudged) == 2 and W.nudged[1] == "closed", W.nudged)
+    advance(80000); check("two phones, told in another order each time, are not a new one each time", service_log().count("one is in the car's Bluetooth") == 1 and len(W.polls) > 20, len(W.polls)); check("it has not: the screen can say what helps, and it is not asked twice", together(9) == 8 and len(W.nudged) == 2, (together(9), W.nudged)); W.comes(); ok = until(lambda: together(1) == 2, 400000); check("its Bluetooth was turned off and on: all goes on", ok)
+
+
+def story_160():
+    """the app's side: a phone connects by itself, which the service has met; the screen tells how far it is; a stranger; a cable"""
+    advance(0); a = shared["together"] = alloc(64); w32(a + 32, 1)
+    alive = [0]
+    def beat():
+        if now - alive[0] > 250: alive[0] = now; w32(a + 32, u32(a + 32) + 1)
+    every.append(beat)
+    start(); place(4); advance(4000)
+    check("it listens at the port the phone is told, and the firewall lets that in", W.ear_port == 5288 and (True, 6, 5288) in W.rules and u32(a) == 1, (W.ear_port, W.rules))
+    check("the room for what a phone sends ahead is there before it listens; leave is there for both directions", (0xFFFF, 0x1002, 262144) in W.options and ("out", 6, 5288) in W.rules, (W.options, W.rules))
+    check("the page and the line below say what it takes", props.get("byItself") == 1 and "first type in the address of the car's hotspot" in props["detail"], (props.get("byItself"), props["detail"]))
+    w32(a + 36, 7); advance(700); check("the screen: off after three bad starts", "ended badly three times" in props["detail"], props["detail"])
+    w32(a + 36, 8); advance(700); check("the screen: the phone has not asked", "has not asked for Android Auto" in props["detail"], props["detail"])
+    w32(a + 36, 1); advance(700); check("the screen: the hotspot is being turned on", "hotspot is being turned on" in props["detail"], props["detail"])
+    w32(a + 36, 9); advance(700); check("the screen: the phone does not find the hotspot", "does not find the car's hotspot" in props["detail"], props["detail"])
+    n = u32(a + 12); emit("command(int,int)", 34, 0); advance(100); check("the button: the service is told", u32(a + 12) == n + 1 and "the service is told" in the_log(), u32(a + 12))
+    w32(a + 36, 11); advance(700); check("the screen: it is being tried", "the phone is asked over Bluetooth" in props["detail"], props["detail"])
+    w32(a + 36, 12); advance(700); check("the screen: no phone in Bluetooth", "No phone is connected to the car's Bluetooth" in props["detail"], props["detail"])
+    w32(a + 36, 3); advance(700); p = new_phone(); W.waiting.append(("192.168.55.7", p)); ok = until(lambda: Air.open and not W.waiting, 5000)
+    check("the phone connects: the whole way to the first picture", ok and session(p) and u32(a + 4) == 2 and "a new one, over Wi-Fi" in the_log(), (props["head"], the_log()[-1500:]))
+    w32(a + 36, 0); [(video(p, i), advance(33)) for i in range(1, 90)]; check("pictures run", props["stage"] == 6 and p.acks.get(1, 0) > 80, p.acks)
+    Air.open = False; advance(500); check("out of reach: the service is told, and the screen", u32(a + 4) == 0 and props["stage"] == 7, (u32(a + 4), props["stage"]))
+    W.waiting.append(("198.18.32.9", None)); advance(3000); check("one from the car's own network is sent away", not W.waiting and not Air.open and "not in a hotspot" in the_log())
+    p2 = new_phone(); W.waiting += [("192.168.55.7", new_phone()), ("192.168.55.7", p2)]; ok = until(lambda: not W.waiting, 5000); check("two connections of one phone: the last one counts", ok and session(p2))
+    p2.message(0, 15, pb((1, 1))); advance(1500); Air.open = False; advance(500); p3 = new_phone(); W.waiting.append(("192.168.55.7", p3)); ok = until(lambda: not W.waiting, 5000)
+    check("ended on the phone, and started there again: it is taken, no button is needed", ok and session(p3))
+    Air.open = False; advance(1000); p = new_phone(); plug(p); check("a cable works as ever, and the service knows", until(lambda: Usb.connected) and session(p) and u32(a + 4) == 1, u32(a + 4))
+    check("no address in the log", "192.168.55" not in the_log() and "198.18" not in the_log())
+    every.remove(beat); unplug(); advance(20000); check("the service has gone: as without it", "hotspot" in props["detail"] and props["byItself"] == 0, props["detail"])
+
+def story_163():
+    """as in the user's car: Bluetooth is not what the car's internet is set to, and it is online over Wi-Fi. Nothing of that is touched before the hotspot is on,
+    and all of it is given back. A car that has chosen another source is left as it is"""
+    W.comes_from = 1; service(settings="hotspot_address = 00:10:02:1a:2b:40\r\n"); advance(2000); W.looks_again = 0; W.near(); advance(17000); check("the car is still busy with the phone: nothing is shown to it", not W.record, W.record)
+    check("a phone is there, and does not ask yet: the car stays online as it is", not W.from_sets and not W.state_sets and W.mode == 1, (W.from_sets, W.state_sets))
+    advance(7000); check("the service is shown, though there is no internet from the phone", W.record and not W.pan, W.record)
+    t0 = now; W.comes(); ok = until(lambda: W.mode == 2, 5000); check("it asks: the hotspot is on within three seconds", ok and now - t0 < 3000, now - t0)
+    ok = until(lambda: together(1) == 2, 120000); check("only then the internet is taken from the phone, and all goes on by itself", ok and W.from_sets == [3] and W.listens[0] == W.pan_ip and not W.pan_asks and W.statuses == [0], (W.from_sets, W.listens, W.pan_asks))
+    check("what the car had is written down", open(os.path.join(DATA, "wireless.was")).read() == "11")
+    w32(shared["together"] + 4, 0); W.leaves(); advance(130000); check("the phone has gone: the car has its Wi-Fi and its choice again", W.from_sets == [3, 1] and W.state_sets == [2, 1] and not os.path.exists(os.path.join(DATA, "wireless.was")), (W.from_sets, W.state_sets))
+    W.looks_again = 6000; W.comes(); ok = until(lambda: together(1) == 2, 120000); check("the next time the same", ok and W.from_sets == [3, 1, 3], W.from_sets)
+    w32(shared["together"] + 4, 0); W.leaves(); advance(130000); W.comes_from = 2; W.comes(); ok = until(lambda: together(9) == 5, 200000)
+    check("another source is chosen: that stays, and the car is not asked for the phone's", ok and W.from_sets == [3, 1, 3, 1] and not W.pan_asks and not W.pan and "chosen in the car: 2" in service_log(), (together(9), W.from_sets, W.pan_asks))
+    W.leaves(); advance(20000); check("without the phone that is not said any more", together(9) == 0, together(9))
+
+
+def story_164():
+    """Bluetooth tethering is off on the phone: it joins the hotspot all the same, and once it is on it is told the address that works"""
+    W.tether = False; service(settings="hotspot_address = 00:10:02:1a:2b:40\r\n"); advance(2000); W.comes(); ok = until(lambda: W.linked and together(9) == 10, 60000)
+    check("the hotspot is on, and the screen says what is missing", ok and W.mode == 2 and W.listens is None, (together(9), W.mode))
+    ok = until(lambda: W.statuses, 90000); check("after 40 s it is told the address there is, and joins", ok and W.statuses == [0] and W.listens == ("198.18.34.1", 5288), (W.statuses, W.listens))
+    check("the car was asked to connect to its internet meanwhile", 1 <= len(W.pan_asks) <= 3 and not W.from_sets, W.pan_asks); check("and what it answered is in the log", "being asked for the phone's: 2" in service_log(), service_log()[-900:])
+    check("how many devices are on the hotspot is in the log as well", "as the module counts them: 0" in service_log())
+    ok = until(lambda: together(9) == 5, 60000); t = service_log(); check("nothing gets through there: said", ok and "0 have come to the app" in t, together(9))
+    check("the log tells what networks the unit has, without an address", 'network "the car\'s own": the car\'s own' in t and "no other" in t and not private(t), (private(t), t[-1500:]))
+    advance(300000); check("the car is asked three times at most", len(W.pan_asks) == 3, W.pan_asks)
+    W.tether = True; W.pan_up(); ok = until(lambda: together(1) == 2, 90000); check("tethering turned on: let go, told the other address, and Android Auto runs", ok and W.closed == 1 and W.listens == (W.pan_ip, 5288), (W.closed, W.listens))
+
+
+def story_165():
+    """the hotspot's address is typed in: that one is told, on the band as it is, and a phone that has none of Google's switches comes in"""
+    W.corrects = False; service(settings="wireless = 1\r\nhotspot_address = 00-10-02-1a-2b-40 ; mine\r\n"); advance(2000); W.comes(); ok = until(lambda: together(1) == 2, 60000)
+    check("at the first go, at 2.4 GHz, the band not touched", ok and W.bssids == [W.radio] and W.statuses == [0] and not W.band_sets and W.band == 0, (W.bssids, W.statuses, W.band_sets))
+    check("the network is one that is on only when needed", [f[5] for k, f in W.tells if k == 3] == [1], W.tells)
+    a = shared["together"] + 64; text = lambda o, n: bytes(uc.mem_read(a + o, n)).split(b"\0")[0]
+    check("a phone on the cable can be given it to keep", u32(a) == 1 and (text(8, 20), text(28, 36), text(64, 68)) == (b"00:10:02:1A:2B:01", W.name, W.key), (u32(a), text(8, 20)))
+    t = service_log(); check("the log says so, and has none of it", "with the address that was typed in" in t and not private(t), (private(t), t[-900:]))
+    check("neither of the two ways is taken for the one that works", not os.path.exists(os.path.join(DATA, "wireless.way")))
+    # a wrong one
+    w32(shared["together"] + 4, 0); W.radio = "00:10:02:1A:2B:77"; W.lets_go(); ok = until(lambda: "typed in: given up for this drive" in service_log(), 400000)
+    check("a wrong one: four times, then left alone", ok and W.statuses[1:] == [-11] * 4 and not W.band_sets, W.statuses)
+    k = W.accepted; open(os.path.join(DATA, "settings.txt"), "w", newline="").write("hotspot_address = 0010021A2B77\r\n"); advance(12000); W.comes(); ok = until(lambda: together(1) == 2, 100000)
+    check("corrected: it counts from then on, without waiting for the next drive", ok and W.bssids[-1] == W.radio, W.bssids[-2:])
+
+
+def story_166():
+    """the internet goes while the phone is at it: it is held until there is an address that works, and told the new one"""
+    service(); advance(2000); W.near(); advance(8000); check("the service is there", W.record); W.pan = False; advance(1500); W.looks_again = 0; W.comes_back = False; W.pan_takes = 1e8; W.comes(); advance(4000)
+    check("the phone is taken, the hotspot is on, and it is told nothing yet", W.linked and W.listens is None and W.record and W.state_sets == [2], (W.linked, W.listens)); advance(4000); check("the screen can say why", together(9) == 10, together(9))
+    W.pan_ip = "10.72.9.200"; W.pan = True; ok = until(lambda: together(1) == 2, 60000); check("there it is again, with another address: told, and all goes on", ok and W.listens == ("10.72.9.200", 5288), W.listens)
+    w32(shared["together"] + 4, 0); W.leaves(); W.stays = True; advance(20000); check("a record that cannot be taken back is kept", W.record and W.taken_back == 0 and "taken back: 13" in service_log(), service_log()[-500:])
+    W.stays = False; W.near(); W.pan = True; advance(12000); check("and never a second one beside it", W.record and len(W.shown_at) - W.taken_back == 1, (W.shown_at, W.taken_back))
+
+
+def story_167():
+    """a stick gives the car its internet; the library does not take the record in pieces; the unit's own way back to the guests is missing"""
+    W.stick, W.comes_from, W.pieces_work, W.manager = "192.168.8.100", 4, False, False; service(); advance(2000); W.comes(); ok = until(lambda: together(1) == 2, 60000)
+    check("it is always there, so the service waits until the car has had twenty seconds with the phone", 20000 <= W.shown_at[0] - W.near_at < 26000, (W.shown_at, W.near_at)); check("a stick is as good: its address is told, nothing of the car's is changed", ok and W.listens == ("192.168.8.100", 5288) and not W.from_sets and not W.pan_asks, (W.listens, W.from_sets))
+    check("the library's own way to a record is used instead", "the record in pieces: refused, 5" not in service_log() and "BTRF_AddServiceRecord" in called and len(W.shown_at) == 1, W.shown_at)
+    check("the way back is added, once, through the module", [r[:10] for r in W.routes] == [(0x37A8C0, 0xF0FFFFFF, 0, 0x012012C6, 6, 4, 3, 0, 0, 50)], W.routes)
+    w32(shared["together"] + 4, 0); W.comes_back = False; W.lets_go(); W.stick = ""; advance(30000); check("such a record is not taken back: what number it has is not known", W.record and "SDPDeleteRecord" not in called)
+
+
+def story_168():
+    """the phone is on a cable, or everything is turned off: nothing of the car's is changed for it"""
+    W.comes_from = 1; service(); advance(2000); W.view_starts(); w32(shared["together"] + 4, 1); W.near(); advance(200000)
+    check("on a cable: no internet is chosen, none asked for, the phone is not asked to look", not W.from_sets and not W.pan_asks and not W.nudged and together(9) == 0, (W.from_sets, W.pan_asks, W.nudged, together(9)))
+    open(os.path.join(DATA, "settings.txt"), "w", newline="").write("wireless = 0\r\n"); advance(12000); W.leaves(); w32(shared["together"] + 4, 0); advance(12000); W.comes_from = 3; W.comes(); advance(100000)
+    check("wireless = 0: nothing is shown or changed", W.pan and not W.record and not W.nudged and not W.from_sets, (W.record, W.nudged))
+
+
+def story_169():
+    """two drives with the unit asleep in between: the service is not left showing while the car connects to the phone anew"""
+    global clock_ahead
+    service(); advance(2000); W.comes(); check("the first drive", until(lambda: together(1) == 2, 60000)); advance(40000)
+    w32(shared["together"] + 4, 0); W.comes_back = False; W.lets_go(); W.on_car = 0; W.pan = False; clock_ahead += 7200; advance(600); check("awake again: taken back at once", not W.record and W.taken_back == 1, (W.record, W.taken_back))
+    W.comes(); check("the second drive", until(lambda: together(1) == 2, 60000) and len(W.shown_at) == 2 and not W.sooner, W.shown_at)
+
+
+def story_171():
+    """no address typed in, and neither of Google's switches: the hotspot goes on, the screen and the log say what is missing"""
+    W.comes_from = 1; W.corrects = False; W.may = 1; service(); advance(2000); check("said at the start", "its address is not typed in" in service_log(), service_log()); W.comes(); ok = until(lambda: together(9) == 9, 120000)
+    check("the hotspot goes on, and the phone does not find it", ok and W.mode == 2 and W.statuses[0] == -11, (W.statuses, W.mode))
+    open(os.path.join(DATA, "settings.txt"), "w", newline="").write("hotspot_address = 00:10:02:1A:2B:40\r\n"); ok = until(lambda: together(1) == 2, 200000)
+    check("typed in while the phone tries: it is told that one the next time, and Android Auto runs", ok and W.bssids[-1] == W.radio, W.bssids)
+
+
+def story_172():
+    """the car is turned off in the middle of it: the unit asks its services to leave, and starts them anew later"""
+    W.comes_from = 1; service(settings="hotspot_address = 00:10:02:1a:2b:40\r\n"); advance(2000); W.comes(); check("Android Auto runs", until(lambda: together(1) == 2, 120000)); t0 = now; W.comes_back = False
+    leave(); ok = until(lambda: W.ended, 3000); check("it is gone within a second, wholly: no thread of the library's keeps it", ok and now - t0 < 1000, now - t0)
+    check("the library is told that nobody waits here any more, and no note of the record stays", W.signed_off == [0x12, "service", 0x11] and not W.told_of and not os.path.exists(os.path.join(DATA, "wireless.rec")), (W.signed_off, W.told_of))
+    check("the phone is let go, the service taken back, the car has its Wi-Fi and its choice again", W.closed == 1 and not W.record and W.state_sets == [2, 1] and W.from_sets == [3, 1], (W.closed, W.record, W.state_sets, W.from_sets))
+    check("nothing is left that looks like a crash or like something to give back", not [f for f in ("wireless.try", "wireless.was") if os.path.exists(os.path.join(DATA, f))] and "asked to leave: 0" in service_log(), os.listdir(DATA))
+
+
+def story_173():
+    """the power went before anything was given back; on the next drive no phone comes. Then: asked to leave with no phone ever seen"""
+    os.makedirs(DATA, exist_ok=True); f = os.path.join(DATA, "wireless.was"); open(f, "w").write("11"); W.mode, W.comes_from = 2, 3
+    service(); advance(60000); check("a phone may still come: not yet", not W.state_sets and not W.from_sets); advance(70000)
+    check("after two minutes the car gets back what it had", W.state_sets == [1] and W.from_sets == [1] and not os.path.exists(f), (W.state_sets, W.from_sets))
+    leave(); ok = until(lambda: W.ended, 3000); check("it leaves as well, and touches nothing more", ok and W.state_sets == [1] and "BT_Startup" not in called and not os.path.exists(os.path.join(DATA, "wireless.try")), W.state_sets)
+
+
+def story_174():
+    """the hotspot goes for a moment when the car's internet is put to the phone here: that is not somebody turning it off"""
+    W.comes_from = 1; W.blinks = 3000; service(settings="hotspot_address = 00:10:02:1a:2b:40\r\n"); advance(2000); W.comes(); ok = until(lambda: together(1) == 2, 120000)
+    check("it comes back by itself, and Android Auto runs", ok and W.from_sets == [3] and "turned off by somebody else" not in service_log(), (W.from_sets, W.state_sets, service_log()[-900:]))
+    w32(shared["together"] + 4, 0); W.leaves(); advance(130000); check("all is given back", W.from_sets == [3, 1] and W.mode == 1, (W.from_sets, W.mode))
+    W.blinks = -1; k = len(W.state_sets); W.comes(); ok = until(lambda: together(1) == 2, 120000)
+    check("it does not come back by itself: it is turned on once more", ok and W.state_sets[k:] == [2, 2] and "turned off by somebody else" not in service_log(), (W.state_sets, service_log()[-900:]))
+    advance(30000); W.mode = 1; w32(shared["together"] + 4, 0); W.lets_go(); ok = until(lambda: "turned off by somebody else" in service_log(), 60000); check("half a minute later somebody does turn it off: respected", ok and W.state_sets[k:] == [2, 2], W.state_sets)
+
+
+def story_175():
+    """a program that crashed has left its service in the car's Bluetooth. LEFT: one start of its own, with that note"""
+    how = os.environ.get("LEFT", ""); os.makedirs(DATA, exist_ok=True); f = os.path.join(DATA, "wireless.rec")
+    if how:
+        began, entry, channel = json.loads(how); open(f, "wb").write(struct.pack("<3I", began, entry, channel)); W.left_behind = 0x10007; W.channel = 4
+    service(); advance(2000); W.comes(); ok = until(lambda: together(1) == 2, 60000)
+    if how: print("LEFT " + json.dumps([bool(ok), W.taken_away, struct.unpack("<3I", open(f, "rb").read())])); sys.stdout.flush(); os._exit(0)
+    b, e, c = struct.unpack("<3I", open(f, "rb").read()); check("the number of the record is kept while it is shown", ok and (e, c) == (0x10001, 3), (b, e, c))
+
+    def start(*note):
+        p = subprocess.run([sys.executable, os.path.abspath(__file__), "175"], env=dict(os.environ, CPU=CPU, LEFT=json.dumps(note), PLACE="left%d" % hash(note)), capture_output=True, text=True, errors="replace")
+        x = [l for l in p.stdout.splitlines() if l.startswith("LEFT ")]; assert x, p.stdout[-1500:] + p.stderr[-1500:]
+        return json.loads(x[0][5:])
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(4) as pool: same, other, anew, far = pool.map(lambda n: start(*n), [(b, 0x10007, 3), (b + 600, 0x10007, 3), (b, 0x10007, 4), (b - 600, 0x10007, 3)])
+    check("the next start of the same run takes it away, once, before its own is there", same[0] and same[1] == [0x10007] and same[2][1:] == [0x10001, 4], same)
+    check("the unit has started anew since: that number is left alone, whichever way the clock went", other[0] and far[0] and not other[1] and not far[1], (other, far))
+    check("the library has begun anew: left alone", anew[0] and not anew[1], anew)
+    w32(shared["together"] + 4, 0); W.leaves(); advance(20000); check("taken back in order: no note stays", not W.record and not os.path.exists(f))
+
+
+def force(): w32(shared["together"] + 12, together(3) + 1)
+
+
+def story_176():
+    """the button "Force Wi-Fi": no phone there, one that does not ask, one that was given up, one on the cable, and one that never comes"""
+    W.comes_from = 1; W.looks_again = 0; service(settings="hotspot_address = 00:10:02:1a:2b:40\r\n"); W.view_starts(); advance(3000); force(); advance(6000)
+    check("no phone in the car's Bluetooth: said, and nothing of the car's is changed", together(9) == 12 and not W.state_sets and not W.from_sets and not W.record, (together(9), W.state_sets, W.record))
+    W.near(); t0 = now; advance(8000); check("one comes: the hotspot goes on and its internet is chosen though it has not asked", W.state_sets == [2] and W.from_sets == [3] and not W.accepted and together(9) == 11, (W.state_sets, W.from_sets, together(9)))
+    check("the car has the first seconds with it for itself", not W.nudged, W.nudged); ok = until(lambda: together(1) == 2, 60000)
+    check("it is asked to look, earlier than by itself, and Android Auto runs", ok and 15000 <= W.nudged[0] - t0 < 24000 and W.statuses == [0], (W.nudged, t0, W.statuses, service_log()[-900:]))
+    k = len(W.state_sets); force(); advance(3000); check("while it runs the button does nothing", together(1) == 2 and W.closed == 0 and "not done, Android Auto runs" in service_log() and len(W.state_sets) == k, (together(1), W.closed, W.state_sets, k))
+    # an attempt that nobody answers
+    w32(shared["together"] + 4, 0); W.comes_back = False; W.lets_go(); advance(130000); check("over: all is given back", W.state_sets == [2, 1] and W.from_sets == [3, 1], (W.state_sets, W.from_sets))
+    W.deaf = True; n = len([x for x in W.nudged if x != "closed"]); force(); advance(5000); force(); advance(5000); force(); advance(20000)
+    check("three taps in ten seconds: the phone is asked once in twenty", len([x for x in W.nudged if x != "closed"]) - n <= 2 and W.mode == 2, W.nudged)
+    advance(75000); check("it does not ask: said", together(9) == 8, together(9)); advance(40000)
+    check("two minutes later the car has its Wi-Fi and its choice again", W.mode == 1 and W.comes_from == 1, (W.mode, W.comes_from))
+    # given up on this drive
+    W.deaf = False; good, W.radio = W.radio, "00:10:02:1A:2B:77"; W.comes_back = True; W.looks_again = 6000; W.comes(); ok = until(lambda: "typed in: given up for this drive" in service_log(), 400000); W.radio = good
+    advance(6000); W.comes_back = False; k = W.accepted; W.comes(); advance(3000); check("given up: it is sent away", ok and W.accepted == k)
+    force(); W.comes_back = True; ok = until(lambda: together(1) == 2, 90000); check("the button: tried again at once, and it runs", ok, service_log()[-900:])
+    # on the cable
+    W.comes_back = False; w32(shared["together"] + 4, 1); W.lets_go(); advance(125000); k = len(W.state_sets); force(); advance(5000)
+    check("a phone on the cable goes first", "not done, a phone is on the cable" in service_log() and len(W.state_sets) == k and together(9) != 11, (W.state_sets, k, together(9)))
+    check("nothing private in the log", not private(service_log()), private(service_log()))
+
+
+def by_app():
+    """the app starts the service, as the unit has not: without arguments"""
+    global gui
+    os.makedirs(DATA, exist_ok=True); Usb.view = True; W.view_opens = True; W.view_starts = staticmethod(lambda: None); W.arrives = staticmethod(lambda: None)
+    gui = Thread(base + entry, (1, 0, 0), "GUI"); all_threads.append(gui)
+    check("it does not wait for a word of the unit", run(gui) == "Sleep"); threads.append(gui)
+
+
+def story_177():
+    """a service that the app has started does its work, ends with the app, and gives way to one of the unit's"""
+    by_app(); advance(3000); t = service_log(); check("it says who has started it", "the app has started it" in t and " 0 arguments" in t, t)
+    W.comes(); ok = until(lambda: W.record, 60000); check("a phone in the car's Bluetooth is shown the service, as ever", ok, service_log()[-600:])
+    check("it stays while the app is there", gui in threads); Usb.view = False; t0 = now
+    ok = until(lambda: "asked to leave: 0" in service_log(), 10000); check("the app has gone: so has it, in three seconds, so that no file is in use at an update", ok and now - t0 < 3000, (now - t0, service_log()[-600:]))
+    check("signed off, and no mark of a bad end is left", "signed off" in service_log() and not os.path.exists(os.path.join(DATA, "wireless.try")), os.listdir(DATA))
+
+
+def story_178():
+    """there is one only: a second one of the app's leaves at once, the unit's waits until the app's has gone"""
+    global gui
+    Usb.service_runs = staticmethod(lambda: True); os.makedirs(DATA, exist_ok=True)
+    gui = Thread(base + entry, (1, 0, 0), "GUI"); all_threads.append(gui); check("the app's leaves at once, and writes nothing", run(gui) == "ended" and not os.path.exists(os.path.join(DATA, "logs", "view-service.log")))
+    check("and does not disturb the one that is there", not events[Usb.events["AAProdigy_yield"]]); until_ = now + 1500; Usb.service_runs = staticmethod(lambda: now < until_)
+    cmd = alloc(256); wput(cmd, '0x000000da 0x00000005 "" "" 0:3:1:0:0x0a:2'); gui = Thread(base + entry, (1, 0, cmd), "GUI"); all_threads.append(gui); run(gui); threads.append(gui)
+    advance(500); check("the unit's tells the app's to go", events[Usb.events["AAProdigy_yield"]] and "yield" in "".join(Usb.events)); advance(3000)
+    check("and starts when it has gone", "has started, 5 arguments" in service_log() and gui.wake == NEVER and not events[Usb.events["AAProdigy_yield"]], service_log())
+
+
+def story_179():
+    """the app's side: the unit has not started the service. It gets its time, then the app does it; what the page says; the button before it runs; one that never comes up"""
+    global now
+    os.makedirs(os.path.dirname(real(APP + "x")), exist_ok=True); open(real(APP + "AAProdigyWireless.exe"), "w").close(); now = 64000.0; W.absent = True
+    start(); place(4); advance(5000); check("the page says that it is being started, and the unit gets its time", props.get("air") == 2 and not Usb.spawned, (props.get("air"), Usb.spawned))
+    until(lambda: Usb.spawned, 60000); check("then the app starts it, without arguments", len(Usb.spawned) == 1 and Usb.spawned[0][:2] == (APP + "AAProdigyWireless.exe", 0) and 100000 <= Usb.spawned[0][2] < 110000, Usb.spawned)
+    emit("command(int,int)", 34, 0); advance(3000); check("the button before it runs: that is said", "being started first" in props["detail"], props["detail"])
+    a = shared["together"] = alloc(256); W.absent = False; alive = [0]; beats = [True]
+    def beat():
+        if beats[0] and now - alive[0] > 250: alive[0] = now; w32(a + 32, u32(a + 32) + 1)
+    every.append(beat); advance(6000); check("it runs: the page knows, and it is told of the button once", props["air"] == 1 and props["byItself"] == 1 and u32(a + 12) == 1 and len(Usb.spawned) == 1, (props["air"], props["byItself"], u32(a + 12)))
+    advance(60000); check("nothing more is started while it runs", len(Usb.spawned) == 1 and u32(a + 12) == 1); beats[0] = False; Usb.spawns = False
+    ok = until(lambda: props["air"] == 3, 60000); check("it has gone, and cannot be started: that is said", ok and len(Usb.spawned) == 2, (props["air"], Usb.spawned)); advance(400000)
+    check("three times in all, then no more", len(Usb.spawned) == 3, Usb.spawned); check("the line says what helps", "does not start" in props["detail"], props["detail"])
+    Usb.spawns = True; emit("command(int,int)", 34, 0); advance(4000); check("the button dares it once more", len(Usb.spawned) == 4 and props["air"] == 2, (Usb.spawned, props["air"]))
+    advance(40000); check("one that does not come up is told from one that runs", props["air"] == 3 and "has not come up" in the_log(), props["air"])
+    every.remove(beat); p = new_phone(); plug(p); check("a cable works as ever", until(lambda: Usb.connected) and session(p), p.stage)
+
+
+def story_170():
+    """the app's side of the hotspot's address: typed in on the page, kept, and given to a phone on the cable, which then knows this car"""
+    advance(0); a = shared["together"] = alloc(256); w32(a + 32, 1); alive = [0]
+    def beat():
+        if now - alive[0] > 250: alive[0] = now; w32(a + 32, u32(a + 32) + 1)
+    every.append(beat); uc.mem_write(a + 72, b"00:10:02:1A:2B:01"); uc.mem_write(a + 92, W.name); uc.mem_write(a + 128, W.key); w32(a + 64, 1)
+    start(); place(4); advance(4000); f = os.path.join(DATA, "settings.txt")
+    p = new_phone(); plug(p); check("no address typed in: nothing is offered", session(p) and 14 not in p.services and 8 not in p.services, sorted(p.services)); unplug(); advance(3000)
+    emit("command(int,int)", 32, 0x001002); emit("command(int,int)", 33, 0x1A2B40); advance(500)
+    check("typed in: shown, and kept", props["hotspot"] == "00:10:02:1A:2B:40" and "hotspot_address = 00:10:02:1A:2B:40" in open(f).read(), props["hotspot"]); advance(1000); check("the page says that it connects by itself now", "by itself once the car has it in Bluetooth" in props["detail"], props["detail"])
+    p = new_phone(); plug(p); ok = session(p); advance(500)
+    check("the phone on the cable is told the hotspot's address and the car's", ok and p.services[14] == (14, [(1, b"00:10:02:1A:2B:40")]) and p.services[8][1][0] == (1, b"00:10:02:1A:2B:01"), (p.services.get(14), p.services.get(8)))
+    want = [(1, W.key), (2, 5), (3, W.name), (4, 6), (5, 1)]; got = lambda: [m for c, _, i, m in p.got if (c, i) == (14, 0x8002)]
+    check("and gets its name and password as it opens that channel", got() == [want], got()); p.message(14, 0x8001, b""); advance(500); check("and once more when it asks", got() == [want] * 2, got())
+    [(video(p, i), advance(33)) for i in range(1, 40)]; check("pictures run as ever", p.acks.get(1, 0) > 35, p.acks)
+    t = the_log(); check("none of it is in the log", not [x for x in (W.name.decode(), W.key.decode(), W.radio, W.radio.lower(), "00:10:02", "0010021a") if x in t], t[-600:])
+    unplug(); advance(3000); emit("command(int,int)", 32, 0x01FFFF); emit("command(int,int)", 33, 5); advance(300); check("an address of many is none", props["hotspot"] == "" and "hotspot_address" not in open(f).read(), props["hotspot"])
+    emit("command(int,int)", 32, 0x001002); emit("command(int,int)", 33, 0x1A2B40); w32(a + 64, 0); p = new_phone(); plug(p); check("the service does not know the rest yet: nothing is offered", session(p) and 14 not in p.services); unplug(); advance(3000)
+    emit("command(int,int)", 32, 0); emit("command(int,int)", 33, 0); advance(300); check("taken away again", props["hotspot"] == "" and "hotspot_address" not in open(f).read())
+    every.remove(beat)
+
 
 
 try:

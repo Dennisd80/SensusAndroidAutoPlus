@@ -353,6 +353,7 @@ void session_open(int wireless)
   plain_why = 0; got_to = 0; far_at = GetTickCount() - 1000;
   sound_way(wireless);
   put(c.bluetooth, sizeof c.bluetooth, g_set.bluetooth);
+  if (!wireless) net_hotspot(&c);
   put(c.name, sizeof c.name, "Android Auto+");
   put(c.version, sizeof c.version, APP_VERSION);
   random_bytes(c.seed, 32);

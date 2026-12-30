@@ -1,7 +1,8 @@
 /* settings.c - data\settings.txt: lines "name = value". The same file on a USB stick, in the folder AAProdigy, is taken over. */
 #include "unit.h"
+#include "join.h"
 
-settings g_set = { 720, 30, 100, 1, 0, 0, 4, 0, 1, 1, 0, 748, 856, 1, 2, 0, 240, 1, "", "", 0, 1, 1, 0, 0, 0, 0, 1, 20, 140, 0, 0, 0, 1, -1, -1, -1, 0, 0, 175, 0, 0, 3, 0, 0, 0, 0, 0, 0 };
+settings g_set = { 720, 30, 100, 1, 0, 0, 4, 0, 1, 1, 0, 748, 856, 1, 2, 0, 240, 1, "", "", 0, 1, 1, 0, 0, 0, 0, 1, 20, 140, 0, 0, 0, 1, -1, -1, -1, 0, 0, 175, 0, 0, 3, 0, 0, 0, 0, 0, "", 0 };
 static const struct { const char *name; int *at, from, to; } all[] = {
   { "map_song", &g_set.map_song, 0, 1 }, { "song_alone", &g_set.song_alone, 0, 1 }, { "car_position", &g_set.car_position, 0, 1 }, { "hud_guidance", &g_set.hud_guidance, 0, 1 }, { "live_map_touch", &g_set.live_touch, 0, 1 },
   { "resolution", &g_set.resolution, 480, 1080 }, { "fps", &g_set.fps, 30, 60 }, { "size", &g_set.size, 60, 180 }, { "microphone", &g_set.mic, 0, 1 },
@@ -43,6 +44,11 @@ int settings_text(const char *t, u32 n)
     if (!b) continue;
     if (str_eq(name, "bluetooth_address") && b < 20) { memcpy(g_set.bluetooth, value, (size_t)b + 1); known++; continue; }
     if (str_eq(name, "phone_address") && b < 20) { memcpy(g_set.phone_address, value, (size_t)b + 1); known++; continue; }
+    if (str_eq(name, "hotspot_address")) {
+      u8 mac[6];
+      if (mac_read(mac, value, (u32)b)) { mac_text(g_set.hotspot, mac); known++; } else LOGE("[settings] hotspot_address is not an address: twelve digits, 0 to 9 and A to F");
+      continue;
+    }
     for (k = 0; k < COUNT; k++) if (str_eq(name, all[k].name)) {
       int v = str_int(value, -1);
       if (v >= all[k].from && v <= all[k].to) { *all[k].at = v; known++; } else LOGE("[settings] %s = %s is not possible (%d to %d)", name, value, all[k].from, all[k].to);
@@ -102,6 +108,7 @@ void settings_save(void)
   for (int k = 0; k < COUNT; k++) o += fmt(t + o, (int)sizeof t - o, "%s = %d\r\n", all[k].name, *all[k].at);
   if (g_set.bluetooth[0]) o += fmt(t + o, (int)sizeof t - o, "bluetooth_address = %s\r\n", g_set.bluetooth);
   if (g_set.phone_address[0]) o += fmt(t + o, (int)sizeof t - o, "phone_address = %s\r\n", g_set.phone_address);
+  if (g_set.hotspot[0]) o += fmt(t + o, (int)sizeof t - o, "hotspot_address = %s\r\n", g_set.hotspot);
   if (o < 0) o = 0;
   if (o > (int)sizeof t) o = (int)sizeof t;
   path_of(w);

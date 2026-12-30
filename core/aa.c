@@ -8,8 +8,8 @@
 #include "tls.h"
 
 enum { F_FIRST = 1, F_LAST = 2, F_CONTROL = 4, F_CRYPT = 8 };
-enum { CH_CONTROL, CH_VIDEO, CH_INPUT, CH_SENSOR, CH_MEDIA, CH_GUIDANCE, CH_SPEECH, CH_MIC, CH_BLUETOOTH, CH_NAVIGATION, CH_PLAYBACK, CH_MAP, CH_MAP_INPUT, CHANNELS };
-static const char *const channel_name[CHANNELS] = { "control", "video", "input", "sensors", "media sound", "guidance sound", "speech sound", "microphone", "bluetooth", "navigation", "playback", "map", "map input" };
+enum { CH_CONTROL, CH_VIDEO, CH_INPUT, CH_SENSOR, CH_MEDIA, CH_GUIDANCE, CH_SPEECH, CH_MIC, CH_BLUETOOTH, CH_NAVIGATION, CH_PLAYBACK, CH_MAP, CH_MAP_INPUT, CH_NONE, CH_WIFI, CHANNELS };
+static const char *const channel_name[CHANNELS] = { "control", "video", "input", "sensors", "media sound", "guidance sound", "speech sound", "microphone", "bluetooth", "navigation", "playback", "map", "map input", "?", "hotspot" };
 static int streams(int ch) { return ch == CH_VIDEO || ch == CH_MAP || (ch >= CH_MEDIA && ch <= CH_MIC); }
 
 /* channel 0, and any channel when the frame says "control" */
@@ -19,6 +19,7 @@ enum { M_VERSION = 1, M_VERSION_ANSWER, M_TLS, M_AUTH, M_DISCOVER, M_SERVICES, M
 enum { S_DATA = 0, S_CONFIG_DATA = 1, S_SETUP = 0x8000, S_START, S_STOP, S_CONFIG, S_ACK, S_MIC_ASK, S_MIC_ANSWER, S_VIDEO_ASK, S_VIDEO_FOCUS, S_LAYOUT, S_LAYOUT_PHONE, S_THEME = 0x8011, S_THEME_ANSWER };
 enum { I_REPORT = 0x8001, I_BIND, I_BOUND };
 enum { X_ASK = 0x8001, X_ANSWER, X_BATCH };            /* sensors */
+enum { W_ASK = 0x8001, W_HOTSPOT };                    /* the hotspot */
 enum { SENSOR_LOCATION = 1, SENSOR_NIGHT = 10, SENSOR_DRIVING = 13 };
 enum { PLAIN = 1, AAC_ADTS = 4 };                      /* codings of sound */
 
@@ -31,6 +32,7 @@ static const char *message_name(int ch, int control, int id)
   if (ch == CH_CONTROL || control) return id < (int)(sizeof c / sizeof *c) ? c[id] : id == 0xFF ? "UNEXPECTED MESSAGE" : id == 0xFFFF ? "FRAMING ERROR" : "?";
   if (streams(ch)) return id == 0 ? "data" : id == 1 ? "codec settings" : id >= 0x8000 && id < 0x800B ? m[id - 0x8000] : id == S_THEME ? "theme" : id == S_THEME_ANSWER ? "theme answer" : "?";
   if (ch == CH_INPUT || ch == CH_MAP_INPUT) return id == I_REPORT ? "input" : id == I_BIND ? "keys wanted" : id == I_BOUND ? "keys" : "?";
+  if (ch == CH_WIFI) return id == W_ASK ? "hotspot wanted" : id == W_HOTSPOT ? "hotspot" : "?";
   if (ch == CH_SENSOR) return id == X_ASK ? "sensor wanted" : id == X_ANSWER ? "sensor answer" : id == X_BATCH ? "sensor values" : "?";
   return "";
 }
@@ -273,6 +275,18 @@ static void more_of_it(pbw *v, int margin_w, int margin_h, int edge_x, int edge_
 
 static int theme(aa *s) { return (s->conf.ui_theme == 1 || s->conf.ui_theme == 2) && s->conf.protocol >= 43 ? s->night ? 2 : 1 : 0; }
 static int themed(aa *s) { return s->conf.ui_theme && s->conf.protocol >= 43; }      /* a theme is named to the phone at all; with ui_theme 3 it is 0, "automatic" */      /* what the phone is to draw its own bars and menus in; the map goes by the night sensor */
+static int hands_over(const aa_config *c) { return c->bluetooth[0] && c->wifi_address[0] && c->wifi_name[0] && c->wifi_key[0]; }
+static void send_hotspot(aa *s)                        /* asked for or not: a phone may only keep what it is given */
+{
+  const aa_config *c = &s->conf;
+  u8 b[160]; pbw w;
+  pb_init(&w, b, sizeof b);
+  pb_str(&w, 1, c->wifi_key); pb_int(&w, 2, 5); pb_str(&w, 3, c->wifi_name);     /* 5: WPA2, personal. Over Bluetooth the same is 8, see join.c */
+  if (c->wifi_channel) pb_int(&w, 4, c->wifi_channel);
+  pb_int(&w, 5, 1);                                    /* on only while a phone needs it */
+  send_pb(s, CH_WIFI, W_HOTSPOT, &w);
+  memset(b, 0, sizeof b);
+}
 static void send_services(aa *s)
 {
   static u8 all_b[2048];
@@ -361,6 +375,7 @@ static void send_services(aa *s)
     pb_packed(&w, 2, ways, 2);
     add_service(&all, CH_BLUETOOTH, 6, &w);
   }
+  if (hands_over(c)) { pb_init(&w, b, sizeof b); pb_str(&w, 1, c->wifi_address); add_service(&all, CH_WIFI, 14, &w); }
   pb_init(&w, b, sizeof b);
   pb_int(&w, 1, 1000);
   if (c->turn_pictures) {                              /* turns with the navigation app's own picture: 256x256, as other head units ask for it */
@@ -462,6 +477,7 @@ static void on_control(aa *s, int ch, int id, const u8 *p, u32 n)
     if (service != ch) say(s, AA_ERROR, "[aa] channel %d opened for service %d", ch, service);
     if (known) { s->ch[ch].open = 1; say(s, AA_INFO, "[aa] channel open: %s", channel_name[ch]); }
     if (known) send_int(s, ch, F_CONTROL | F_CRYPT, M_OPENED, 1, 0);
+    if (ch == CH_WIFI && hands_over(&s->conf)) { say(s, AA_INFO, "[aa] the phone takes the car's hotspot, for the next time without a cable"); send_hotspot(s); }
     return;
   }
   case M_CLOSE: if (ch > 0 && ch < CHANNELS) { s->ch[ch].open = 0; say(s, AA_INFO, "[aa] channel closed: %s", channel_name[ch]); } return;
@@ -842,6 +858,7 @@ static void on_message(aa *s, int ch, int control, const u8 *p, u32 n)
   else if (ch == CH_BLUETOOTH) on_bluetooth(s, id, p, n);
   else if (ch == CH_NAVIGATION) on_navigation(s, id, p, n);
   else if (ch == CH_PLAYBACK) on_playback(s, id, p, n);
+  else if (ch == CH_WIFI && id == W_ASK && hands_over(&s->conf)) send_hotspot(s);
 }
 
 /* ---- coming in ---- */

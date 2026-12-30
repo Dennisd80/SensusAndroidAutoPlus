@@ -55,7 +55,7 @@ class Host(C.Structure):
 
 class Config(C.Structure):
     _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w map_pic_w map_pic_h map_beside map_ahead map_theme map_edge_x map_edge_top map_edge_y map_touch silence aac sound_ahead location turn_pictures touch_micros ui_theme".split()] + \
-               [("bluetooth", C.c_char * 20), ("protocol", C.c_int), ("name", C.c_char * 40), ("version", C.c_char * 24), ("seed", C.c_ubyte * 32)]
+               [("bluetooth", C.c_char * 20), ("protocol", C.c_int), ("name", C.c_char * 40), ("version", C.c_char * 24), ("seed", C.c_ubyte * 32), ("wifi_address", C.c_char * 20), ("wifi_name", C.c_char * 36), ("wifi_key", C.c_char * 68), ("wifi_channel", C.c_int)]
 
 
 class Point(C.Structure):
@@ -371,8 +371,8 @@ def main():
     check("and its cover, or that it has none", u.covers == [art, b""], [len(x) for x in u.covers])
     private = ["Secret", "Main Street", "High Street", "Ring Road", "Pixel", "Home", "test phone"]
     check("nothing private is in the log", not [x for x in u.lines if any(w in x for w in private)], [x for x in u.lines if any(w in x for w in private)][:3])
-    p.message(14, 0x8001, b"\x08\x01"); p.message(9, 0x8006, rnd.randbytes(50)); p.message(0, 0x77, rnd.randbytes(9)); talk(u, p)
-    check("what is not known is only written down", u.stage == RUNNING and any("channel 14" in x for x in u.lines))
+    p.message(15, 0x8001, b"\x08\x01"); p.message(9, 0x8006, rnd.randbytes(50)); p.message(0, 0x77, rnd.randbytes(9)); talk(u, p)
+    check("what is not known is only written down", u.stage == RUNNING and any("channel 15" in x for x in u.lines))
     talk(u, p, ms=30000); check("it goes on for half a minute, with pings", u.stage == RUNNING and sum(1 for c, _, i, m in p.got if (c, i) == (0, 11)) >= 14)
 
     # ---- more waiting than fits, then all of it in order ----
@@ -448,6 +448,12 @@ def main():
     p.open_all(); p.message(4, 0x8000, pb((1, 4))); p.message(4, 0x8001, pb((1, 6))); u.aac, u.audio[0] = b"", b""; p.message(4, 1, b"\x11\x90"); p.data(4, 7, b"part one, "); p.data(4, 8, b"part two"); p.data(5, 8, b"\1\0"); talk(u, p)
     check("it comes as it is, more of it ahead, and every piece is answered, its settings too", (u.aac, u.audio[0], p.last(4, 0x8003)[1], p.acks[4], p.last(4, 0x8004)[0]) == (b"part one, part two", b"", (2, 16), 3, (1, 6)), (u.aac, u.audio[0], p.last(4, 0x8003), p.acks))
     p.message(4, 0x8000, pb((1, 1))); u.aac = b""; p.data(4, 9, b"\1\2\3\4"); talk(u, p); check("a phone that sends samples all the same is heard as well", (u.aac, u.audio[0]) == (b"", b"\1\2\3\4"), (u.aac, u.audio[0]))
+    all_of_it = dict(bluetooth=b"00:11:22:33:44:55", wifi_address=b"00:10:02:1A:2B:40", wifi_name=b"Our car", wifi_key=b"a good password", wifi_channel=6)
+    p = told(**all_of_it); check("the car's hotspot is offered to a phone on the cable, with its address", p.services[14] == (14, [(1, b"00:10:02:1A:2B:40")]) and p.services[8][1][0] == (1, b"00:11:22:33:44:55"), p.services.get(14))
+    p.open_all(); talk(u, p); check("it is told the rest as it opens the channel", p.last(14, 0x8002) == [(1, b"a good password"), (2, 5), (3, b"Our car"), (4, 6), (5, 1)], p.last(14, 0x8002))
+    k = len(p.got); p.message(14, 0x8001, b""); p.message(14, 0x7777, b"\x08\1"); talk(u, p); check("and when it asks; anything else there is let be", [i for c, _, i, m in p.got[k:] if c == 14] == [0x8002], p.got[k:])
+    for left in all_of_it:
+        if left != "wifi_channel": check("not offered without " + left, 14 not in told(**{a: b for a, b in all_of_it.items() if a != left}).services)
     check("and without it, all is as before", told(bluetooth=b"00:11:22:33:44:55", hide_clock=1).told == before)
     p = told(location=1); check("the car's position is offered when the unit has one", [unpb(s) for f, s in p.services[3][1]] == [[(1, 13)], [(1, 10)], [(1, 1)]], p.services[3])
     p.open_all(); talk(u, p); where = lambda: [unpb(one(m, 1)) for c, _, i, m in p.got if (c, i) == (3, 0x8003) and one(m, 1) is not None]

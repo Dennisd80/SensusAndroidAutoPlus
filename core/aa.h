@@ -84,6 +84,10 @@ typedef struct {
   int protocol;                                        /* 1 to 7: version 1.x is asked for; from 10 on both numbers, 43 is 4.3. From there on the phone leaves its card with the next turn out of the map */
   char name[40], version[24];
   u8 seed[32];                                         /* random */
+  /* The car's hotspot, for a phone on the cable to keep: it then knows this car as one it can come to without one. Offered with all of the address (as
+   * text, capitals and colons), the name and the password, and `bluetooth`; else "" */
+  char wifi_address[20], wifi_name[36], wifi_key[68];
+  int wifi_channel;                                    /* 0: not said */
 } aa_config;
 
 #define AA_MAP_W 800

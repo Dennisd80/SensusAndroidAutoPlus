@@ -294,8 +294,8 @@ static int play_on(int music)
     }
     wishes();
     if (music) {
-      if (!sound_ours || !music_wanted) break;         /* first: asking again would take the sound back from whoever has just got it */
-      if (GetTickCount() - asked > 1000) { ask(resources); asked = GetTickCount(); }
+      if (!sound_ours || !music_wanted) break;         /* the radio has been chosen, or the phone is done */
+      if (GetTickCount() - asked > 1000) { ask(resources); asked = GetTickCount(); }      /* takes nothing from anybody: the car's library only tells what it knows, by call4 */
       if (!sound_ours) break;
     } else {
       if (sound_ours || !info_ours) break;

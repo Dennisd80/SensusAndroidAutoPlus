@@ -311,6 +311,35 @@ full[:] = [1]; put(projecting=0, **SMALL)
 commands.clear(); tap(8 + 748 - 28 - 210, 499 + 397 - 16 - 55); check("its previous button does not", commands == [(10, 88)] and full == [1], (commands, full))
 put(songTitle=""); shot("9-home-turn"); put(guiding=0, songTitle="A song"); shot("9-home-song"); put(songTitle=""); shot("9-home-live")
 put(stage=0, projecting=0, connected=0, phone="", head="Connect your phone", detail="Plug it in (if it is, take it out and put it in again), or put the car on the phone's Wi-Fi hotspot."); shot("9-home-waiting")
+def says(part, item=None):
+    """the text on the page with this in it"""
+    for c in (item or root).childItems():
+        if not c.isVisible(): continue
+        if part in str(c.property("text") or ""): return c
+        r = says(part, c)
+        if r: return r
+
+
+def fits(c): p = c.mapToScene(QPointF(0, c.property("contentHeight"))).y(); return p <= c.parentItem().mapToScene(QPointF(0, c.parentItem().height())).y()
+put(**FULL); shot("9-home-by-hand"); c = says("join the car to the phone's hotspot"); check("without a cable: what to do by hand", c and fits(c) and not says("pair the phone"))
+put(byItself=1, detail="It connects by itself once the car has it in Bluetooth and gets its internet from it. Or plug it in and unlock it."); shot("9-home-by-itself"); c = says("pair the phone with the car's Bluetooth")
+commands.clear(); _f = find("Force Wi-Fi"); _f and tap(*_f); check("the button that has it tried now", _f and commands == [(34, 0)], (_f, commands)); put(connected=1); check("not while one is connected", not find("Force Wi-Fi")); put(connected=0); put(byItself=0); check("nor in a package without the service", not find("Force Wi-Fi"))
+put(air=2, hotspot=""); c = says("It is being started"); check("the service does not run yet: said, and the button is there", c and fits(c) and find("Force Wi-Fi")); shot("9-home-air-starts"); put(leaf=1, side=0); view.grabWindow(); check("and so is the address", find("Hotspot address")); put(leaf=0)
+put(air=3); c = says("install it again"); check("it does not start: what helps is said in full", c and fits(c) and find("Force Wi-Fi")); shot("9-home-air-fails"); put(air=0, byItself=1)
+put(detail="Trying without a cable: the car's hotspot goes on, and the phone is asked over Bluetooth. This takes up to a minute and a half."); c2 = says("This takes up to a minute and a half"); check("what is being tried is said in full", c2 and not c2.property("truncated") and c2.property("lineCount") <= 3); shot("9-home-forced"); c = says("pair the phone with the car's Bluetooth")
+check("with the service only the pairing is asked for", c and fits(c) and not says("Start head unit server"))
+put(detail="Without a cable this phone does not find the car's hotspot: it wants the hotspot's address, which the car does not tell. With a cable it works."); c = says("which the car does not tell"); check("what the phone lacks is said in full", c and c.property("lineCount") <= 3 and not c.property("truncated"), c and c.property("lineCount")); shot("9-home-not-found")
+put(detail="Without a cable the car needs the phone's internet: turn on Bluetooth tethering on the phone, and choose Bluetooth for the car's internet."); c = says("choose Bluetooth for the car's internet"); check("what the car lacks is said in full", c and not c.property("truncated") and c.property("lineCount") <= 3, c and c.property("lineCount")); shot("9-home-no-source")
+put(byItself=1, hotspot="", leaf=1, side=0); view.grabWindow(); check("the settings fit with the hotspot's address too", rows_of("settings") <= 56 + 856 - 100 and find("Full screen") and find("Hotspot address"), rows_of("settings")); shot("9-settings-address")
+_a = root.findChild(QObject, "addressKeys"); _p = root.findChild(QObject, "hotspotAddress").mapToScene(QPointF(150, 40)); commands.clear(); tap(int(_p.x()), int(_p.y())); check("a tap opens its keys", _a.isVisible() and _a.property("typed") == "")
+for _c in "00100Z21A2B4": _c != "Z" and tap(*find(_c, _a))
+_shown = root.findChild(QObject, "addressTyped"); check("the digits come in pairs", _shown.property("text") == "00:10:02:1A:2B:4\u2013", _shown.property("text")); tap(*find("Save", _a)); check("eleven are not enough", _a.isVisible() and not commands)
+tap(*find("Delete", _a)); tap(*find("4", _a)); tap(*find("0", _a)); tap(*find("F", _a)); shot("9-address-keys"); tap(*find("Save", _a)); check("saved in two halves", not _a.isVisible() and commands == [(32, 0x001002), (33, 0x1A2B40)], commands)
+put(hotspot="00:10:02:1A:2B:40"); shot("9-settings-address-there"); tap(int(_p.x()), int(_p.y())); check("what is there is shown again", _a.property("typed") == "0010021A2B40"); commands.clear(); tap(*find("Remove address", _a)); check("and can be taken away", commands == [(32, 0), (33, 0)] and not _a.isVisible(), commands)
+put(hotspot=""); tap(int(_p.x()), int(_p.y()))
+for _c in "01AAAAAAAAAA": tap(*find(_c, _a))
+commands.clear(); tap(*find("Save", _a)); check("an address of many cannot be saved", _a.isVisible() and not commands); tap(*find("Cancel", _a)); put(leaf=0)
+put(byItself=0, **SMALL)
 put(identity=3); shot("9-home-no-certificate")
 rescue = QQuickView(); rescue.setResizeMode(QQuickView.SizeRootObjectToView); rescue.resize(768, 1024)
 rescue.setSource(QUrl.fromLocalFile(os.path.join(HERE, "qml", "Rescue.qml")))

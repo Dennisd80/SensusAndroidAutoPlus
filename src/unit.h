@@ -79,6 +79,7 @@ typedef struct {
   int song_alone;                                      /* 1: with map_song, the song is there without the map. The phone goes on drawing its map, and strip.c paints it over: so the way to the display is the same */
   int hud_guidance;                                    /* 1: the next turn on the head-up display and in the driver display's own place for it (hud.c), in a car that has a head-up display. Off as it comes */
   int car_position;                                    /* 1: the phone is offered the position from the car's own GPS (an IHU 3.2). 0, as it comes: the phone uses its own */
+  char hotspot[20];                                    /* the address of the car's hotspot (its BSSID), typed in once; "": not known, see docs/WIRELESS.md */
   int live_touch;                                      /* 1: a test. The phone is told that the driver display takes fingers, and Map zoom on the settings page sends a pinch. settings.txt only */
 } settings;
 extern settings g_set;
@@ -97,12 +98,23 @@ int usb_phone(void);                                   /* the phone on the cable
 
 /* ---- net.c: the same without a cable; firewall.c, permit.cpp: the leave for it ---- */
 int firewall_permit(int port);
+int firewall_rule(int incoming, int protocol, int port);
+void firewall_service(void);                           /* the service: its rules are beside the app's */
 int permit_ask(const char *host);
 int net_find(char *text, int cap);
 int net_open(void);
 int net_read(u8 *p, int cap, u32 ms);
 int net_write(const u8 *p, int len);
 void net_close(void);
+/* a phone that comes by itself: the service that starts with the car (service/wireless.c) has met it over Bluetooth, and it connects to us */
+int net_guest(void);                                   /* 1: one has connected, and is what net_read and the others speak to. Listens from the first call on */
+void net_force(void);                                  /* the service is to try now, see by_hand in service/wireless.c */
+enum { AIR_NONE, AIR_RUNS, AIR_STARTS, AIR_FAILED };
+int net_air(void);                                     /* that service: not in this package, runs, is being started, does not start */
+int net_waits(void);                                   /* 1: that service runs: a phone needs nothing but the car's Bluetooth */
+void net_hotspot(aa_config *c);                        /* a phone on the cable is given the car's hotspot to keep, if all of it is known */
+void net_session(int with);                            /* the service is told: WITH_... of together.h */
+int net_comes(char *head, int head_cap, char *text, int cap);     /* 1: the service is at it, and this is what the screen says; 2: it is not, and this is why; 3: the same, as the answer to the button */
 
 /* ---- session.c: the protocol core and everything it is connected to ---- */
 void session_start(void);                              /* once */

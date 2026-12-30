@@ -7,6 +7,7 @@
  * meta-object written out by hand below (what moc would generate for a class with seven slots). */
 #include "view.h"
 #include "graph30.h"
+#include "join.h"
 extern "C" int clusterout_held(void);
 extern "C" void words_beat(void);                       /* words.c */
 extern "C" void clusterout_dare(void);                  /* clusterout.c */
@@ -105,8 +106,8 @@ public:
 
   AutoShell(QQuickView *v, QIVIBuiltInSystemUI *ui)
     : QObject(0), view(v), sysui(ui), timer(0), ticks(0), changing(false), allowed(false), loaded(false), frames(0), blank(0), beat(0), quick(0), beats(0), seen(0),
-      described(0), told_keys(0), logs_seen(~0u), pressed(0), touches(false), mouse_only(-1), shown(-1), told_size(0), told_taken(0), plane_rows(0), pages(0), top(0), smaller(false), last(), said(),
-      by_car(false), done(false), opened(false), at(0), at_since(0), since(0), last_ask(0), asked_closed(0), asked_open(0), born(GetTickCount()), tick(born), clock(wall()) { }
+      described(0), told_keys(0), logs_seen(~0u), pressed(0), touches(false), mouse_only(-1), shown(-1), told_size(0), told_waits(0), address_high(0), told_taken(0), plane_rows(0), pages(0), top(0), smaller(false), last(), said(),
+      by_car(false), done(false), opened(false), at(0), at_since(0), since(0), last_ask(0), asked_closed(0), asked_open(0), given(0), born(GetTickCount()), tick(born), clock(wall()) { }
 
   const QMetaObject *metaObject() const override { return &shell_meta; }
   void *qt_metacast(const char *name) override { return name && same(name, "AutoShell") ? this : QObject::qt_metacast(name); }
@@ -174,6 +175,7 @@ public:
     switch (what) {
     case 1: usb_retry(); return;
     case 2: session_show(); return;
+    case 34: net_force(); return;
     case 3:                                            /* 1280: upright, 720 x 1280 */
       if (v == 1280 && ihu30()) return;
       g_set.portrait = v == 1280;
@@ -198,6 +200,15 @@ public:
     case 28: g_set.car_position = v != 0; break;       /* where the car is, from the phone's own GPS or from the car's; at the next connection */
     case 29: g_set.hud_guidance = v != 0; hud_dare(); hud_start(); break;      /* the head-up display; chosen anew, a try that ended badly is forgotten */
     case 30: if (v < 60 || v > 170) return; g_set.live_dpi = 140 * v / 100; break;      /* the live map's zoom in percent, 84 to 238 dpi: Google Maps goes by the size in dp; at the next connection */
+    case 32: if (v < 0 || v > 0xFFFFFF) return; address_high = v; return;      /* the address of the car's hotspot in two halves: 32, then 33 */
+    case 33: {
+      u8 mac[6] = { (u8)(address_high >> 16), (u8)(address_high >> 8), (u8)address_high, (u8)(v >> 16), (u8)(v >> 8), (u8)v };
+      if (v < 0 || v > 0xFFFFFF) return;
+      char given[13]; fmt(given, sizeof given, "%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+      if (mac_read(mac, given, 12)) mac_text(g_set.hotspot, mac); else g_set.hotspot[0] = 0;      /* all zeros: taken away */
+      LOG("[view] the hotspot's address is %s", g_set.hotspot[0] ? "typed in" : "taken away");
+      break;
+    }
     case 31: session_map_pinch(v > 0); return;         /* the test with live_map_touch */
     case 24: g_set.turn_pictures = v != 0; break;      /* roundabouts with the navigation app's own picture; at the next connection */
     case 23: if (v < 50 || v > 300) return; g_set.voice_volume = v; break;      /* at once: the next sample is that loud */
@@ -245,7 +256,7 @@ public:
   void startedByCar(const char *why)
   {
     LOG("[view] %s: full screen by itself is %s", why, g_set.full ? "on" : "off");
-    by_car = true; done = opened = false; asked_closed = asked_open = 0;
+    by_car = true; done = opened = false; asked_closed = asked_open = given = 0;
     since = at_since = beats;
   }
 
@@ -374,27 +385,29 @@ private:
 
   /* Full screen by itself (the setting full_screen).
    *   Opened by the user: once, a second later. Asked for again and again, the app could not be made small.
-   *   Started by the car (or awake again with it): the unit starts it collapsed and is still busy with its own screens.
-   * Seen in a car: opened after 33 s, full screen granted, and taken back 4.6 s later. So it is asked for three times while
-   * the app is collapsed, which the unit may or may not grant, a second after it is opened, and at most twice more
-   * if full screen did not last ten seconds. A finger or a button in the small view ends it: somebody wants it so. */
+   *   Started by the car (or awake again with it): the unit starts it collapsed and is still busy with its own screens, in some cars for
+   * one or two minutes. So it is asked for during two minutes: while the app is collapsed after 2, 7 and 15 s and then every ten, and once
+   * it is open a second later, and every five seconds until it is given. Given and taken back again (seen in a car, 4.6 s later) it is asked
+   * for four times more at most, the last two after a wait of 15 s: the unit is not told from somebody who makes it small. If it lasts
+   * ten seconds, or with a finger or a button in the small view, that is the end of it: somebody wants it so.
+   * In the logs of one 3.2 the unit never answered while the app was collapsed (69 times), and nearly always within a second when it was open. */
   void fullByItself()
   {
-    static const unsigned closed[3] = { 100, 350, 750 };      /* 2, 7 and 15 s */
-    if (last.layoutState != at) { at = last.layoutState; at_since = beats; }
+    enum { SECOND = 50, LONG = 120 * SECOND };
+    if (last.layoutState != at) { if (last.layoutState == 4) given++; at = last.layoutState; at_since = beats; }
     if (done || changing || !sysui || !g_set.full) return;
-    unsigned now = beats - since, held = beats - at_since;
+    unsigned now = beats - since, held = beats - at_since, quiet = beats - last_ask;
     if (at == 4) {
       opened = true;
-      if (!by_car || held >= 500) { done = true; if (by_car) LOG("[view] full screen stays"); }
+      if (!by_car || held >= 10 * SECOND) { done = true; if (by_car) LOG("[view] full screen stays"); }
     } else if (at == 3) {
       opened = true;
-      if (!allowed || now < 50 || held < 50 || (asked_open && beats - last_ask < 250)) return;
-      if (asked_open >= (by_car ? 3 : 1)) { done = true; LOG("[view] full screen is not asked for again"); return; }
+      if (!allowed || now < SECOND || held < SECOND || (asked_open && quiet < 5 * SECOND) || (given >= 3 && held < 15 * SECOND)) return;
+      if (asked_open && (!by_car || given >= 5 || now >= LONG)) { done = true; LOG("[view] full screen is not asked for again"); return; }
       asked_open++; last_ask = beats;
       onFull();
-    } else if (at == 2 && by_car && !opened && asked_closed < 3 && now >= closed[asked_closed]) {
-      asked_closed++;
+    } else if (at == 2 && by_car && !opened && now < LONG && now >= 2 * SECOND && (!asked_closed || quiet >= (asked_closed == 1 ? 5u : asked_closed == 2 ? 8u : 10u) * SECOND)) {
+      asked_closed++; last_ask = beats;
       LOG("[view] still collapsed after the car's start, time %d:", asked_closed);
       onFull();
     }
@@ -444,6 +457,9 @@ private:
     static int room_said = 0;
     if (session_map_low() != room_said) { room_said = session_map_low(); set("songRoom", room_said); }
     if (car_display_view() != view_said) { view_said = car_display_view(); set("mapView", view_said); }
+    if (net_waits() != told_waits) { told_waits = net_waits(); set("byItself", told_waits); }
+    static int air_said = 0;
+    if (net_air() != air_said) { air_said = net_air(); set("air", air_said); }
     if (!same(u.phone, said.phone)) set("phone", u.phone);
     if (u.stage != said.stage) set("stage", u.stage);
     if (u.connected != said.connected) set("connected", u.connected);
@@ -464,7 +480,7 @@ private:
     told_size = resolution(); told_taken = settings_taken;
     set("resolution", resolution()); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", plane_held() || (old_unit() && clusterout_held())); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full); set("transparency", g_set.card_transparency); set("picturesAhead", g_set.unacked); set("mapArea", g_set.live_area); set("voiceSource", g_set.guidance_source); set("voiceVolume", g_set.voice_volume); set("turnPictures", g_set.turn_pictures); set("carPosition", g_set.car_position); set("hudGuidance", g_set.hud_guidance); set("turnCard", g_set.map_card); set("oldUnit30", old_unit()); set("mapWidth", g_set.live_w); set("mapHeight", g_set.live_h);
     set("version", APP_VERSION);
-    set("mapSong", g_set.map_song); set("songAlone", g_set.song_alone); set("mapZoom", (g_set.live_dpi * 100 + 70) / 140); set("mapTouch", g_set.live_touch);
+    set("mapSong", g_set.map_song); set("songAlone", g_set.song_alone); set("mapZoom", (g_set.live_dpi * 100 + 70) / 140); set("mapTouch", g_set.live_touch); set("hotspot", g_set.hotspot);
   }
 
   void watch()
@@ -495,7 +511,7 @@ private:
   unsigned told_keys, logs_seen;
   int pressed;
   bool touches;
-  int mouse_only, shown, told_size;
+  int mouse_only, shown, told_size, told_waits, address_high;
   u32 told_taken;
   int plane_rows;
   int pages;                                           /* 1: the settings are open although the phone's picture could be shown */
@@ -505,7 +521,7 @@ private:
   ui_state said;
   bool by_car, done, opened;                           /* fullByItself: started by the car; no more asking; was open since */
   unsigned at, at_since, since, last_ask;              /* the state, and beats: since when, when it began, the last request */
-  int asked_closed, asked_open;
+  int asked_closed, asked_open, given;
   unsigned born, tick;                                 /* slept */
   int clock;
 };
