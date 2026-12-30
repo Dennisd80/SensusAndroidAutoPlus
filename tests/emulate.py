@@ -3210,7 +3210,7 @@ def touch(p):
     n = len(p.touches); emit("finger(int,int,int,int)", 0, 1, 5000, 5000); emit("finger(int,int,int,int)", 1, 1, 5000, 5000); advance(150); return len(p.touches) - n
 
 
-def story_171():
+def story_211():
     """calls: one that is asked for by voice, one that comes in while the phone listens, one after the other, with music and the map on"""
     start(); place(4); advance(2000); p = new_phone(); plug(p); check("up", session(p)); d = Drive(p); d.play()
     check("music and pictures", heard()[0] > .8 and moves() > 8)
@@ -3230,7 +3230,7 @@ def story_171():
     call("asked for by voice", "until the call"); call("comes in while the phone listens", "into the call"); call("comes in", "no"); call("and another", "until the call")
 
 
-def story_172():
+def story_212():
     """two phones in one car: the driver's, then the passenger's, then the driver's again"""
     start(); place(4); advance(2000)
     def drive(p, serial, vid, song):
@@ -3246,7 +3246,7 @@ def story_172():
     unplug(); every.clear(); advance(4000); drive(new_phone(), "R58M12345", 0x04E8, "Three")
 
 
-def story_173():
+def story_213():
     """a short stop with the route and the music on, and a cable that does not sit well"""
     start(); place(4); advance(2000); p = new_phone(); plug(p); check("up", session(p)); asked_full = len(full_asked)
     def ride(p):
@@ -3261,7 +3261,7 @@ def story_173():
     check("still in full screen, without asking the car for it anew", len(full_asked) == asked_full and drawn.get("at") == (10, 1024 - 56 - 856, 748, 856), (len(full_asked), asked_full))
 
 
-def story_174():
+def story_214():
     """a week of parking overnight: the unit sleeps, its clock jumps, and the phone is taken along or stays in its socket"""
     global clock_ahead
     start(); place(4); advance(2000); p = new_phone(); plug(p); check("up", session(p)); Drive(p).play(); h0 = 0; lives = lambda: sum(sizes.values())
@@ -3281,7 +3281,7 @@ def story_174():
     check("one decoder at a time, each given back", [x[0] for x in Decoder.log].count("freed") >= 7, [x for x in Decoder.log if x[0] != "picture"][-8:])
 
 
-def story_175():
+def story_215():
     """parking: the camera comes and goes over the picture; then the radio's page and back, from the small view and from the large one"""
     start(); place(4); advance(2000); p = new_phone(); plug(p); check("up", session(p)); d = Drive(p); d.play()
     focus = lambda: p.last(1, 0x8008)[0]
