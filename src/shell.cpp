@@ -61,25 +61,56 @@ static QMetaObject shell_meta = { { 0 /* QObject's, set at start */, &shell_stri
 /* ---- the collapsed tile ----------------------------------------------------------- */
 
 /* What the home screen shows while the app's tile is collapsed, or another app is in it, is what the app itself
- * registers: a name and a picture (QIVIBuiltInSystemUI::registerAppDescriptions). The manifest's icons are for the
+ * registers: one or two lines and a picture (QIVIBuiltInSystemUI::registerAppDescriptions). The manifest's icons are for the
  * menu. The unit draws the last description over the open app too, so there it has to be empty. (As in sls13n's
  * sensus-capture, MIT licence, whose tile shows both on a car.)
+ * The second text is not a name to be spoken, as the SDK has it: QtArbiter.exe of an IHU 3.0 calls the two mainText and subText, and
+ * HMIManager.exe (ScrQtHomeTile) shows the second below the first, or the first alone in the middle if there is no second.
  * The three strings are passed as addresses, and the function called destroys them. Each text has room for 63 bytes. */
-typedef void (*register_fn)(void *ui, void *name, void *spoken, void *picture, int slider, unsigned, unsigned, unsigned, int);
+typedef void (*register_fn)(void *ui, void *first, void *second, void *picture, int slider, unsigned, unsigned, unsigned, int);
 static register_fn register_app;
 static wchar_t tile_picture[320];
+static char tile_line[2][64];
+static bool tile_song;
+
+static bool same(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
 
 static void put_text(void *at, const wchar_t *s) { new (at) QString(QString::fromWCharArray((const ushort_t *)s, (int)ihu_wcslen(s))); }
+static void put_text(void *at, const char *utf8)       /* of 63 bytes at most */
+{
+  wchar_t w[64];
+  int n = MultiByteToWideChar(65001, 0, utf8, -1, w, 64);
+  if (n <= 0) for (n = 0; n < 63 && (w[n] = (wchar_t)(unsigned char)utf8[n]); n++) ;
+  else n--;
+  new (at) QString(QString::fromWCharArray((const ushort_t *)w, n));
+}
+
+/* What the collapsed tile has to say: what plays, else the app's name. true: it is something else than before */
+static bool tile_news(const ui_state &u)
+{
+  bool other = false;
+  tile_song = u.stage == AA_RUNNING && u.title[0];     /* the last song is known until the next session begins */
+  const char *line[2] = { tile_song ? u.title : "Android Auto+", tile_song ? u.artist : "" };
+  for (int i = 0; i < 2; i++) {
+    char s[64] = { 0 };
+    int n = 0;
+    while (n < 63 && line[i][n]) n++;
+    while (n && (line[i][n] & 0xC0) == 0x80) n--;      /* no half character at the end */
+    memcpy(s, line[i], n);
+    if (!same(s, tile_line[i])) { memcpy(tile_line[i], s, sizeof s); other = true; }
+  }
+  return other;
+}
 
 static void describe(QIVIBuiltInSystemUI *ui, bool collapsed)
 {
   void *text[3];
   if (!register_app) return;
-  put_text(&text[0], collapsed ? L"Android Auto+" : L"");
-  put_text(&text[1], L"");
+  put_text(&text[0], collapsed ? tile_line[0] : "");
+  put_text(&text[1], collapsed ? tile_line[1] : "");
   put_text(&text[2], collapsed ? tile_picture : L"");
   register_app(ui, &text[0], &text[1], &text[2], 0, 0, 0, 0, 0);
-  LOG("[view] tile: %s", collapsed ? "name and picture given" : "cleared, the app is open");
+  LOG("[view] tile: %s", !collapsed ? "cleared, the app is open" : tile_song ? "what plays and picture given" : "name and picture given");
 }
 
 /* ---- the buttons beside the knob ------------------------------------------------ */
@@ -94,8 +125,6 @@ static int button(int qt_key)
   }
   return 0;
 }
-
-static bool same(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
 
 /* ---- the handshake --------------------------------------------------------------- */
 
@@ -271,7 +300,7 @@ public:
     if (!sysui) return;
     SystemUI_LayoutInfo l = sysui->getWidgetAttribute();
     int now = l.layoutState == 2 ? 1 : 2;
-    if (described != now) { described = now; describe(sysui, now == 1); }
+    if (described != now) { described = now; tile_news(said); describe(sysui, now == 1); }
     if (changing && l.layoutState != 3 && l.layoutState != 4) return;      /* on its way out: as it is until onDid */
     if (l.x != last.x || l.y != last.y || l.width != last.width || l.height != last.height || l.secondaryY != last.secondaryY || l.layoutState != last.layoutState) {
       if (last.layoutState == 4 && l.layoutState != 4 && pages) { pages = 0; set("pages", 0); }      /* next time it opens with the phone's picture again */
@@ -367,7 +396,7 @@ private:
     words_beat();
     if (beats % 10 == 0) news();
     if (beats % 5 == 0) permit_beat();
-    if (beats % 50 == 0) slept();
+    if (beats % 50 == 0) { slept(); if (described == 1 && tile_news(said)) describe(sysui, true); }
     fullByItself();
     if (++beats % 3000 == 0) LOGD("[view] %u frames drawn, state %u", frames, last.layoutState);
   }
@@ -493,7 +522,7 @@ private:
   int beat;                                            /* the timer of onBeat */
   int quick;                                           /* the timer of onPicture, 0: not running */
   unsigned beats, seen;
-  int described;                                       /* the tile: 0 to be given, 1 name and picture, 2 empty */
+  int described;                                       /* the tile: 0 to be given, 1 what plays or the name, and the picture, 2 empty */
   unsigned told_keys, logs_seen;
   int pressed;
   bool touches;

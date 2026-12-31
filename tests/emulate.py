@@ -73,7 +73,7 @@ def wstr(a, n=None):
     return out
 
 
-wput = lambda a, t: uc.mem_write(a, t.encode("utf-16le") + b"\0\0")
+wput = lambda a, t: uc.mem_write(a, t.encode("utf-16le", "surrogatepass") + b"\0\0")
 
 # ---- memory ----
 uc.mem_map(HEAP, HEAP_SIZE)
@@ -428,7 +428,7 @@ def on_call(_uc, at, _size, _):
     elif n == "GetDiskFreeSpaceExW": w32(arg(1), 1 << 30, 0); r = 1
     elif n == "GetModuleFileNameW": wput(arg(1), APP + "AAProdigy.exe"); r = len(APP) + 14
     elif n == "MultiByteToWideChar":
-        t = cstr(arg(2)).encode("latin-1").decode("utf-8", "replace"); assert len(t) < arg(5); wput(arg(4), t); r = len(t) + 1
+        t = cstr(arg(2)).encode("latin-1").decode("utf-8", "replace"); r = len(t.encode("utf-16le")) // 2 + 1; assert r <= arg(5); wput(arg(4), t)
     # files
     elif n == "CreateFileW":
         name, w, how = wstr(arg(0)), arg(1) & 0x40000000, arg(4)
@@ -631,7 +631,7 @@ def on_call(_uc, at, _size, _):
     elif n == "?getWidgetAttribute@QIVIBuiltInSystemUI@@QBA?AUSystemUI_LayoutInfo@@XZ": w32(arg(1), *layout); r = arg(1)
     elif n.startswith("?requestFullScreenView"): full_asked.append(now)
     elif n.startswith("?requestGetStartUp"): w32(arg(1), resume, 0, 0, 0); r = arg(1)
-    elif n.startswith("?registerApp"): tiles.append(wstr(u32(arg(1))))
+    elif n.startswith("?registerApp"): tiles.append(tuple(wstr(u32(arg(i))) for i in (1, 2, 3)))
     elif n.startswith("?type@QEvent"): r = u32(arg(0))
     elif n.startswith("?key@QKeyEvent"): r = u32(arg(0) + 4)
     # the driver display's plane, see Plane
@@ -3094,6 +3094,25 @@ def story_158():
     p.message(0, 18, pb((1, 1))); advance(600); Car.sound_free = False; tell_car(6, 0); advance(400); check("a call takes the sound", p.last(0, 19)[0] == (1, 3), p.last(0, 19))
     p.message(0, 18, pb((1, 4))); advance(2000); Car.sound_free = True; tell_car(6, 1); advance(800)
     allowed, loud = direction(p); check("after the call: allowed and heard", allowed and loud > 1000, (allowed, loud, the_log()[-600:]))
+
+
+def story_220():
+    """closed to its tile, the app says there what plays (#28)"""
+    def song(*texts): p.message(10, 0x8003, pb(*enumerate(texts, 1))); advance(2500)
+    start(2); advance(2000); picture = tiles[-1][2]
+    check("no phone: the app's name and its picture", tiles[-1][:2] == ("Android Auto+", "") and picture.endswith("\\app\\tile_icon.png"), tiles)
+    place(4); advance(500); p = new_phone(); plug(p); check("up", session(p)); place(2); advance(2500)
+    check("a phone, and nothing plays: the name as well", tiles[-1] == ("Android Auto+", "", picture), tiles[-1]); place(4); advance(500); song("Secret Söng", "Secret Band")
+    check("open: nothing, as the unit would draw it over the app", tiles[-1] == ("", "", ""), tiles[-1])
+    place(2); advance(500); check("closed: the title, and below it who plays it", tiles[-1] == ("Secret Söng", "Secret Band", picture), tiles[-1])
+    n = len(tiles); song("Secret Söng", "Secret Band"); check("the same song again: the unit has nothing to draw", len(tiles) == n, tiles[n:])
+    song("Secret Two", "Secret Band"); check("the next song: told once", tiles[n:] == [("Secret Two", "Secret Band", picture)], tiles[n:])
+    song("歌" * 40, "a" * 62 + "é"); check("no more than the unit has room for, and no half character", tiles[-1] == ("歌" * 21, "a" * 62, picture), tiles[-1])
+    song("🎵" * 20, "Secret 🎸"); last = [t.encode("utf-16le", "surrogatepass").decode("utf-16le") for t in tiles[-1]]
+    check("nor half a picture among the letters", last == ["🎵" * 15, "Secret 🎸", picture], last)
+    song("Secret Three"); check("nobody named: the title alone", tiles[-1] == ("Secret Three", "", picture), tiles[-1])
+    unplug(); advance(3000); check("the phone is gone, and so is its song", tiles[-1] == ("Android Auto+", "", picture), tiles[-1])
+    check("no title in the log", "Secret" not in the_log())
 
 
 try:

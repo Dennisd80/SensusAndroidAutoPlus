@@ -151,6 +151,8 @@ Above the phone's picture, where the car itself takes the touches, stands the ne
 Made small, the app goes on showing Android Auto over the whole width, at the same scale as in full screen, and it takes touches there too. The two buttons at its top right open the settings
 (*Open Android Auto* leads back) and make it full screen. The phone is asked to lay itself out for the smaller place; one that does not do it shows the upper part of its picture there. In the log, `[session] small view` says which. When the app is not on the screen at all, the phone stops sending pictures.
 
+Closed to its tile, the app says there what plays: the title, and below it who plays it. With no song it is the app's name. The picture is always the app's own.
+
 **Full screen by itself** (*Settings*, on by default): the app goes to full screen a second after it is opened. When the car starts it, the unit puts it on the home screen collapsed and may take
 full screen back while it is still starting, in some cars for a minute or two; so the app asks for it during two minutes, until it stays or you touch something in the small view. Off, it opens as the car opens it.
 
