@@ -11,6 +11,7 @@
 enum { PLACES = 6, BEHIND = 3 };
 static struct { ring_picture is; u8 *p; } place[PLACES];
 static int waits[PLACES], waiting, painted = -1;       /* places in the order in which they came; the one that is painted */
+static int last = -1, again;                           /* the one that was painted last, as long as nothing else is in its place; it is painted once more */
 static u32 room, dropped;                              /* dropped: written over since the last one was taken */
 static lock lk;
 static int locked;
@@ -18,22 +19,28 @@ static int locked;
 /* ---- the clock ----
  * The phone stamps each picture with the time at which the map looked so. What comes in fits and starts through the cable, the decoder and the painter is
  * shown evenly when each picture is shown at its stamp and the same delay. The delay grows at once by what a picture was late, 8 ms at most, and shrinks by
- * 1 ms after eight that all had time to spare; it is never more than 160 ms above that of the quickest picture of late. What would come too late is passed
+ * 1 ms after eight that all had time to spare; it is never more than 160 ms above that of the quickest picture of late, and shrinking ends at 140: a delay that
+ * grows makes the map run slower than the car, and it would grow just as a turn begins. A shorter one (120) gave more uneven steps with a car's own figures. What would come too late is passed
  * over before it is painted. All of it under lk.
  *
  * The display takes a picture every 16.7 ms, whenever that is, so one shown on time is seen for one refresh, two or three. When beat.c knows the refreshes,
  * each is held until 11 ms before one, for as many of them as the map has moved on: only its own waiting time changes, by a refresh at most. Which of two is
  * the right one would go to and fro when the time lies between them, so the last answer stays until it is wrong by 6 ms. While pictures are late there is
  * no time to give away, and without beat.c's word nothing is held at all: a wrong grid is worse than none. */
-enum { CAP = 160, UP = 8, EVERY = 8, GUARD = 6, EARLY = 25, WINDOW = 150, CLOSE = 17, ANEW = 1000, SENSELESS = 8, BEGUN_MOST = 5, BEGUN_SPAN = 10000,
+enum { CAP = 160, LEAST = 140, UP = 8, EVERY = 8, GUARD = 6, EARLY = 25, WINDOW = 150, CLOSE = 17, ANEW = 1000, SENSELESS = 8, BEGUN_MOST = 5, BEGUN_SPAN = 10000,
        LEAD = 11000, STAYS = 6000, TOO_CLOSE = 2000, HOLD_MOST = 20, LATE_OF = 0xFFF, LATE_MOST = 2 };      /* the first three in us; of the last twelve pictures so many may have been late */
 static struct {
   u32 of, stamp; int any, bad, off_for_good;           /* the stream; its last stamp; how many in a row made no sense */
   int on, has_lo, has_was, n; u32 lo, was;   /* lo: the least from stamp to memory in this window, was: in the one before */
   u32 off, last, begun; int est, slack, k;             /* off: from stamp to display; est: what painting takes, in 1/8 ms */
   u32 anew_at; int anew;
-  u32 late; int held; u32 goal, goal_ts;               /* a bit for each picture, 1: late; held: the last one was held to the refresh at goal, in us */
+  u32 late; int held; u32 goal, goal_ts, shown_ts, done; int has_done;               /* a bit for each picture, 1: late; held: the last one was held to the refresh at goal, in us */
 } T;
+/* No picture is seen for one refresh only to make up for a late one: that was one in sixteen in a car, and each is a jerk. Three rules, which need
+ * each other. The next one keeps its two refreshes after a late one, as long as the phone made them that far apart: WHOLE. On the grid it does so too. And
+ * what this delay would add up to is given back by passing one over, before it is painted: when it would come more than BESIDE ms after its time. */
+enum { WHOLE = 25, APART = 32, BESIDE = 12 };
+static u32 ruled[3];                /* the painter's */
 static struct { int any; u32 seen, n, held, stay[5], steps, wrong, wrong_free, free_seen, ts, was_ts, later; } G;      /* ts: the stamp of the one that is painted; later: how much later than its own time it was to be shown, in ms */      /* for the log: the refresh at which the last was seen first, and how many each stayed */
 static void clock_reset(u32 stream) { memset(&T, 0, sizeof T); T.of = stream; T.est = 20 * 8; T.slack = 9999; }
 static u32 low(void) { return T.has_was && (int)(T.was - T.lo) < 0 ? T.was : T.lo; }
@@ -63,6 +70,7 @@ static u32 hold(u32 ts, u32 due, u32 now)              /* the same, moved to a r
     off = x + P / 2 - (last + steps) * P;
     if ((off < 0 ? -off : off) <= P / 2 + STAYS) k = last + steps;
     if (k <= last) k = last + 1;
+    if (steps >= 2 && k < last + 2) { k = last + 2; ruled[1]++; }
   }
   while (k * P < at + TOO_CLOSE) k++;
   int wait = k * P - LEAD - at;
@@ -73,7 +81,7 @@ static u32 hold(u32 ts, u32 due, u32 now)              /* the same, moved to a r
 }
 static u32 clock_due(u32 ts, u32 now)                  /* it is painted: when it is to be shown */
 {
-  u32 took = now - T.begun;
+  u32 took = (T.has_done ? T.done : now) - T.begun;
   T.est += (int)(took < 60 ? took : 60) - T.est / 8;
   int early = (int)(ts + T.off - now);
   if (!T.on || early > ANEW || early < -ANEW) {
@@ -81,24 +89,29 @@ static u32 clock_due(u32 ts, u32 now)                  /* it is painted: when it
       if (now - T.anew_at > BEGUN_SPAN) { T.anew = 0; T.anew_at = now; }
       if (++T.anew >= BEGUN_MOST && !T.off_for_good) { T.off_for_good = 1; LOG("[ring] the phone's clock jumps: the map is paced without it"); }
     }
-    T.on = 1; T.off = T.lo = now - ts; T.has_lo = 1; T.has_was = 0; T.n = 0; T.slack = 9999; T.k = 0; T.last = now; T.late = 0; T.held = 0; G.any = 0; G.ts = ts; G.later = 0;
+    T.on = 1; T.off = T.lo = now - ts; T.has_lo = 1; T.has_was = 0; T.n = 0; T.slack = 9999; T.k = 0; T.last = now; T.late = 0; T.held = 0; T.shown_ts = ts; G.any = 0; G.ts = ts; G.later = 0;
     return now;
   }
   T.late = T.late << 1 | (early < 0);
   if (early < 0) { T.off += -early < UP ? (u32)-early : UP; T.slack = 9999; T.k = 0; }
   else {
     if (early < T.slack) T.slack = early;
-    if (++T.k >= EVERY) { if (T.slack > GUARD) T.off--; T.slack = 9999; T.k = 0; }
+    if (++T.k >= EVERY) { if (T.slack > GUARD && (int)(T.off - low()) > LEAST) T.off--; T.slack = 9999; T.k = 0; }
   }
   if ((int)(T.off - low()) > CAP) T.off = low() + CAP;
   u32 due = ts + T.off;
   if ((int)(due - now) < 0) due = now;
-  if ((int)(due - T.last) < CLOSE) { due = T.last + CLOSE; if ((int)(due - now) < 0) due = now; }
+  int least = CLOSE;
+  if ((int)(ts - T.shown_ts) >= WHOLE && (int)(ts - T.shown_ts) < 1000) { least = APART; ruled[0] += (int)(due - T.last) >= CLOSE && (int)(due - T.last) < APART; }
+  T.shown_ts = ts;
+  if ((int)(due - T.last) < least) { due = T.last + (u32)least; if ((int)(due - now) < 0) due = now; }
   T.last = due;
   u32 then = hold(ts, due, now);
   G.ts = ts; G.later = then - due;
   return then;
 }
+void pace_rules(u32 to[3]) { memcpy(to, ruled, sizeof ruled); memset(ruled, 0, sizeof ruled); }
+void pace_painted(u32 now) { if (!locked) return; lock_in(&lk); T.done = now; T.has_done = 1; lock_out(&lk); }
 int ring_delay(void)                                   /* for the log: ms above the quickest picture of late; -1: the clock is not used */
 {
   if (!locked) return -1;
@@ -135,7 +148,7 @@ static void grid_count(u32 now)                        /* one is on its way to t
 void ring_close(void)                                  /* nobody may be at it any more */
 {
   for (int i = 0; i < PLACES; i++) { if (place[i].p) ihu_free(place[i].p); place[i].p = 0; }
-  room = dropped = 0; waiting = 0; painted = -1;
+  room = dropped = 0; waiting = 0; painted = last = -1;
 }
 
 int ring_open(int w, int h)                            /* 1: there is room for pictures of this size */
@@ -162,6 +175,7 @@ int ring_put(const cluster_picture *p, u32 stream, u32 number, u32 at, u32 ts)  
     for (int k = 0; k < waiting; k++) taken |= waits[k] == i;
     if (!taken) break;
   }
+  if (i == last) last = -1;
   if (i == PLACES) { i = waits[0]; waiting--; dropped++; for (int k = 0; k < waiting; k++) waits[k] = waits[k + 1]; }
   lock_out(&lk);
   u8 *y = place[i].p, *u = y + p->w * p->h, *v = u + cw * ch;      /* nobody else knows of this place now */
@@ -185,9 +199,10 @@ const ring_picture *ring_take(u32 stream)              /* the painter's thread: 
   if (waiting) {
     int skip = waiting >= BEHIND ? waiting - 1 : 0;
     u32 now = GetTickCount();
-    T.begun = now;
+    T.begun = now; T.has_done = 0;
     if (clocked() && T.of == stream) {                 /* the first that can still be there in time, else the newest */
       for (skip = 0; skip < waiting - 1 && (int)(place[waits[skip]].is.ts + T.off - (now + (u32)T.est / 8 - EARLY)) < 0; ) skip++;
+      if (T.on) for (; skip < waiting - 1 && (int)(T.last + 33 - (place[waits[skip]].is.ts + T.off)) > BESIDE && (int)(now - T.last) < 200; skip++) ruled[2]++;
     }
     painted = waits[skip];
     r = &place[painted].is; r->passed = skip + (int)dropped; dropped = 0;
@@ -197,7 +212,16 @@ const ring_picture *ring_take(u32 stream)              /* the painter's thread: 
   lock_out(&lk);
   return r;
 }
-void ring_done(void) { lock_in(&lk); painted = -1; lock_out(&lk); }
+const ring_picture *ring_again(u32 stream)
+{
+  ring_picture *r = 0;
+  if (!locked) return 0;
+  lock_in(&lk);
+  if (!waiting && last >= 0 && place[last].is.stream == stream) { painted = last; again = 1; r = &place[last].is; }
+  lock_out(&lk);
+  return r;
+}
+void ring_done(void) { lock_in(&lk); if (painted >= 0) last = painted; painted = -1; again = 0; lock_out(&lk); }
 void ring_drop(void) { if (!locked) return; lock_in(&lk); waiting = 0; dropped = 0; lock_out(&lk); }
 
 /* ---- the pacer: by the painter's thread. The phone makes 30 pictures a second, the display 60 ---- */
@@ -208,6 +232,7 @@ u32 pace_wait(u32 now)                                 /* once for each picture,
 {
   if (locked) {
     lock_in(&lk);
+    if (again) { lock_out(&lk); return 0; }            /* at once, and the clock hears nothing of it: its stamp is of long ago */
     int use = painted >= 0 && !T.off_for_good && T.of == place[painted].is.stream;
     u32 wait = use ? clock_due(place[painted].is.ts, now) - now : 0;
     lock_out(&lk);

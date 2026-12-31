@@ -864,12 +864,14 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
   }
 }
 
+static int seconds(const u8 *p, u32 n, int field) { u64 v = pb_get(p, n, field, 0); return v < 360000 ? (int)v : 0; }      /* under a hundred hours, or it is no time of a song */
 static void on_playback(aa *s, int id, const u8 *p, u32 n)
 {
   char t[160];
   pbr r;
-  if (id == 0x8001) event(s, AA_EV_PLAYING, pb_get(p, n, 1, 0) == 2, 0, 0);
+  if (id == 0x8001) event(s, AA_EV_PLAYING, pb_get(p, n, 1, 0) == 2, seconds(p, n, 3), 0);
   if (id == 0x8003) {
+    event(s, AA_EV_SONG, 3, seconds(p, n, 6), 0);
     for (int i = 0; i < 3; i++) { t[0] = 0; if (inner(p, n, 1 + i, &r)) copy_text(t, sizeof t, &r); event(s, AA_EV_SONG, i, 0, t); }
     if (inner(p, n, 4, &r)) s->host.cover(s->host.ctx, r.data, r.len); else s->host.cover(s->host.ctx, 0, 0);
   }
