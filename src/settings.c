@@ -13,7 +13,7 @@ static const struct { const char *name; int *at, from, to; } all[] = {
   { "from_car_start", &g_set.from_car_start, 0, 2 }, { "decoder_30", &g_set.decoder_30, 0, 1 }, { "map_card", &g_set.map_card, 0, 1 }, { "wifi_aac", &g_set.wifi_aac, 0, 1 }, { "card_transparency", &g_set.card_transparency, 0, 100 },
   { "live_map_dpi", &g_set.live_dpi, 80, 240 }, { "map_theme", &g_set.map_theme, 0, 2 }, { "touch_micros", &g_set.touch_micros, 0, 1 }, { "defaults", &g_set.defaults, 0, 9 }, { "phone_bars", &g_set.ui_theme, 0, 3 }      /* not "ui_theme" or "bars_theme": 3.4.5 to 3.4.8 saved values under those names that meant something else */,
   { "live_map_area", &g_set.live_area, 0, 3 }, { "live_map_edge_sides", &g_set.live_edge_x, -1, 300 }, { "live_map_edge_top", &g_set.live_edge_top, -1, 400 }, { "live_map_edge_bottom", &g_set.live_edge_y, -1, 400 },
-  { "live_map_width", &g_set.live_w, 0, 3840 }, { "live_map_height", &g_set.live_h, 0, 3840 }, { "live_map_fill", &g_set.live_fill, 0, 1 }, { "guidance_source", &g_set.guidance_source, 0, 1 }, { "mic_claim", &g_set.mic_claim, 0, 1 }, { "voice_volume", &g_set.voice_volume, 50, 300 }, { "turn_pictures", &g_set.turn_pictures, 0, 1 }, { "keep_radio", &g_set.keep_radio, 0, 1 }, { "last_source", &g_set.last_source, 0, 255 } };
+  { "live_map_width", &g_set.live_w, 0, 3840 }, { "live_map_height", &g_set.live_h, 0, 3840 }, { "live_map_fill", &g_set.live_fill, 0, 1 }, { "guidance_source", &g_set.guidance_source, 0, 1 }, { "mic_claim", &g_set.mic_claim, 0, 1 }, { "voice_volume", &g_set.voice_volume, 50, 300 }, { "turn_pictures", &g_set.turn_pictures, 0, 1 }, { "keep_radio", &g_set.keep_radio, 0, 2 }, { "calls_quiet", &g_set.calls_quiet, 0, 1 }, { "protocol_plain", &g_set.plain_protocol, 0, 1 }, { "last_source", &g_set.last_source, 0, 255 } };
 #define COUNT (int)(sizeof all / sizeof *all)
 
 static lock lk;
@@ -103,11 +103,27 @@ void settings_load(void)
     g_set.defaults = 3;
     if (had) settings_save();
   }
+  if (g_set.defaults < 4) {                            /* and once more: the car's sound as its own Android Auto has it. The radio goes on until the phone plays, the phone is told to play
+                                                          when its sound is chosen again, and speech has the car's own source. Not on an IHU 3.0. Who had chosen "Stays on" keeps it */
+    if (!ihu30()) {
+      if (!g_set.keep_radio) g_set.keep_radio = 2;
+      LOG("[settings] the car's sound as with its own Android Auto from now on: set once, and to be changed under Car audio");
+    }
+    g_set.defaults = 4;
+    if (had) settings_save();
+  }
+  if (g_set.defaults < 5) {                            /* 3.8.21 to 3.8.23 set the voice channel to the car's own with that, and in a car the assistant and the navigation's
+                                                          alerts were not heard any more: the car took the samples and played nothing one could hear, which nothing here
+                                                          can notice. With the music again, for everybody, once; whoever wants the car's own channel chooses it */
+    if (g_set.guidance_source) { g_set.guidance_source = 0; LOG("[settings] speech is played with the music again: set once, and to be changed under Voice channel"); }
+    g_set.defaults = 5;
+    if (had) settings_save();
+  }
 }
 
 void settings_save(void)
 {
-  char t[1600];                                        /* not static: more than one thread saves */
+  char t[2000];                                        /* not static: more than one thread saves */
   wchar_t w[320];
   int o = 0;
   DWORD put;
