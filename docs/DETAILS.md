@@ -48,6 +48,8 @@ On an IHU 3.1 or 3.2 the app looks for the phone while its page is still loading
 143 starts of one car it never did, as it does not hear of the phone while this app is open. A phone that the car's own Android Auto has already is reset once, and put on the driver's list again right away, as that app empties the list. An IHU 3.0 keeps
 the waits it was tried with. In the log: `[usb] found before the page is up`, `[usb] try 1`, `the phone is an accessory now, after ... ms`. If the first try fails often in your car, please send that log.
 
+A wireless adapter stays in the socket when its phone leaves, and answers every new session with a status such as -3 until it has the phone again. One that has worked for more than a minute is asked again after 10, 20 and 40 seconds and then once a minute, as long as the connection to it holds. One that has not worked yet, or has dropped out since, is asked seven times more, which takes four to five minutes. So is a phone that has worked and then fails without such a status; if it says nothing, that takes up to eight minutes. One that ends the session itself is not asked again. *Try again* asks at once.
+
 ## Beside the car's own Android Auto
 While Android Auto+ is open, the car's own Android Auto is kept off the phone. To use that one again, close the app and plug the phone in anew.
 

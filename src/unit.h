@@ -111,6 +111,7 @@ void session_identity(void);                           /* reads the certificate 
 int session_ready(void);                               /* 1: they are there and fit together */
 int session_crossed(void);                             /* 1: before the session was up, bytes came that were not meant for it, or some were missing */
 int session_silent(void);                              /* 1: over Wi-Fi it took the connection and never answered */
+int session_refused(void);                             /* 1: it answered the handshake with a status, as adapters do. Not an alert of TLS, which is about our certificate */
 int session_built_in(void);                            /* 1: the built-in certificate is in use, 0: your own from a stick */
 void session_smaller(void);                            /* the decoder cannot do it at this size: 480p from now on, and once more */
 int session_dpi_normal(void);                         /* what size 100 % is in dpi, with the picture that is set */

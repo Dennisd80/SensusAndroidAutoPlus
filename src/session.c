@@ -62,6 +62,8 @@ static int has(const char *t, const char *what)
 
 static volatile int silent;                            /* over Wi-Fi: it took the connection and never answered */
 int session_silent(void) { return silent; }
+static volatile int refused;
+int session_refused(void) { return refused; }
 
 static void show_stage(int stage, const char *why)
 {
@@ -70,6 +72,7 @@ static void show_stage(int stage, const char *why)
   if (stage >= AA_VERSION && stage <= AA_RUNNING) { ui_link(1, heads[stage], stage == AA_VERSION ? "Look at the phone: it may ask for permission." : ""); goto out; }
   if (stage == AA_ENDED) { ui_link(1, "Disconnected", why); goto out; }
   if (stage != AA_FAILED) goto out;
+  refused = has(why, "refuses us, status");
   if (has(why, "alert 4") || has(why, "authenti") || has(why, "certificate"))
     fmt(d, sizeof d, "The phone did not accept the %s. The log has its answer.", session_built_in() ? "app's own certificate" : "certificate from your USB stick");
   else if (by_air && has(why, "no answer to our greeting")) {   /* its server is still busy with a visitor that has gone */
@@ -278,7 +281,7 @@ void session_open(int wireless)
   static aa_config c;
   int w, h, uw, uh, cx, cy, wide, ours_map, t_ours = 0, song = 0;
   touch_stack(40);
-  silent = 0;
+  silent = refused = 0;
   shape(&w, &h, &uw, &uh);
   memset(&c, 0, sizeof c);
   c.width = w; c.height = h; c.fps = video_plane() ? 30 : g_set.fps;

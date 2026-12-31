@@ -3096,6 +3096,96 @@ def story_158():
     allowed, loud = direction(p); check("after the call: allowed and heard", allowed and loud > 1000, (allowed, loud, the_log()[-600:]))
 
 
+class Box(Phone):
+    """a wireless adapter: a phone to the car. While its own phone is away it refuses the handshake with a status (#57), which is no word about our certificate"""
+    away, mute = False, 0                              # away = "mute": it says nothing to the handshake; mute: how often it did so
+
+    def on_message(self, ch, control, crypt, mid, body):
+        if self.stage == "refused": return
+        if Box.away and (ch, mid) == (0, 3):
+            self.stage = "refused"
+            if Box.away == "mute": Box.mute += 1
+            else: self.message(0, 4, pb((1, -3)), crypt=False)
+        else: super().on_message(ch, control, crypt, mid, body)
+
+
+def resets_in(ms): n = Usb.accessory_resets; advance(ms); return Usb.accessory_resets - n
+
+
+def left_alone(): check("and the screen says who has to do something now, not that our certificate is at fault", "Press Try again" in props["detail"] and "certificate" not in props["detail"], props["detail"])
+
+
+def drive(p):
+    for i in range(14): video(p, i); advance(5000)
+    check("a drive of more than a minute", props["stage"] == 6 and Usb.phone is p, props["stage"])
+
+
+def story_218():
+    """an adapter stays in the socket while its phone is away and comes back (#57)"""
+    globals()["new_phone"] = lambda: Box(os.path.join(CERTS, "phone.pem"), os.path.join(CERTS, "phone.key"))
+    start(); place(4); advance(1000); p = new_phone(); plug(p); check("up", session(p)); drive(p); check("without a reset", not Usb.accessory_resets, Usb.accessory_resets)
+    Box.away = p.silent = True; check("its phone goes, and it refuses", until(lambda: "status -3" in the_log(), 40000), the_log()[-600:])
+    advance(5000); check("not blamed on our certificate, and the screen says that nobody has to do anything", "certificate" not in props["detail"] and "by itself" in props["detail"], props["detail"])
+    advance(295000); n = Usb.accessory_resets; check("for five minutes it is asked now and then, not all the time", 5 <= n <= 9, n)
+    Box.away = False; ok = until(lambda: Usb.phone.stage == "encrypted", 70000)
+    check("its phone is back: connected again, with no button and nothing taken out", ok and session(Usb.phone), (Usb.phone.stage, props["head"], props["detail"]))
+    Box.away = Usb.phone.silent = True; ok = until(lambda: Usb.phone.stage == "refused", 90000); advance(8000); n = Usb.accessory_resets; emit("command(int,int)", 1, 0); advance(3000)
+    check("the button does not wait for the next time", ok and Usb.accessory_resets == n + 1, (ok, Usb.accessory_resets - n))
+    Box.away = False; ok = until(lambda: Usb.phone.stage == "encrypted", 30000); p = Usb.phone; check("up again", ok and session(p)); p.message(0, 15, pb((1, 1))); advance(1000); n = Usb.accessory_resets; advance(120000)
+    check("ended on the phone: it is left in peace", Usb.accessory_resets == n and props["stage"] == 7, (Usb.accessory_resets - n, props["stage"]))
+
+
+def story_221():
+    """the car is started with an adapter in its socket, whose phone comes a while later (#57). One that never has a phone is not asked for ever"""
+    globals()["new_phone"] = lambda: Box(os.path.join(CERTS, "phone.pem"), os.path.join(CERTS, "phone.key"))
+    Box.away = True; start(); place(4); advance(1000); plug(new_phone()); check("it has no phone yet, and refuses", until(lambda: "status -3" in the_log(), 20000), the_log()[-600:])
+    advance(50000); Box.away = "mute"; check("busy with the phone that is just coming, it says nothing for once", until(lambda: Box.mute, 60000), the_log()[-600:])
+    Box.away = False; ok = until(lambda: Usb.phone.stage == "encrypted", 90000)
+    check("its phone is there: connected, with no button and nothing taken out", ok and session(Usb.phone), (Usb.phone.stage, props["head"], props["detail"])); drive(Usb.phone)
+    unplug(); advance(4000); Box.away = True; plug(new_phone()); n, m = resets_in(330000), resets_in(180000)
+    check("another one that never has a phone: asked seven times more, then left in peace", (n, m) == (7, 0) and "waiting for the button" in the_log(), (n, m, the_log()[-600:]))
+    left_alone()
+    unplug(); Box.away, n = "mute", Box.mute; Air.gateway, Air.server = "192.168.43.1", True; ok = until(lambda: Box.mute > n and not Air.open, 90000); Air.server = False
+    plug(new_phone()); ok = ok and until(lambda: Box.mute > n + 1, 30000); n = resets_in(180000)
+    check("one that says nothing, over Wi-Fi and then on the cable, is not taken for the adapter of before", ok and n == 0, (ok, n, the_log()[-600:]))
+
+
+def story_222():
+    """what has worked for long: a phone that then says nothing any more, an adapter that is an ordinary phone after a reset, and another one put in during a reset (#57)"""
+    globals()["new_phone"] = lambda: Box(os.path.join(CERTS, "phone.pem"), os.path.join(CERTS, "phone.key"))
+    start(); place(4); advance(1000); p = new_phone(); plug(p); check("up", session(p)); drive(p)
+    Box.away = "mute"; p.silent = True; until(lambda: Box.mute, 40000); n, m = resets_in(420000), resets_in(180000)
+    check("a phone that says nothing any more: asked seven times, then left in peace", (n, m) == (6, 0) and "waiting for the button" in the_log(), (n, m, the_log()[-600:])); left_alone()
+    Box.away = False; emit("command(int,int)", 1, 0); ok = until(lambda: Usb.phone.stage == "encrypted", 30000); p = Usb.phone; check("the button", ok and session(p)); drive(p)
+    Box.away = p.silent = True; until(lambda: Usb.phone.stage == "refused", 40000)
+    lost = lambda: the_log().count("has not come back by itself")
+    for k in range(3):
+        n = lost(); Usb.refuses = True; ok = until(lambda: lost() > n, 100000) and not Usb.connected; Usb.refuses = False
+        check("time %d: an ordinary phone after the reset, and switched over again" % (k + 1), ok and until(lambda: Usb.connected and Usb.phone.stage == "refused", 30000), (ok, props["head"], the_log()[-600:]))
+    n = Usb.accessory_resets; ok = until(lambda: Usb.accessory_resets > n, 90000); unplug(); plug(new_phone(), "ZY22ABCDE", 0x22B8); found = until(lambda: Usb.phone.stage == "refused", 30000); n, m = resets_in(330000), resets_in(180000)
+    check("another one put in during a reset: not asked for ever, as the first one would be", ok and found and (n, m) == (7, 0), (ok, found, n, m, the_log()[-600:]))
+
+
+def story_223():
+    """an adapter that is an accessory already when the app begins, and an ordinary phone after a reset. Then it is taken out during one, and another one put in (#57)"""
+    globals()["new_phone"] = lambda: Box(os.path.join(CERTS, "phone.pem"), os.path.join(CERTS, "phone.key"))
+    lost = lambda: the_log().count("has not come back by itself")
+    def ordinary(stage):
+        n = lost(); Usb.refuses = True; ok = until(lambda: lost() > n, 90000) and not Usb.connected; Usb.refuses = False
+        return ok and until(lambda: Usb.connected and Usb.phone.stage == stage, 30000)
+    plug(new_phone()); Usb.enum_at = 0; Usb.connected = True; Usb.known = [known_phone()]; start(); place(4); ok = until(lambda: Usb.accessory_resets == 1 and Usb.connected, 15000); p = Usb.phone; check("up", ok and session(p)); drive(p)
+    Box.away = p.silent = True; ok = ordinary("refused"); n = resets_in(660000)
+    check("its phone goes: seen as an ordinary phone for the first time, it is still the one that has worked, and is asked for as long as it is there", ok and n >= 9, (ok, n, the_log()[-600:]))
+    Box.away = False; ok = until(lambda: Usb.phone.stage == "encrypted", 70000); p = Usb.phone; check("its phone is back", ok and session(p)); drive(p)
+    for k in range(3):
+        p.silent = True; ok = ordinary("encrypted"); p = Usb.phone
+        check("silent after a long drive, time %d: an ordinary phone after the reset, switched over again and up" % (k + 1), ok and session(p), (ok, props["head"], the_log()[-600:])); drive(p)
+    unplug(); advance(4000); plug(new_phone()); ok = until(lambda: Usb.phone.stage == "encrypted", 30000); p = Usb.phone; check("put in again: the driver switches it over by itself", ok and session(p)); drive(p)
+    Box.away = p.silent = True; n = Usb.accessory_resets; ok = until(lambda: Usb.accessory_resets == n + 2, 90000); unplug(); advance(15000)
+    Box.away, n = "mute", Box.mute; plug(new_phone(), "ZY22ABCDE", 0x22B8); ok = ok and until(lambda: Box.mute > n, 30000); n = resets_in(180000)
+    check("taken out during a reset, and later another one that says nothing: tried once more, as any phone, and left in peace", ok and n == 1, (ok, n, the_log()[-600:]))
+
+
 try:
     globals()["story_" + STORY]()
     check("every thread begins at ARM code, as the program itself does", not thumb_threads, thumb_threads)
