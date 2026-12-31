@@ -248,6 +248,8 @@ def main():
         p = phone(trusts=trust)
         u.start(C.byref(u.config())); talk(u, p, chop=True)
         check("TLS with " + name, p.stage == "encrypted" and u.stage == CHANNELS and (not trust or p.peer is not None) and p.tls.version() == "TLSv1.2", (p.stage, u.stage, u.lines[-4:]))
+        said = [n for ch, control, mid, n in p.log if (ch, control, mid) == (0, False, 3)]
+        check("  its handshake is two messages, the hello and all the rest: a box refuses the rest in pieces", len(said) == 2, said)
     p = Phone(os.path.join(certs, "phone-zone.pem"), os.path.join(certs, "phone.key")); ident(read("unit-zone.pem"), read("unit.key"))
     u.start(C.byref(u.config(protocol=6))); talk(u, p, chop=True)
     check("a phone whose certificate has such dates, and ours too; version 1.6 asked for", p.stage == "encrypted" and u.stage == CHANNELS and p.asked == 6, (p.stage, u.stage, u.lines[-4:]))
