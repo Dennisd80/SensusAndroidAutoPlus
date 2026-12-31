@@ -267,8 +267,8 @@ Item {
                 Ring {
                     id: ring
                     objectName: "ring"
-                    k: status.turn && status.song ? 0.36 : status.turn || status.song ? 0.5 : status.live ? 0.66 : plane.wireless && !plane.connected ? 0.5 : 0.72
-                    anchors.horizontalCenter: parent.horizontalCenter; y: status.turn || status.song || (plane.wireless && !plane.connected) ? 0 : 36
+                    k: status.turn && status.song ? 0.36 : status.turn || status.song ? 0.5 : status.live ? 0.66 : !plane.connected ? (plane.wireless ? 0.5 : 0.6) : 0.72
+                    anchors.horizontalCenter: parent.horizontalCenter; y: status.turn || status.song || (plane.wireless && !plane.connected) ? 0 : 28
                     reached: status.steps; going: status.under; failed: plane.stage === 8
                     Behavior on k { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
                 }
@@ -279,8 +279,8 @@ Item {
                     Text {
                         objectName: "homeStep"; visible: status.under
                         width: parent.width; horizontalAlignment: Text.AlignHCenter; color: plane.primary; font.pixelSize: 22
-                        property variant model: ["Link", "Hello", "Secure", "Consent", "Setup", "Open", "Run"]
-                        text: plane.tr(model[Math.min(6, status.steps)])
+                        property variant model: ["Hello", "Secure", "Consent", "Setup", "Open", "Run"]      // the step that is under way; the first, the link, is done as soon as there is a phone
+                        text: plane.tr(model[Math.max(0, Math.min(5, status.steps - 1))])
                     }
                     Text {
                         objectName: "homeHead"
@@ -296,7 +296,7 @@ Item {
                             : plane.videoBad === 3 ? plane.tr("The car's video decoder does not start. Unplug the phone, wait ten seconds and plug it in again.")
                             : plane.videoBad ? plane.tr("The car's video decoder could not be used. The log says at which step.") : status.live ? plane.phone : plane.detail
                     }
-                    Text { objectName: "homeWays"; visible: plane.wireless && !plane.connected; width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; maximumLineCount: 8; elide: Text.ElideRight; textFormat: Text.PlainText; color: plane.soft; font.pixelSize: text.length > 300 ? 19 : 21; lineHeight: 1.1; text: (plane.wireless && plane.byItself ? "By cable: plug the phone in and unlock it." : plane.tr("By cable: plug the phone in and unlock it. It does not matter if it is plugged in already. While this app is open, the car's own Android Auto leaves the phone alone."))
+                    Text { objectName: "homeWays"; visible: !plane.connected; width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; maximumLineCount: 10; elide: Text.ElideRight; textFormat: Text.PlainText; color: plane.soft; font.pixelSize: text.length > 300 ? 19 : 21; lineHeight: 1.1; text: (plane.wireless && plane.byItself ? "By cable: plug the phone in and unlock it." : plane.tr("By cable: plug the phone in and unlock it. It does not matter if it is plugged in already. While this app is open, the car's own Android Auto leaves the phone alone."))
                            + (!plane.wireless ? "" : plane.byItself ? "\n\nWithout a cable: pair the phone with the car's Bluetooth, leave its Wi-Fi on and turn on its Bluetooth tethering. The car's internet connection must be Bluetooth." : plane.air === 3 ? "\n\nWithout a cable: that part of the app does not start. In Homebrew, remove Android Auto+, restart the car's screen and install it again." : plane.air ? "\n\nWithout a cable: that part of the app does not run yet. It is being started, which can take half a minute." : "\n\n" + plane.tr("By Wi-Fi: join the car to the phone's hotspot. In Android Auto's settings on the phone, tap Version ten times for the developer mode, then menu: Start head unit server.")) }
                 }
                 Card {                             // whose sound: the car's own, or Android Auto's
