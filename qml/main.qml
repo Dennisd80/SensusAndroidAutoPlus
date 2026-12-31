@@ -117,6 +117,8 @@ Item {
     property int voiceVolume: 175                   // how loud directions and the assistant are beside the music, in percent of how the phone sends them
     property int keepRadio: 0                       // 1: a phone that starts to play by itself does not take the sound from the car's radio
     property int micClaim: 1                        // 1: the car is asked for its microphone, and for its noise canceler; 0: it is only opened
+    property int warnY: -1                          // where the warning about calls is, above the phone's picture; -1: not shown
+    property int callsQuiet: 0                      // 1: that warning is not shown
     property int carAudio: 0                        // whose sound plays: 0 not known, or not ours to change; 1 the phone's; 2 the car's, the radio say
     property int voiceSource: 0                     // 1: directions and the assistant on the car's own source for them, with its own volume
     property int voiceLater: 0                      // 1: that was chosen while the app ran, and begins with its next start
@@ -206,6 +208,14 @@ Item {
         Knob { objectName: "smallCar"; visible: plane.carAudio > 0; strong: true; width: plane.knobSize; height: width; sign: plane.carAudio === 1 ? "radio" : "smartphone"; x: 2 * plane.gearX - plane.fullX; y: plane.knobY; onHit: plane.command(36, plane.carAudio === 1 ? 2 : 1) }      // it shows whose sound a tap brings
         Knob { objectName: "smallGear"; strong: true; width: plane.knobSize; height: width; sign: "settings"; x: plane.gearX; y: plane.knobY; onHit: plane.openSettings() }
         Knob { objectName: "smallFull"; strong: true; width: plane.knobSize; height: width; sign: "full"; x: plane.fullX; y: plane.knobY; onHit: plane.openFull() }
+    }
+
+    // ---- the warning about calls, above the phone's picture in both views ----
+    Rectangle {
+        objectName: "callsWarning"; visible: plane.showing && plane.warnY >= 0; x: plane.viewX; y: plane.warnY; width: plane.viewWidth; height: 104; color: plane.card
+        Text { objectName: "callsWarningText"; x: 16; width: parent.width - 16 - 362; anchors.verticalCenter: parent.verticalCenter; wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight; text: plane.tr("The phone is not connected to the car's Bluetooth: calls will not go through the car."); textFormat: Text.PlainText; color: plane.ink; font.pixelSize: 22 }
+        Press { objectName: "warnNever"; label: "Don't show again"; width: 240; height: 64; anchors { right: warnOk.left; rightMargin: 10; verticalCenter: parent.verticalCenter } onHit: plane.command(39, 2) }
+        Press { id: warnOk; objectName: "warnOk"; strong: true; label: "OK"; width: 88; height: 64; anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter } onHit: plane.command(39, 1) }
     }
 
     // ---- the small view without it ----
@@ -513,10 +523,11 @@ Item {
                 Column {
                     id: three
                     width: parent.width
-                    Choice { objectName: "keepRadio"; visible: plane.oldUnit30 === 0; width: parent.width; height: 72; name: "Car audio"; values: [0, 1]; texts: ["Stops", "Stays on"]; now: plane.keepRadio; onPicked: plane.command(35, value) }
-                    Choice { objectName: "voiceSource"; visible: plane.oldUnit30 === 0; width: parent.width; height: 72; name: "Voice channel"; values: [0, 1]; texts: ["With music", plane.voiceLater && plane.voiceSource ? "At next start" : "Car's own"]; now: plane.voiceSource; onPicked: plane.command(22, value) }
-                    Choice { objectName: "micClaim"; visible: plane.oldUnit30 === 0; width: parent.width; height: 72; name: "Mic channel"; values: [0, 1]; texts: ["Shared", "Car's own"]; now: plane.micClaim; onPicked: plane.command(37, value) }
-                    Choice { objectName: "carPosition"; visible: plane.oldUnit30 === 0; width: parent.width; height: 72; name: "Position"; values: [0, 1]; texts: ["Phone", "Car"]; now: plane.carPosition; onPicked: { if (value !== now) { plane.command(28, value); plane.askAnew(); } } }
+                    Choice { objectName: "keepRadio"; visible: plane.oldUnit30 === 0; width: parent.width; height: 59; name: "Car audio"; values: [0, 1, 2]; texts: ["Stops", "Stays on", "Car's own"]; now: plane.keepRadio; onPicked: plane.command(35, value) }
+                    Choice { objectName: "voiceSource"; visible: plane.oldUnit30 === 0; width: parent.width; height: 59; name: "Voice channel"; values: [0, 1]; texts: ["With music", plane.voiceLater && plane.voiceSource ? "At next start" : "Car's own"]; now: plane.voiceSource; onPicked: plane.command(22, value) }
+                    Choice { objectName: "micClaim"; visible: plane.oldUnit30 === 0; width: parent.width; height: 59; name: "Mic channel"; values: [0, 1]; texts: ["Shared", "Car's own"]; now: plane.micClaim; onPicked: plane.command(37, value) }
+                    Choice { objectName: "callsQuiet"; width: parent.width; height: 59; name: "Call warning"; values: [1, 0]; texts: ["Off", "On"]; now: plane.callsQuiet; onPicked: plane.command(40, value) }
+                    Choice { objectName: "carPosition"; visible: plane.oldUnit30 === 0; width: parent.width; height: 62; name: "Position"; values: [0, 1]; texts: ["Phone", "Car"]; now: plane.carPosition; onPicked: { if (value !== now) { plane.command(28, value); plane.askAnew(); } } }
                 }
             }
             Text { text: plane.tr("Driver display"); color: plane.soft; font.pixelSize: 27 }

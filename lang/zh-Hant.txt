@@ -193,3 +193,10 @@ The phone or adapter refused the connection. It may not accept the certificate. 
 Map motion = 地圖動態
 Off = 一般
 Smooth = 流暢
+
+; Newer ones: the warning about calls, the button on the full picture
+The phone is not connected to the car's Bluetooth: calls will not go through the car. = 手機未連接車輛藍牙：通話不會經由車輛。
+Don't show again = 不再顯示
+OK = 確定
+Call warning = 通話警告
+On = 開

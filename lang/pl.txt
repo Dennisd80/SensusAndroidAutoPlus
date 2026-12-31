@@ -193,3 +193,10 @@ At next start = Następnym razem
 The phone or its adapter is not ready. It is asked again by itself, or at once with Try again. = Telefon lub jego adapter nie jest gotowy. Próba powtórzy się sama albo od razu po naciśnięciu „Spróbuj ponownie”.
 The phone or its adapter is not ready. Press Try again, or plug it in again. = Telefon lub jego adapter nie jest gotowy. Naciśnij „Spróbuj ponownie” albo podłącz go jeszcze raz.
 The phone or adapter refused the connection. It may not accept the certificate. Check the log. = Telefon lub adapter odrzucił połączenie. Być może nie przyjmuje certyfikatu. Zajrzyj do dziennika.
+
+; Newer ones: the warning about calls, the button on the full picture
+The phone is not connected to the car's Bluetooth: calls will not go through the car. = Telefon nie jest połączony z Bluetooth samochodu: rozmowy nie przejdą przez samochód.
+Don't show again = Nie pokazuj więcej
+OK = OK
+Call warning = Ostrzeżenie o rozmowach
+On = Włączone

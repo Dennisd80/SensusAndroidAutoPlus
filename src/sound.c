@@ -310,12 +310,13 @@ static int pressed_on_phone(void)
 }
 static int asked_here(void) { u32 u = __atomic_load_n(&acted, __ATOMIC_ACQUIRE); return __atomic_load_n(&mic_on, __ATOMIC_ACQUIRE) || (u && (int)(GetTickCount() - u) < JUST_NOW); }
 
+static volatile int resume;                             /* keep_radio 2: music played when the car took its sound, so the phone is told to play when the car chooses this app again */
 static volatile int by_right;                           /* the phone was given the sound for its music, and has not lost it since */
-int sound_claimed(void) { return __atomic_load_n(&by_right, __ATOMIC_ACQUIRE) || asked_here(); }
+int sound_claimed(void) { return __atomic_load_n(&by_right, __ATOMIC_ACQUIRE) || asked_here() || __atomic_load_n(&resume, __ATOMIC_ACQUIRE); }
 
 static int left_to_car(void)
 {
-  if (!g_set.keep_radio || old_unit() || asked_here()) return 0;
+  if (g_set.keep_radio != 1 || old_unit() || asked_here()) return 0;      /* 2, as the car's own Android Auto: a phone that asks for the sound gets it, and the car changes its source */
   if (!pressed_on_phone()) return 1;
   LOG("[sound] the phone stood still and wants to play: play was pressed on it");
   return 0;
@@ -324,13 +325,17 @@ static int left_to_car(void)
 static void wishes(void)
 {
   if (__atomic_exchange_n(&quiet, 0, __ATOMIC_ACQUIRE)) {                                         /* the session is over */
-    __atomic_store_n(&wish_new, 0, __ATOMIC_RELEASE); music_wanted = 0; speech_open = speech_held = 0; info_kept = 0; over = over_refused = 0; over_end = 0; returned = 0; told_state = 0; lost_at = 0; by_right = 0;
+    __atomic_store_n(&wish_new, 0, __ATOMIC_RELEASE); music_wanted = 0; speech_open = speech_held = 0; info_kept = 0; over = over_refused = 0; over_end = 0; returned = 0; told_state = 0; lost_at = 0; by_right = 0; resume = 0;
     for (int i = 0; i < AA_STREAMS; i++) { ring_set_out(&rings[i], ring_in(&rings[i])); rings[i].playing = rings[i].on = 0; rings[i].dry = 0; }
   }
   if (!sound_ours) __atomic_store_n(&by_right, 0, __ATOMIC_RELEASE);
-  if (told_state == AA_FOCUS_GAIN && !sound_ours) { LOG("[sound] another source has the car's sound now"); lost_at = GetTickCount() | 1; answer(AA_FOCUS_LOSS, 1); }
+  if (told_state == AA_FOCUS_GAIN && !sound_ours) { LOG("[sound] another source has the car's sound now"); lost_at = GetTickCount() | 1; __atomic_store_n(&resume, g_set.keep_radio == 2 && !old_unit() && rings[AA_MEDIA].on, __ATOMIC_RELEASE); answer(AA_FOCUS_LOSS, 1); }
   if (returned) {
     returned = 0;
+    if (sound_ours && __atomic_exchange_n(&resume, 0, __ATOMIC_ACQ_REL)) {      /* the car's own Android Auto presses play then, and so does this */
+      LOG("[sound] this app's sound was chosen in the car again, and music played when it was taken: the phone is told to play");
+      session_key(AA_KEY_PLAY);
+    }
     if (music_wanted && sound_ours) {
       if (!sound_claimed() && radio_unasked()) LOG("[sound] the car gives its sound because the app was opened: the phone is not told");
       else { LOG("[sound] the car's sound is ours again"); by_right = 1; answer(AA_FOCUS_GAIN, 1); }
@@ -346,7 +351,7 @@ static void wishes(void)
     else if (!sound_ours && resources) {
       int r = ask(resources) & 0xFF;
       for (int i = 0; i < 20 && !sound_ours; i++) Sleep(25);
-      if (!sound_ours && radio_take()) for (int i = 0; i < 120 && !sound_ours; i++) Sleep(25);
+      if (!sound_ours && radio_take()) for (int i = 0; i < (g_set.keep_radio == 2 ? 600 : 120) && !sound_ours; i++) Sleep(25);      /* 15 s is what the car's own Android Auto gives the car */
       LOG("[sound] asked the car for its sound: %d, it is %s", r, sound_ours ? "ours" : "another's");
     }
     music_wanted = 1;
@@ -359,7 +364,14 @@ static void wishes(void)
       answer(w == 2 ? AA_FOCUS_GAIN_TRANSIENT : AA_FOCUS_GUIDANCE, 0);
       return;
     }
-    if (g_set.keep_radio && guide_ready()) { answer(w == 2 ? AA_FOCUS_GAIN_TRANSIENT : AA_FOCUS_GUIDANCE, 0); return; }      /* heard on the car's own source for directions, over the radio */
+    if (g_set.keep_radio && guide_ready()) { answer(w == 2 ? AA_FOCUS_GAIN_TRANSIENT : AA_FOCUS_GUIDANCE, 0); return; }
+    if (g_set.keep_radio == 2 && !old_unit() && resources) {      /* no source of the car's own for speech: sooner the radio ends than a direction is not heard */
+      ask(resources);
+      for (int i = 0; i < 20 && !sound_ours; i++) Sleep(25);
+      if (!sound_ours && radio_take()) for (int i = 0; i < 120 && !sound_ours; i++) Sleep(25);
+      LOG("[sound] speech, and the car's own source for it is not there: the car is asked for its sound, it is %s", sound_ours ? "ours" : "another's");
+      if (sound_ours) { speech_open = speech_held = 1; answer(w == 2 ? AA_FOCUS_GAIN_TRANSIENT : AA_FOCUS_GUIDANCE, 0); return; }
+    }      /* heard on the car's own source for directions, over the radio */
     if (w == 3 && g_set.radio_guidance && ask_info && !over_refused && !info_kept) { over = 1; answer(AA_FOCUS_GUIDANCE, 0); return; }
     if (g_set.radio_guidance && ask_info && !info_ours) second_output();
     info_kept = info_ours;
