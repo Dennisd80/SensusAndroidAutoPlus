@@ -68,6 +68,8 @@ static int has(const char *t, const char *what)
 
 static volatile int silent;                            /* over Wi-Fi: it took the connection and never answered */
 int session_silent(void) { return silent; }
+static volatile int pictures;                          /* this connection has come to a picture */
+int session_pictures(void) { return pictures; }
 
 static void show_stage(int stage, const char *why)
 {
@@ -91,7 +93,7 @@ out:
     edge_trouble = 1; edge_at = 0;
     if (!comes) usb_retry();
   }
-  if (stage == AA_VERSION) dim_cover(0, 0);            /* the last song belongs to the last session */
+  if (stage == AA_VERSION) { pictures = 0; dim_cover(0, 0); }      /* the last song belongs to the last session */
   lock_in(&ui_lk);
   ui.stage = stage;
   if (stage != AA_RUNNING) ui.projecting = ui.guiding = ui.playing = ui.exit = ui.exit_angle = ui.lanes[0] = ui.arrival[0] = 0, ui.distance_m = -1;
@@ -143,7 +145,7 @@ static void on_event(void *c, int e, int a, int b, const char *t)
     show_stage(a, t);
     break;
   case AA_EV_PHONE: lock_in(&ui_lk); put(ui.phone, sizeof ui.phone, t); lock_out(&ui_lk); break;
-  case AA_EV_VIDEO: LOG("[session] the picture %s", a ? "starts" : "stops"); lock_in(&ui_lk); ui.projecting = a; lock_out(&ui_lk); break;
+  case AA_EV_VIDEO: if (a) pictures = 1; LOG("[session] the picture %s", a ? "starts" : "stops"); lock_in(&ui_lk); ui.projecting = a; lock_out(&ui_lk); break;
   case AA_EV_VIDEO_FOCUS:
     LOG("[session] %s", a ? "the phone wants the screen" : "the user leaves Android Auto");
     if (a) aa_video_focus(core, on_screen); else { aa_video_focus(core, 0); lock_in(&ui_lk); ui.projecting = 0; lock_out(&ui_lk); }

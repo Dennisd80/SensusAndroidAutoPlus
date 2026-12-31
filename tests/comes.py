@@ -326,7 +326,7 @@ def bind(e):
         if n == "IcmpSendEcho" and not arg(4):
             if W.echo and W.mode == 2 and (W.routes or W.pan and W.manager): w32(arg(5), arg(1), 0); return 1
             return 0
-        if n == "GetAdaptersInfo" and (g["STORY"] not in ("7", "433")) and g["STORY"] in g["COMES"]:
+        if n == "GetAdaptersInfo" and (g["STORY"] not in ("7", "433", "437")) and g["STORY"] in g["COMES"]:
             has = [("a radio", "0.0.0.0", "0.0.0.0", 0, "", 5), ("the car's own", "198.18.34.1", *(("198.18.32.1", 1, "198.18.32.1") if g["STORY"] in ("163", "171") else ("0.0.0.0", 0, "")), 6)]
             if W.pan: has.append(("BTCENDIS1 of the unit", W.pan_ip, "0.0.0.0", 1, "10.72.9.1", 7))      # CE leaves the gateway out at times
             if W.stick: has.append(("a stick", W.stick, "192.168.8.1", 1, "192.168.8.1", 8))

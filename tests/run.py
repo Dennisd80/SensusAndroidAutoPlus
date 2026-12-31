@@ -7,7 +7,7 @@ t = time.time()
 first = subprocess.run([sys.executable, os.path.join(HERE, "tests", "core_test.py")], capture_output=True, text=True, errors="replace")     # it makes the certificates the others use
 jobs = {"core": first}
 if subprocess.call([sys.executable, os.path.join(HERE, "build.py"), "test"], stdout=subprocess.DEVNULL): sys.exit("the program for the test of the map cannot be built")
-STORIES = [*range(1, 49), *range(101, 152), *range(156, 188), *range(200, 205), *range(211, 236), *range(401, 408), *range(411, 437)]      # from 101 on: an IHU 3.0, the service, and what a 3.2 has from them; 121 to 131, 160 to 179: phones without a cable; from 401 on: the head-up display, the stand-in, and the radio
+STORIES = [*range(1, 49), *range(101, 152), *range(156, 188), *range(200, 205), *range(211, 236), *range(401, 408), *range(411, 439)]      # from 101 on: an IHU 3.0, the service, and what a 3.2 has from them; 121 to 131, 160 to 179: phones without a cable; from 401 on: the head-up display, the stand-in, and the radio
 run = {"%s story %d" % (cpu, i): [os.path.join(HERE, "tests", "emulate.py"), str(i)] for cpu in ("A9", "A15") for i in STORIES}
 run["bluetooth"] = [os.path.join(HERE, "tests", "join_test.py")]
 run["page"] = [os.path.join(HERE, "tests", "page.py")]

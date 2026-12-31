@@ -127,6 +127,10 @@ static int held_by_service(void)
 /* ---- what is plugged in ---- */
 typedef struct { int there, at; WORD vendor, product; wchar_t serial[128]; } plugged;
 
+/* Android Auto does not start without a cable while a VPN runs on the phone (its "communication error 21"), and an ad blocker as AdGuard is one to it. All that is seen of it here: in a car the phone
+ * came 85 times, spoke for one to three seconds and left without a word, each time before a picture */
+#define HUNG_HEAD "The phone hung up"
+#define HUNG_UP "It came over Wi-Fi and left before the first picture. A VPN on the phone does that, and an ad blocker may be one: turn it off, or leave Android Auto out of it. With a cable it works."
 #define HINT "If the car has another USB socket, try that one: often only one of them does Android Auto."
 static volatile int stuck;                             /* the session ended because the phone took nothing any more */
 static wchar_t mute[128];                              /* the serial number of a phone that the driver did not react to */
@@ -554,6 +558,7 @@ static DWORD reader(void *unused)
   static aoap_device known[20];
   static plugged now, before;
   char air[240], come[60], why_not[240];
+  u32 hung_up = 0;                                     /* one that came by itself left before a picture: when. Said for a minute */
   u32 told_until = 0;                                   /* how a phone's that came by itself has ended is on the screen for a moment */
   u32 air_at = 0;
   int held = 0;                                         /* over Wi-Fi: not again by itself */
@@ -655,17 +660,24 @@ static DWORD reader(void *unused)
       }
       away = !now.there && before.there && tries >= 2;
     }
-    if (again) { again = 0; held = 0; air_at = 0; cable_gone = 0; tries = 0; since = GetTickCount(); LOG("[usb] looking again"); registered(known, 20); listed = 0; }
+    if (again) { again = 0; hung_up = 0; held = 0; air_at = 0; cable_gone = 0; tries = 0; since = GetTickCount(); LOG("[usb] looking again"); registered(known, 20); listed = 0; }
     /* no cable: a phone that has come by itself, or one that waits on the Wi-Fi network? */
     if (g_set.wireless && net_guest()) {
       by_air = 1;
       ui_link(1, "Phone connected over Wi-Fi", "");
       net_session(WITH_AIR);
+      u32 came = GetTickCount();
       talk();
       net_session(WITH_NOBODY);
       net_close();
       by_air = 0; held = 0; failed = 0; again = 0;
       air_at = GetTickCount(); told = 1; told_until = air_at | 1;
+      if (session_pictures()) hung_up = 0;
+      else if (session_stage() == AA_ENDED && air_at - came < 6000) {
+        hung_up = air_at | 1;
+        LOG("[net] the phone has left %u ms after it came, before a picture: with a VPN on it Android Auto does that", air_at - came);
+        ui_link(0, HUNG_HEAD, HUNG_UP);
+      }
       continue;
     }
     if (g_set.wireless && !before.there && net_comes(come, sizeof come, air, sizeof air) == 1) {     /* the phone is on its way: nothing is looked for meanwhile */
@@ -698,7 +710,9 @@ static DWORD reader(void *unused)
     if (!before.there) {
       if (!listed) { listed = 1; list_devices(); }
       if (GetTickCount() - seen_list > 30000) { seen_list = GetTickCount(); registered(known, 20); }
-      if (!told) ui_link(0, "Connect your phone", g_set.wireless && cable_gone && !net_waits() ? "It was on the cable a moment ago: it is waited for there first, then on Wi-Fi."
+      if (hung_up && (int)(GetTickCount() - hung_up) > 60000) hung_up = 0;
+      if (!told && hung_up) ui_link(0, HUNG_HEAD, HUNG_UP);
+      else if (!told) ui_link(0, "Connect your phone", g_set.wireless && cable_gone && !net_waits() ? "It was on the cable a moment ago: it is waited for there first, then on Wi-Fi."
               : g_set.wireless && net_comes(come, sizeof come, why_not, sizeof why_not) == 3 ? why_not : g_set.wireless && air[0] ? air : aoa == INVALID_HANDLE_VALUE ? "The unit's USB driver for phones cannot be opened: only Wi-Fi is possible."
               : g_set.wireless && net_comes(come, sizeof come, why_not, sizeof why_not) == 2 ? why_not
               : g_set.wireless && net_waits() && !g_set.hotspot[0] ? "Plug it in and unlock it. Without a cable: first type in the address of the car's hotspot, under Settings."

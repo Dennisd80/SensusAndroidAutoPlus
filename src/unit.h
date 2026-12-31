@@ -171,6 +171,7 @@ int session_out(u8 *p, int cap);
 void session_tick(void);
 void session_drop(const char *why);
 int session_stage(void);
+int session_pictures(void);                            /* 1: this connection, or the last one, has come to a picture */
 void session_bye(void);
 void session_video_done(int frames);
 void session_audio_focus(int state, int by_itself);
@@ -274,6 +275,7 @@ int  radio_unasked(void);                              /* 1: the sound came to u
 int  radio_take(void);                                 /* 1: the car is asked to make this app its source */
 void radio_phone_plays(void);                          /* the phone was given the car's sound */
 int  radio_state(void);                                /* for the button: whose sound plays. 0 not known, not to be changed, or nothing is known that the car could play; 1 the phone's, 2 the car's */
+void station_look(int source);                         /* station.c: the car's own sound plays, and what the unit's programs tell each other meanwhile is looked at */
 void radio_pick(int car);                              /* the button for it: 1 the car's, as it played last; 0 this app's */
 extern volatile int sound_ours;
 int sound_mic_claim(void);                             /* with mic_claim: the car is asked for its microphone. 1: it is ours */

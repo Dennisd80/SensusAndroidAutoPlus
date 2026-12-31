@@ -249,6 +249,7 @@ static DWORD radio_thread(void *unused)
       }
       if (seen && now == seen && now != CARPLAY && now != ANDROID_AUTO && (int)(GetTickCount() - seen_at) > SETTLED) { remember(now, 0); seen = 0; }
     }
+    if (now && now == playing && now != OURS && now != CARPLAY && now != ANDROID_AUTO) station_look(now);
     u32 t = __atomic_load_n(&took_at, __ATOMIC_ACQUIRE);
     if (t && t != judged && (int)(GetTickCount() - t) > PATIENCE) {
       judged = t;

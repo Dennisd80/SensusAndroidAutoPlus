@@ -34,7 +34,7 @@ import second  # noqa: E402
 STORY = sys.argv[1] if len(sys.argv) > 1 else "1"
 VERBOSE = "-v" in sys.argv
 PKG = os.path.join(HERE, "build", "pkg")
-COMES = ("433", "160", "170", "179", "217", "218", "219", "235", "121", "122", "123", "124", "125", "126", "127", "128", "129", "130", "131", "161", "162", "163", "164", "165", "166", "167", "168", "169", "171", "172", "173", "174", "175", "176", "177", "178", "435")      # a phone without a cable: 160 the app's side (and 170, 179), the others the service's
+COMES = ("433", "437", "160", "170", "179", "217", "218", "219", "235", "121", "122", "123", "124", "125", "126", "127", "128", "129", "130", "131", "161", "162", "163", "164", "165", "166", "167", "168", "169", "171", "172", "173", "174", "175", "176", "177", "178", "435")      # a phone without a cable: 160 the app's side (and 170, 179), the others the service's
 TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135", "139", "140", "141", "149", "157", "159", "220", "222", "223", "224", "225", "226", "227", "228", "229", "230", "231", "232", "233", "234") else None      # python build.py test: with stand-ins for the map's decoder and surface
 CPU = os.environ.get("CPU", "A9")                        # A9: the processor of an IHU 3.0; A15: of a 3.2
 OUT = os.path.join(HERE, "build", "emulate", CPU + "-" + STORY + os.environ.get("PLACE", ""))
@@ -140,7 +140,7 @@ def fences():
 
 # ---- the program ----
 thumb_threads = []                                     # threads begun at Thumb code
-exe = open(TEST or (os.path.join(HERE, "build", "ihu", "AAProdigyService.exe") if STORY == "109" else os.path.join(HERE, "build", "ihu", "AAProdigyWireless.exe") if STORY in COMES[6:] else os.path.join(PKG, "AAProdigyBehind.exe" if STORY in ("401", "402", "403", "404", "407", "414", "415", "434") else "AAProdigy.exe")), "rb").read()
+exe = open(TEST or (os.path.join(HERE, "build", "ihu", "AAProdigyService.exe") if STORY == "109" else os.path.join(HERE, "build", "ihu", "AAProdigyWireless.exe") if STORY in COMES[7:] else os.path.join(PKG, "AAProdigyBehind.exe" if STORY in ("401", "402", "403", "404", "407", "414", "415", "434") else "AAProdigy.exe")), "rb").read()
 pe = struct.unpack_from("<I", exe, 0x3C)[0]
 opt = pe + 24
 entry, base = struct.unpack_from("<I", exe, opt + 16)[0], struct.unpack_from("<I", exe, opt + 28)[0]
@@ -260,6 +260,7 @@ gl_calls = {}
 
 
 class Car:
+    second = []                                        # the second output: asked for, given back
     sound_free, second_free, mic_free, mic_works, mic_flows, listener, hu, night = True, False, True, True, True, 0, 0, 0
     place, place_asked = 0, 0                          # who hears the position; whether it was asked for
     signal, signals = 0, False                         # day or night as the car tells it: 0 not yet, 1 day, 2 night; whether anybody listens
@@ -334,6 +335,7 @@ class Air:                                             # the Wi-Fi network: what
     rule, wants, registered, urls = False, None, "", []    # the rule in the firewall; what has to be registered; what is
     server_ip = ""                                     # the address that answers when it is not the gateway (a module in between)
     ok = False
+    blue, asked = "", set()                            # the phone's address in its internet over Bluetooth, which is a network beside the other; which addresses were tried
     hop2 = ""                                          # what a time-to-live-2 echo finds (the phone behind the module); "" = no reply
 
 
@@ -500,7 +502,7 @@ def on_call(_uc, at, _size, _):
         if arg(3) and wstr(arg(3)).startswith(("UI_FUNCDB", "EVHANDLER")): last_error = 183 if Turns.at else 0; Turns.events[wstr(arg(3))] = r
         if arg(3) and wstr(arg(3)).startswith("AAProdigy_"):     # the app's and its service's own: one for both, and there if either has made it
             name = wstr(arg(3)); last_error = 183 if name in Usb.events or (name == "AAProdigy_view" and Usb.view) else 0
-            if name == "AAProdigy_view" and (STORY == "109" or STORY in COMES[6:]): pass
+            if name == "AAProdigy_view" and (STORY == "109" or STORY in COMES[7:]): pass
             elif name in Usb.events: events.pop(r); r = Usb.events[name]
             else: Usb.events[name] = r
         elif arg(3) and wstr(arg(3)).startswith(("UI_FUNCDB", "EVHANDLER")): pass      # see above
@@ -697,11 +699,11 @@ def on_call(_uc, at, _size, _):
     elif n == "closesocket": assert arg(0) != 0xFFFFFFFF; Air.open = False
     elif n == "GetAdaptersInfo":
         a = arg(0); assert u32(arg(1)) >= 0x500; uc.mem_write(a, b"\0" * 0x500); w32(a, a + 0x280)
-        for at_, ip, gw in ((a, "169.254.1.2", "0.0.0.0"), (a + 0x280, "192.168.43.77" if Air.gateway else "0.0.0.0", Air.gateway or "0.0.0.0")):
-            uc.mem_write(at_ + 0x10C, b"WLAN1"); uc.mem_write(at_ + 0x1B0, ip.encode()); uc.mem_write(at_ + 0x1D8, gw.encode()); w32(at_ + 0x1A0, 71)
+        for at_, ip, gw in ((a, "192.168.44.77" if Air.blue else "169.254.1.2", Air.blue or "0.0.0.0"), (a + 0x280, "192.168.43.77" if Air.gateway else "0.0.0.0", Air.gateway or "0.0.0.0")):
+            uc.mem_write(at_ + 0x10C, b"the unit's BTCENDIS1" if Air.blue and at_ == a else b"WLAN1"); uc.mem_write(at_ + 0x1B0, ip.encode()); uc.mem_write(at_ + 0x1D8, gw.encode()); w32(at_ + 0x1A0, 71)
     elif n == "connect":
         fam, port, *ip = struct.unpack(">HH4B", uc.mem_read(arg(1), 8)); Air.tried += 1; assert fam == 0x200 and port == 5277
-        Air.ok = ".".join(map(str, ip)) == (Air.server_ip or Air.gateway) and Air.server
+        to = ".".join(map(str, ip)); Air.asked.add(to); Air.ok = to in (Air.server_ip or Air.gateway, Air.blue) and Air.server
         need = Air.wants is None or Air.registered == Air.wants
         Air.ok = Air.ok and need and Air.rule and not Air.blocked
         r = 0xFFFFFFFF; Air.error = 10035 if need and Air.rule and not Air.blocked else 10013
@@ -923,11 +925,14 @@ def on_call(_uc, at, _size, _):
     elif n.startswith(("?RequestAudioOutputE", "?RequestAudioOutputI", "?RequestAudioInputE")):       # it asks the listener, on the same thread, before it returns
         if "InputE" in n: Car.log.append(("claims", "microphone"))
         if "OutputE" in n: Car.asked += 1
+        if "OutputI" in n: Car.second.append("asks")
         slot, yes = (4, Car.sound_free) if "OutputE" in n else (1, Car.second_free) if "OutputI" in n else (10, Car.mic_free)
         set_reg(R[0], Car.listener); set_reg(R[1], int(yes)); set_reg(UC_ARM_REG_PC, u32(u32(Car.listener) + 4 * slot))
         return
     elif n.startswith("?RequestStartNoiseCanceler"): Car.log.append(("mode", "microphone")); r = 1
-    elif n.startswith("?ReleaseAudio"): Car.log.append(("gives", n[13:25])); r = 1
+    elif n.startswith("?ReleaseAudio"):
+        Car.log.append(("gives", n[13:25])); r = 1
+        if "OutputI" in n: Car.second.append("gives")
     elif n.startswith("?GetWaveDeviceId"): w32(arg(2), 5 if arg(1) == 4 else 20 + arg(1)); r = 1
     elif n.startswith("?RequestSetMuteStatus"): Car.log.append(("mute", arg(1))); r = 1
     elif n.startswith("?ReportStoppedOut"): Car.log.append(("stopped",)); r = 1
@@ -1459,16 +1464,19 @@ def story_4():
     check("1080 points: the right part", drawn[11] == (944, 1080, 0x1909, y) and drawn[12] == (472, 540, 0x190A, uv), {k: v[:3] for k, v in drawn.items() if k in (11, 12)})
     p.message(0, 18, pb((1, 1))); advance(1000); check("the radio plays on: no music", p.last(0, 19) == [(1, 3), (2, 0)] and not Car.played, p.last(0, 19))
     p.message(0, 18, pb((1, 3))); advance(600); check("but directions may be spoken", p.last(0, 19) == [(1, 7), (2, 0)], p.last(0, 19))
+    info = lambda: list(Car.second); advance(20000); check("nothing is said yet, for a long time: the radio is not made silent", not info(), Car.log[-3:])
     p.message(5, 0x8001, pb((1, 2), (2, 0)))
     t = struct.pack("<320h", *[5000] * 320)
     for k in range(50): p.data(5, k * 20000, t)
-    advance(1500); p.message(5, 0x8002); p.message(0, 18, pb((1, 4))); advance(2500)
+    advance(1500); p.message(5, 0x8002); advance(700); check("it is said, and the radio is back though the phone does not say that it is done", info()[-1:] == ["gives"] and info().count("gives") == 1, info()); advance(20000)
+    n = len(info()); p.message(0, 18, pb((1, 4))); p.message(5, 0x8001, pb((1, 3), (2, 0))); advance(300); p.data(5, 2000000, struct.pack("<320h", *[1] * 320)); advance(1500); p.message(5, 0x8002); advance(700); check("what comes a moment after the phone has given it back is heard too", len(info()) > n and info()[-1] == "gives", info())
+    n = len(info()); advance(4000); p.data(5, 4000000, struct.pack("<320h", *[1] * 320)); advance(1000); check("later than that it is not", len(info()) == n, info())
     s = struct.unpack("<%dh" % (len(Car.played.get(23, b"")) // 2), Car.played.get(23, b"")); n = sum(v == 8750 for v in s) / 2 / 48000      # 5000 at the voice volume as it comes, 175%
     check("on the second output, %.2f of 1.00 s" % n, .93 < n < 1.03 and not Car.played.get(5))
     check("which is given back", Car.log[-1] == ("gives", "OutputInfota"), Car.log[-3:])
     # spoken over the radio, and then the music is ours, without the phone having given the first back
     p.message(0, 18, pb((1, 3))); advance(600); given = Car.log.count(("gives", "OutputInfota")); Car.sound_free = True
-    p.message(0, 18, pb((1, 1))); advance(1500); check("music after a direction: the second output is given back", p.last(0, 19) == [(1, 1), (2, 0)] and Car.log.count(("gives", "OutputInfota")) == given + 1, Car.log[-4:])
+    p.message(0, 18, pb((1, 1))); advance(1500); check("music, though the phone still may speak: the second output is not held", p.last(0, 19) == [(1, 1), (2, 0)] and Car.log.count(("gives", "OutputInfota")) == given, Car.log[-4:])
     t = the_log(); check("mistakes in the settings are named", "nonsense is not known" in t and "microphone = 7 is not possible" in t)
     emit("command(int,int)", 3, 480); check("a setting changed by hand is kept", "resolution = 480" in open(os.path.join(DATA, "settings.txt")).read())
 
@@ -3459,7 +3467,10 @@ def story_160():
     p2 = new_phone(); W.waiting += [("192.168.55.7", new_phone()), ("192.168.55.7", p2)]; ok = until(lambda: not W.waiting, 5000); check("two connections of one phone: the last one counts", ok and session(p2))
     p2.message(0, 15, pb((1, 1))); advance(1500); Air.open = False; advance(500); p3 = new_phone(); W.waiting.append(("192.168.55.7", p3)); ok = until(lambda: not W.waiting, 5000)
     check("ended on the phone, and started there again: it is taken, no button is needed", ok and session(p3))
-    Air.open = False; advance(1000); p = new_phone(); plug(p); check("a cable works as ever, and the service knows", until(lambda: Usb.connected) and session(p) and u32(a + 4) == 1, u32(a + 4))
+    Air.open = False; advance(12000); check("one that had pictures: nothing about a VPN", "VPN" not in the_log() and "VPN" not in props["detail"], props["detail"])
+    p = new_phone(); W.waiting.append(("192.168.55.7", p)); until(lambda: Air.open and not W.waiting, 5000); advance(1500); Air.open = False; advance(700); check("it comes and leaves before a picture: a VPN on the phone does that", props["head"] == "The phone hung up" and "VPN" in props["detail"] and the_log().count("before a picture") == 1, (props["head"], props["detail"]))
+    advance(30000); check("still there after half a minute", "VPN" in props["detail"], props["detail"]); advance(35000); check("and not for ever", "VPN" not in props["detail"] and props["head"] == "Connect your phone", props["detail"])
+    p = new_phone(); plug(p); check("a cable works as ever, and the service knows", until(lambda: Usb.connected) and session(p) and u32(a + 4) == 1, u32(a + 4))
     check("no address in the log", "192.168.55" not in the_log() and "198.18" not in the_log())
     every.remove(beat); unplug(); advance(20000); check("the service has gone: as without it", "hotspot" in props["detail"] and props["byItself"] == 0, props["detail"])
 
@@ -4729,6 +4740,30 @@ def story_436():
     held_files["settings.txt"] = 0; emit("command(int,int)", 43, 2); advance(3000); tries = held_files.pop("settings.txt"); text = lambda: open(path).read() if os.path.exists(path) else ""
     check("the file is held: tried again, and said once", "hud_band = 2" not in text() and 3 <= tries <= 12 and the_log().count("cannot be saved, error 32") == 1, (tries, the_log().count("cannot be saved"))); advance(1200); check("free again: written by itself", "hud_band = 2" in text(), text()[-300:])
     n = os.stat(path).st_mtime_ns; advance(3000); check("once", os.stat(path).st_mtime_ns == n)
+
+
+def story_437():
+    """the car has its internet from the phone over Bluetooth, and the phone's head unit server is on: it answers there, far too slowly for pictures. It is not taken; the cable is, and a hotspot. WAITS=1: with the service"""
+    Air.blue, Air.server = "192.168.44.1", True
+    if os.environ.get("WAITS"):
+        service_beats(); start(); place(4); advance(15000); check("the service has it come by itself, and needs that internet: not taken either, and nobody is told that it is too slow", not Air.asked and props["byItself"] == 1 and "too slow" not in props["detail"] and "first type in the address" in props["detail"], (Air.asked, props["detail"])); return
+    start(); place(4); advance(15000)
+    check("over Bluetooth it is left alone, and the page says why", not Air.asked and not Air.open and "over Bluetooth only" in props["detail"] and "too slow" in props["detail"], (Air.asked, props["detail"])); check("the log too, once", the_log().count("over Bluetooth: too slow") == 1)
+    p = new_phone(); plug(p); check("the cable, as ever", until(lambda: Usb.connected, 6500) and session(p) and not Air.asked); advance(2000); unplug(); advance(16000); check("it goes from the cable: still not over Bluetooth", not Air.asked and not Air.open and "over Bluetooth only" in props["detail"], (Air.asked, props["detail"]))
+    Air.gateway, Air.server_ip = "198.18.32.1", "10.60.134.80"; advance(30000); check("beside it the car's own module: what is usual for a phone is tried, but not that one", "192.168.43.1" in Air.asked and "192.168.44.1" not in Air.asked and not Air.open, Air.asked)
+    Air.gateway, Air.server_ip = "192.168.43.1", ""; check("the phone's hotspot: at once", until(lambda: Air.open, 9000) and session(Air.phone) and "192.168.44.1" not in Air.asked, Air.asked)
+
+
+def story_438():
+    """which station plays: what the unit's programs tell each other is looked at while the car's own sound plays, and only its looks go to the log"""
+    word = lambda i, *w: uc.mem_write(shared["UI_FUNCDB_QUEUE_FUNCTION_%02d" % i], struct.pack("<5I", 0, 0, 4 * len(w), 0, 0) + struct.pack("<%dI" % len(w), *w)); text = lambda t: struct.unpack("<%dI" % ((2 * len(t) + 3) // 4), t.encode("utf-16le") + b"\0\0" * (len(t) % 2))
+    for i in (6, 14, 31): shared["UI_FUNCDB_QUEUE_FUNCTION_%02d" % i] = alloc(0x10410)
+    Dipo.there, Dipo.source = True, 0x19; word(6, 0x60001, 3, *text("Radio Zes 6"), 0, 7); word(14, 0xE0004, 1, *text("Dorpsstraat")); word(31, 0x1F0002, 96800); lines = lambda: [l.split("[station] ")[1] for l in the_log().splitlines() if "[station] " in l]
+    start(); place(4); advance(3000); check("not at once", not lines()); advance(6000); check("three places are there", lines()[0].startswith("a trial: 3 places"), lines()); check("a text is told by its looks and its place; turns are not", lines()[1:] == ['source 19, place 6, function 60001, %d bytes: 8 "Xxxxx Xxx 0"' % (4 * (2 + 6 + 2))], lines())
+    word(6, 0x60001, 3, *text("Radio Zes 7"), 0, 7); advance(3000); check("another of the same looks: not again", len(lines()) == 2, lines()); word(14, 0xE0001, 1, *text("ab"), 0, *text("Zender 101.5 FM")); advance(3000); check("a new one is", lines()[2:] == ['source 19, place 14, function e0001, %d bytes: 16 "Xxxxxx 000.0 XX"' % (4 * (2 + 1 + 1 + 8))], lines()[2:])
+    before = bytes(uc.mem_read(shared["UI_FUNCDB_QUEUE_FUNCTION_06"], 0x10410)); Dipo.source = 0x92; advance(1500); word(31, 0x1F0002, *text("een liedje van de telefoon")); advance(5000); check("the phone's sound: nothing is looked at", len(lines()) == 3, lines()); Dipo.source = 0x19; advance(3000)
+    for i in range(300): word(31, 0x1F0003, *text("a" * (3 + i % 38) + "1" * (i // 38 + 1))); advance(1000)
+    check("no more than so many lines", len(lines()) <= 163 and "enough for this run" in lines()[-1], (len(lines()), lines()[-1])); check("nothing is written there, and no name is in the log", bytes(uc.mem_read(shared["UI_FUNCDB_QUEUE_FUNCTION_06"], 0x10410)) == before and not [x for x in ("Zes", "Zender", "Dorps", "liedje", "96800") if x in the_log()])
 
 
 def story_215():

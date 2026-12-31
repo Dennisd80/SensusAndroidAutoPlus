@@ -60,6 +60,10 @@ A stick or another phone on the cable that gives the car its internet is as good
 ## A phone on the cable is told as well
 With the hotspot's address typed in, a phone that runs Android Auto on the cable is offered the hotspot (channel 14) with its name and password, and the car's address in Bluetooth. It then knows this car as one it can come to without a cable.
 
+## A VPN on the phone
+Without a cable Android Auto does not start while a VPN runs on the phone: it says *Communication error 21*. An ad blocker that works as a local VPN, such as AdGuard, counts as one. In the car nothing is told: the phone joins, speaks for one to three seconds and leaves before the first picture (one car's logs: 85 times out of 85; that it was the VPN is concluded, not proven). The app then says *The phone hung up*.
+Turn the VPN off, or leave Android Auto (`com.google.android.projection.gearhead`) out of it. In AdGuard that is *Settings, General, Advanced, Low-level settings, Excluded apps*, as [its users found](https://github.com/AdguardTeam/AdGuardVPNForAndroid/issues/551). The way by *Start head unit server* went on working in the same car.
+
 ## The address of the hotspot
 The phone wants the address of the hotspot's radio (the BSSID). **No program of the unit knows it, and the module that makes the hotspot does not tell it.**
 The unit's files of an IHU 3.2 were read for this once more on 2026-12-28, all of the program Telematics and of UGW.exe:
@@ -131,6 +135,7 @@ In the other developer's car a phone that was told no address refused the hotspo
 | `[hotspot] a guest answers an echo of the unit` | the module lets the two speak |
 | `... no connection of its has begun Android Auto in 45 s: 0 have come` | the module does not let it through |
 | `[net] a phone has connected by itself` (the app's log) | it is through |
+| `[net] the phone has left ... ms after it came, before a picture` (the app's log) | mostly a VPN on the phone, see above |
 
 ## Where this is from
 That the module needs the unit to have another internet, which address to tell, when to show the service, the one short connection and the way of the hand-over on the cable are from a description and the program of another developer of apps for these units, seen by them in their car. It was read for how it is done; none of its code is here.
