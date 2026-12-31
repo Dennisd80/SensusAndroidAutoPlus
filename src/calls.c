@@ -1,4 +1,4 @@
-/* calls.c - the car's own address in Bluetooth, for telephone calls. IHU 3.1 and 3.2.
+/* calls.c - the car's own address in Bluetooth, for telephone calls. IHU 3.0, 3.1 and 3.2.
  *
  * The sound of a call goes from the phone to the car over Bluetooth, also with Android Auto on the cable. A phone that is told the car's address
  * connects for calls by itself, looks after that connection and sends calls there; one that is not told sends them where it can, which may be
@@ -177,8 +177,9 @@ static DWORD asks(void *unused)
 static HANDLE runs;
 void calls_start(void)
 {
-  if (old_unit()) { LOG("[calls] an IHU 3.0 is not asked for its address in Bluetooth: nobody has seen how it answers"); return; }
   if (str_eq(g_set.bluetooth, "off")) return;
+  /* An IHU 3.0 is asked as well, from 3.8.20: its own Android Auto asks the very same way (IPI_BT, the same library,
+   * the same answer 0x114D), and its BT.exe runs the same pairing sequence. Not yet seen in a 3.0 car, only on a PC. */
   runs = thread_start("calls", asks, 0, 65536, 252);
 }
 void calls_end(void) { ended = 1; if (runs) WaitForSingleObject(runs, 1000); }

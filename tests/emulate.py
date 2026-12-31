@@ -4528,8 +4528,14 @@ def story_242():
 
 
 def story_243():
-    """an IHU 3.0 is not asked"""
-    blue(); make_30(); start(); place(4); advance(9000); check("nothing is asked", not Blue.asked and not Blue.looks and not Blue.queue and "an IHU 3.0 is not asked" in the_log())
+    """an IHU 3.0 is asked as a 3.2 is, from 3.8.20: its own Android Auto asks the same way, with the same library"""
+    blue(phone=0x1F); make_30(); start(); place(4); advance(9000)
+    check("the car is asked, at an end of the program's own", len(Blue.asked) >= 1 and Blue.queue == "ipi_server_ABC" and "an IHU 3.0 is not asked" not in the_log(), (len(Blue.asked), Blue.queue))
+    check("its address is kept for the next start", open(os.path.join(DATA, "calls.car")).read() == "00:10:02:AA:2B:01")
+    p = new_phone(); plug(p); check("a phone is offered it", session(p) and 8 in p.services and p.services[8][1][0] == (1, b"00:10:02:AA:2B:01"), sorted(p.services))
+    p.message(8, 0x8001, pb((1, "5C:F3:70:00:11:22"), (2, 4))); advance(500); check("one is in the car's Bluetooth: it may connect", telling(p) == [[(1, 0), (2, 1)]], telling(p))
+    unplug(); advance(2000); t = the_log(); check("no address and no name is in the log", not private(t) and not [x for x in ("AA:2B", "AA2B", "5C:F3", "5CF370") if x in t], private(t)); check("no hotspot, no program started", no_hotspot())
+    check("closed", close())
 
 
 def story_244():
