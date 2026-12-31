@@ -179,7 +179,7 @@ u32 dim_art(u32 *to, u32 have)
 {
   lock_in(&lk);
   u32 now = art_number;
-  if (now && now != have) memcpy(to, art, sizeof art);
+  if (to && now && now != have) memcpy(to, art, sizeof art);
   lock_out(&lk);
   return now;
 }

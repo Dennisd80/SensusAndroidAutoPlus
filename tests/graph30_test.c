@@ -6,7 +6,7 @@
 #include <stdarg.h>
 
 static int fails, checks;
-static char said[1 << 16], calls[1 << 14], told_pace[600], told_touch[600];
+static char said[1 << 16], calls[1 << 14], told_pace[900], told_touch[600];
 static void check(const char *what, int ok) { checks++; printf("%s %s\n", ok ? "ok   " : "FAIL ", what); if (!ok) fails++; }
 static void called(const char *f, ...) { va_list a; va_start(a, f); vsnprintf(calls + strlen(calls), sizeof calls - strlen(calls) - 1, f, a); va_end(a); }
 
@@ -80,7 +80,7 @@ static hr query(thing *o, const guid *g, void **out)
   return 0;
 }
 /* Held: the decoder answers at once and gives its pictures later, as the unit's does; slot() is then the renderer's 33 ms, in which it takes one. */
-static int held_on, taken_n; static volatile int held; static u32 taken_no[1000], next_no, out_no;
+static int held_on, taken_n; static volatile int held; static u32 taken_no[3000], next_no, out_no;
 static hr decode(void *sample)
 {
   u8 *d = 0; int n = M(sample, 11)(sample), key = !M(sample, 7)(sample);
@@ -139,7 +139,7 @@ static int method(thing *o, int i, int a, int b, int c, int d)
   case REN_MEM * 100 + 6: {
     u8 *p = 0; M((void *)a, 3, u8 **)((void *)a, &p);
     if (the_mode != 12 || W.runs[1] != 2) W.order_bad++;         /* never a picture while the plane is not ours */
-    if (held_on && taken_n < 1000) taken_no[taken_n++] = out_no;
+    if (held_on && taken_n < 3000) taken_no[taken_n++] = out_no;
     W.address = *(u32 *)p; W.last++; return 0; }
   case OUT_SAMPLE * 100 + 3: *(void **)a = (void *)o->at; return 0;
   case OUT_SAMPLE * 100 + 11: return 4;
@@ -290,6 +290,21 @@ static void standing(void)
   { u32 paused = 9, left = 0; const char *c; for (int i = 0; i < 300 && !told_pace[0]; i++) { more(1); slot(); }
     if ((c = strstr(told_pace, "phone itself paused "))) sscanf(c, "phone itself paused %u", &paused); if ((c = strstr(told_pace, "not shown "))) sscanf(c, "not shown %u", &left);
     check("the log counts what was skipped, and does not take it for a pause of the phone's", paused == 0 && left >= 6); if (paused || left < 6) printf("      %s\n", told_pace); }
+
+  /* a finger is on the screen: nothing waits, so that the picture answers at once */
+  while (held) slot(); more(4); slot();
+  told_pace[0] = 0; from = taken_n; for (int i = 0; i < 60; i++) { graph30_finger(); slot(); more(1); }
+  n = skipped(from, &close, &row); check("that one is skipped once, and every slot has its picture", n == 1 && taken_n == from + 60); if (n != 1) printf("      %u\n", n);
+  Sleep(QUICK + 50); more(1); from = taken_n; for (int i = 0; i < 60; i++) { slot(); more(1); }
+  check("the finger is gone: one may wait again", !skipped(from, &close, &row));
+  { u32 of = 0, left = 0; const char *c; for (int i = 0; i < 400 && !told_pace[0]; i++) { more(1); slot(); }
+    if ((c = strstr(told_pace, "While touched: "))) sscanf(c, "While touched: %u, all of it %*u ms, not shown %u", &of, &left);
+    check("the log tells the pictures with a finger from the others", of >= 55 && of <= 90 && left == 1); if (left != 1) printf("      %s\n", told_pace); }
+  while (held) slot(); more(3); slot();
+  /* the decoder keeps one, or the count is wrong by one: that costs four at most, and the rule for the longer queue stays */
+  dec_in++; from = taken_n; for (int i = 0; i < 100; i++) { graph30_finger(); slot(); more(1); }
+  n = skipped(from, &close, &row); check("one that never comes out: four pictures at most in a touch, and the count is still believed", n >= 1 && n <= 5 && !pace_lost); if (n > 5) printf("      %u\n", n); dec_out++;
+  while (held) slot();
 
   pace_lost = 1; from = taken_n; more(7); for (int i = 0; i < 60; i++) { slot(); more(1); }
   check("while it is not known what is inside, nothing is skipped for it", !skipped(from, &close, &row));

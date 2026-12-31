@@ -11,6 +11,7 @@ enum { G30_NONE, G30_OPENING, G30_READY, G30_PICTURE, G30_FAILED, G30_HUNG };   
 int graph30_open(int w, int h, int from, int wide, int pw, int ph);
 void graph30_give(const unsigned char *p, unsigned n);  /* the stream's settings, or a picture, with start codes. Copies; never waits for the filters */
 void graph30_when(unsigned came, unsigned stamp, unsigned touch);     /* about the picture given next, by the same thread, for the log: when it came, the phone's own clock in it (ms), and the finger it answers, 0: none */
+void graph30_finger(void);                            /* a finger is on the screen or has just left it: for a moment no picture waits behind another, see passed_over. Any thread */
 int graph30_close(void);                               /* the picture away, the display as it was, the filters let go. 0: one of them hangs */
 int graph30_state(void);
 const char *graph30_error(void);                       /* "": none */
