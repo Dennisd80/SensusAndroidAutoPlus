@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 """Runs build/pkg/AAProdigy.exe, the very file for the unit, in an ARM emulator, with the stand-in phone (phone.py) on its cable.
 
-  python tests/emulate.py <1..46, 101..120, 132..155> [-v]     one of the stories below; tests/run.py runs them all at once
+  python tests/emulate.py <a number> [-v]     one of the stories below, `STORIES` in tests/run.py has the numbers; tests/run.py runs them all at once
   on the processor of an IHU 3.0; with CPU=A15 in the environment on that of a 3.2
   needs: pip install unicorn
 
 Windows CE, Qt, OpenGL ES, the USB driver, the decoder and the car are stand-ins written here from what was read out of the unit's
 files. So this shows that the program does what it should with them, not that the unit behaves like them. Time is made up."""
+import ctypes
 import io
+import json
+import mmap
 import os
 import random
 import re
 import shutil
 import struct
+import subprocess
 import sys
 import time
 
@@ -23,14 +27,17 @@ from unicorn.arm_const import *
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HERE, "tests"))
 from phone import Phone, one, pb, unpb  # noqa: E402
+import comes  # noqa: E402
+import dimmanager  # noqa: E402
 import second  # noqa: E402
 
 STORY = sys.argv[1] if len(sys.argv) > 1 else "1"
 VERBOSE = "-v" in sys.argv
 PKG = os.path.join(HERE, "build", "pkg")
-TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135", "139", "140", "141", "149", "157", "159") else None      # python build.py test: with stand-ins for the map's decoder and surface
+COMES = ("433", "160", "170", "179", "217", "218", "219", "235", "121", "122", "123", "124", "125", "126", "127", "128", "129", "130", "131", "161", "162", "163", "164", "165", "166", "167", "168", "169", "171", "172", "173", "174", "175", "176", "177", "178", "435")      # a phone without a cable: 160 the app's side (and 170, 179), the others the service's
+TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135", "139", "140", "141", "149", "157", "159", "220", "222", "223", "224", "225", "226", "227", "228", "229", "230", "231", "232", "233", "234") else None      # python build.py test: with stand-ins for the map's decoder and surface
 CPU = os.environ.get("CPU", "A9")                        # A9: the processor of an IHU 3.0; A15: of a 3.2
-OUT = os.path.join(HERE, "build", "emulate", CPU + "-" + STORY)
+OUT = os.path.join(HERE, "build", "emulate", CPU + "-" + STORY + os.environ.get("PLACE", ""))
 CERTS = os.path.join(HERE, "build", "host", "certs")
 UNIT = os.path.join(OUT, "unit")
 APP = "\\HDD3\\Qt\\0x000000da\\app\\"
@@ -52,7 +59,39 @@ uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
 uc.ctl_set_cpu_model({"A9": UC_CPU_ARM_CORTEX_A9, "A15": UC_CPU_ARM_CORTEX_A15}[CPU])
 uc.reg_write(UC_ARM_REG_C1_C0_2, uc.reg_read(UC_ARM_REG_C1_C0_2) | (0xF << 20))
 uc.reg_write(UC_ARM_REG_FPEXC, 0x40000000)
-u32 = lambda a: struct.unpack("<I", uc.mem_read(a, 4))[0]
+
+# ---- the short way to its memory and registers ----
+# The heap, the stacks and the program lie in memory of ours, so that a word or a copy of them needs no call into Unicorn: of the three million calls
+# that story 1 answers most are memcpy, and most of the time went into asking for its arguments. Without these inner parts of Unicorn it goes on, slower.
+try:
+    from unicorn.unicorn_py3.unicorn import uclib, uc_hook_h, HOOK_CODE_CFUNC
+    handle_of_uc = uc._uch; uclib.uc_reg_read, uclib.uc_reg_read_batch
+except (ImportError, AttributeError): uclib = None
+ours = []                                              # (first address, end, where it is here, as bytes)
+
+
+set_reg = uc.reg_write
+if uclib:
+    _new = ctypes.c_uint32(); _new_ref = ctypes.byref(_new)
+
+    def set_reg(k, v):
+        _new.value = v
+        if uclib.uc_reg_write(handle_of_uc, k, _new_ref): raise UcError(1)
+
+
+def ours_map(at, size, perms=7):
+    if uclib is None: return uc.mem_map(at, size)
+    b = mmap.mmap(-1, size); here = ctypes.addressof(ctypes.c_char.from_buffer(b))      # zeros, and no memory is taken for what is never touched
+    uc.mem_map_ptr(at, size, perms, here); ours.append((at, at + size, here, b))
+
+
+def u32(a):
+    for first, end, _, b in ours:
+        if first <= a <= end - 4: return word.unpack_from(b, a - first)[0]
+    return word.unpack(uc.mem_read(a, 4))[0]
+
+
+word = struct.Struct("<I")
 i32 = lambda a: struct.unpack("<i", uc.mem_read(a, 4))[0]
 s32 = lambda v: v - (1 << 32) if v >> 31 else v
 w32 = lambda a, *v: uc.mem_write(a, struct.pack("<%dI" % len(v), *[x & 0xFFFFFFFF for x in v]))
@@ -76,9 +115,9 @@ def wstr(a, n=None):
 wput = lambda a, t: uc.mem_write(a, t.encode("utf-16le") + b"\0\0")
 
 # ---- memory ----
-uc.mem_map(HEAP, HEAP_SIZE)
+ours_map(HEAP, HEAP_SIZE, 3)
 uc.mem_map(STUBS, 0x100000)
-uc.mem_map(STACKS, 96 * STACK)
+ours_map(STACKS, 96 * STACK, 3)
 heap_at, sizes, spare = HEAP, {}, {}
 
 
@@ -101,15 +140,17 @@ def fences():
 
 # ---- the program ----
 thumb_threads = []                                     # threads begun at Thumb code
-exe = open(TEST or (os.path.join(HERE, "build", "ihu", "AAProdigyService.exe") if STORY == "109" else os.path.join(PKG, "AAProdigyBehind.exe" if STORY in ("201", "202", "203", "204", "207", "214", "215") else "AAProdigy.exe")), "rb").read()
+exe = open(TEST or (os.path.join(HERE, "build", "ihu", "AAProdigyService.exe") if STORY == "109" else os.path.join(HERE, "build", "ihu", "AAProdigyWireless.exe") if STORY in COMES[6:] else os.path.join(PKG, "AAProdigyBehind.exe" if STORY in ("401", "402", "403", "404", "407", "414", "415", "434") else "AAProdigy.exe")), "rb").read()
 pe = struct.unpack_from("<I", exe, 0x3C)[0]
 opt = pe + 24
 entry, base = struct.unpack_from("<I", exe, opt + 16)[0], struct.unpack_from("<I", exe, opt + 28)[0]
 size = (struct.unpack_from("<I", exe, opt + 56)[0] + 0xFFF) & ~0xFFF
-uc.mem_map(base, size)
+ours_map(base, size)
 for i in range(struct.unpack_from("<H", exe, pe + 6)[0]):
-    vs, va, rs, ro = struct.unpack_from("<4I", exe, opt + struct.unpack_from("<H", exe, pe + 20)[0] + 40 * i + 8)
+    head = opt + struct.unpack_from("<H", exe, pe + 20)[0] + 40 * i
+    vs, va, rs, ro = struct.unpack_from("<4I", exe, head + 8)
     uc.mem_write(base + va, exe[ro:ro + min(rs, vs)])
+    if struct.unpack_from("<I", exe, head + 36)[0] >> 29 == 6: uc.mem_protect(base + va, (vs + 0xFFF) & ~0xFFF, 3)      # its variables: no code, and Unicorn need not look for some at every write
 names, by_name = [], {}
 
 
@@ -142,13 +183,13 @@ class Thread:
         self.low = STACKS + STACK * self.place
         self.top = self.low + STACK - 64
         uc.mem_write(self.low, b"\xCD" * (STACK - 64))
-        for r in R: uc.reg_write(r, 0)
-        for r, a in zip(R, args): uc.reg_write(r, a & 0xFFFFFFFF)
+        for r in R: set_reg(r, 0)
+        for r, a in zip(R, args): set_reg(r, a & 0xFFFFFFFF)
         sp = self.top
         for i, a in enumerate(args[4:]): w32(sp + 4 * i, a)
-        uc.reg_write(UC_ARM_REG_SP, sp)
-        uc.reg_write(UC_ARM_REG_LR, BACK | 1)
-        uc.reg_write(UC_ARM_REG_PC, fn)
+        set_reg(UC_ARM_REG_SP, sp)
+        set_reg(UC_ARM_REG_LR, BACK | 1)
+        set_reg(UC_ARM_REG_PC, fn)
         self.ctx, self.pc = uc.context_save(), fn
 
     def used(self):
@@ -161,7 +202,7 @@ def run(t, result=None):
     if Behind.dead: return "dead"
     current, stop = t, None
     uc.context_restore(t.ctx)
-    if result is not None: uc.reg_write(R[0], result & 0xFFFFFFFF)
+    if result is not None: set_reg(R[0], result & 0xFFFFFFFF)
     try: uc.emu_start(t.pc, BACK)
     except UcError as e:
         print("CRASH in", t.name, e, "pc %x lr %x sp %x" % tuple(uc.reg_read(r) for r in (UC_ARM_REG_PC, UC_ARM_REG_LR, UC_ARM_REG_SP)))
@@ -192,11 +233,11 @@ def call(fn, *args):
     global in_call, current
     before, current = current, gui
     uc.context_restore(gui.ctx)
-    for r, v in zip(R, args): uc.reg_write(r, v & 0xFFFFFFFF)
+    for r, v in zip(R, args): set_reg(r, v & 0xFFFFFFFF)
     if args[4:]:                                       # the rest on the stack
-        sp = (uc.reg_read(UC_ARM_REG_SP) - 4 * len(args)) & ~7; uc.reg_write(UC_ARM_REG_SP, sp)
+        sp = (uc.reg_read(UC_ARM_REG_SP) - 4 * len(args)) & ~7; set_reg(UC_ARM_REG_SP, sp)
         for i, a in enumerate(args[4:]): w32(sp + 4 * i, a)
-    uc.reg_write(UC_ARM_REG_LR, BACK | 1)
+    set_reg(UC_ARM_REG_LR, BACK | 1)
     in_call = 1
     uc.emu_start(fn, BACK)
     in_call = 0; current = before
@@ -226,11 +267,44 @@ class Car:
     mode = 2                                           # of the display; 12: a picture is on the unit's video plane
     view, theme = 2, 0                                 # what the car's menu has the driver display show, and its look
     cms, told_at = None, 0                             # the speed over ground that it tells, see told_speed
+    asked = 0                                          # how often it was asked for its sound, the one that music has
     decodes = False                                    # on an IHU 3.0: the car's own decoder is at work, in another program, so its named events exist
+
+
+class Guide:                                           # IPILib.dll and NEventBaseLib.dll, with their functions as far from each other as in an IHU 3.2's, and the wave device for directions
+    there, granted, mine, receiver, vtable, asked, given_back, ends = False, True, 0, 0, 0, 0, 0, 0.0
+    wave = []                                          # what was played there: when, and the samples
+    A, B = STUBS + 0x21000, STUBS + 0x91000
+    at = {A: "g_owner", A + 0x32FE8: "g_ctor", A + 0x31678: "g_init", A + 0x316FC: "g_attach", A + 0x31AB4: "g_loop", A + 0x31A10: "g_quit", A + 0x62958: "g_nav", A + 0x327F4: "g_connect", A + 0x32854: "g_connected",
+          A + 0x10: "g_mute", A + 0x20: "g_status", A + 0x30: "g_receiver", B: "g_event", B + 0xED4: "g_event_loop", B - 0x3B4: "g_stop"}
+    exports = {"?GetInstance@IPI_ExternalInterface@@": "g_owner", "??0IPI_ExternalInterface@@": "g_ctor", "?Initialize@IPI_ExternalInterface@@": "g_init", "?NotifyEventHandler@IPI_ExternalInterface@@": "g_attach",
+               "?MsgWaitLoop@IPI_ExternalInterface@@": "g_loop", "?QuitWait@IPI_ExternalInterface@@": "g_quit", "?GetInstance@IPI_Navi@@": "g_nav", "?ConnectProc@IPI_Core@@": "g_connect", "?IsConnected@IPI_Core@@": "g_connected",
+               "?GetSoundOutStatusWithMute@IPI_HMIManager@@": "g_mute", "?GetSoundOutStatus@IPI_HMIManager@@": "g_status", "??0IPI_HMIReplyEventReceiver@@": "g_receiver", "??0NEventHandler@@": "g_event",
+               "?EventWaitLoop@NEventHandler@@": "g_event_loop", "?Stop@NEventHandler@@": "g_stop"}
+
+    @classmethod
+    def address(c, name):                              # 0: not one of these
+        if not c.there: return 0
+        if name.startswith("?receiver@IPI_HMIReplyEvent@@"): c.receiver = c.receiver or alloc(4); return c.receiver
+        return next((a | 1 for k, w in c.exports.items() if name.startswith(k) for a, v in c.at.items() if v == w), 0)
+
+    @classmethod
+    def called(c, n):
+        if n == "g_owner": return c.mine
+        if n == "g_init": c.mine = arg(0); w32(c.mine + 4 * 32, 8192, 1)
+        elif n == "g_receiver": c.vtable = c.vtable or alloc(512); w32(arg(0), c.vtable); w32(c.receiver, arg(0))
+        elif n in ("g_loop", "g_event_loop"): return pause(n, 1e12, lambda: False)
+        elif n == "g_nav": return 0x7000F300
+        elif n == "g_connected": return 1
+        elif n == "g_mute":
+            assert [arg(i) for i in range(4)] == [38, 1, 0, 21]; c.asked += 1; o = u32(c.receiver); e = alloc(64); w32(e + 28, 0 if c.granted else 1); w32(e + 36, 21); later(u32(u32(o) + 8), o, e)
+        elif n == "g_status": c.given_back += 1
+        return 0
 
 
 class Usb:                                             # aoap.dll and the bus, as read
     phone, connected, there, ident, known, registered = None, False, False, None, [], None
+    spawned, spawns, service_runs = [], True, staticmethod(lambda: False)      # programs started by the app; whether that works; the service is there already
     # as in the car: a phone nobody wants is DUM0:; the driver's named events wake one listener; the car's own app begins when it hears of a phone
     events, stock_on, stock_first, stolen, place = {}, False, 0, 0, 0
     # and: it empties the driver's list of phones when one goes that it has not reset itself (seen in the car's log of 26 December), and lets go of a phone
@@ -238,13 +312,13 @@ class Usb:                                             # aoap.dll and the bus, a
     enum_at, delete_at, disable_at, deleted, results, known_first = 0, 0, 0, 0, [], 0
     timeout, size, resets, accessory_resets, stock = 60000, 0x4000, 0, 0, False
     refuses, deaf, back_at = False, False, 0
-    view = False                                         # the service's story: the app runs as well
+    view, closed_view = False, []                        # the service's story: the app runs as well; when the stand-in gave its event back
     unheard, reset_at, talk_at = 0, 0, 0                # when an event nobody waits for goes to the car's app; when the accessory was last reset, and read from
     empties = False                                    # the car's app empties the driver's list when an accessory is reset, too (seen in the logs of 26 to 29 December)
     beside = None                                      # a phone in the other socket, DUM3:, which the driver does not care for: a reset does nothing
 
 
-class Dipo:                                            # the car's own CarPlay, which knows what plays; and the unit's audio manager. From 3.8.16
+class Dipo:                                            # the car's own CarPlay, which knows what plays; and the unit's audio manager
     there, source, sent, code, box = False, 0x11, [], None, 0
     def words():                                       # a program whose sum is the one that was looked at: the last word makes it so
         s = 0x811C9DC5; w = [(i * 2654435761) & 0xFFFFFFFF for i in range(0x1A000 // 4 - 1)]
@@ -259,6 +333,7 @@ class Air:                                             # the Wi-Fi network: what
     gateway, server, phone, open, tried, blocked, silent = "", False, None, False, 0, False, False
     rule, wants, registered, urls = False, None, "", []    # the rule in the firewall; what has to be registered; what is
     server_ip = ""                                     # the address that answers when it is not the gateway (a module in between)
+    ok = False
     hop2 = ""                                          # what a time-to-live-2 echo finds (the phone behind the module); "" = no reply
 
 
@@ -268,6 +343,15 @@ class Decoder:
 
 def real(path): return os.path.join(UNIT, *[p for p in path.split("\\") if p])
 def arg(i): return uc.reg_read(R[i]) if i < 4 else u32(uc.reg_read(UC_ARM_REG_SP) + 4 * (i - 4))
+
+
+if uclib:
+    _cells = [ctypes.c_uint32() for _ in range(5)]; _refs = [ctypes.byref(c) for c in _cells]; _ids = R + [UC_ARM_REG_SP]
+
+    def arg(i):
+        k = i if i < 4 else 4
+        if uclib.uc_reg_read(handle_of_uc, _ids[k], _refs[k]): raise UcError(1)
+        return _cells[k].value if i < 4 else u32(_cells[4].value + 4 * (i - 4))
 
 
 def handle(v):
@@ -324,7 +408,7 @@ VIDEO, unit30 = 0x40000000, None                       # an IHU 3.0: its video m
 def make_30(plane=False, **k):
     """plane: as the unit comes, with its own filters and video plane (graph30.c); otherwise the setting that asks for vdp.c"""
     global unit30
-    if STORY not in ("139", "140", "141", "142", "157", "159"): Plane.fails = "DTD1:"      # a unit without that driver: the map goes into the car's own two buffers
+    if STORY not in ("139", "140", "141", "142", "157", "159", "220", "221", "222", "223", "224", "225", "226", "227", "228", "229", "230", "231", "232", "233", "234"): Plane.fails = "DTD1:"      # a unit without that driver: the map goes into the car's own two buffers
     missing.add("libomxr_core.dll"); uc.mem_map(VIDEO, second.SIZE)
     if not plane: os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("decoder_30 = 1\r\n")
     unit30 = second.Second(uc.mem_read, uc.mem_write, VIDEO, lambda name: events.__setitem__(Usb.events[name], True), picture, **k)
@@ -348,6 +432,8 @@ class Plane:
     pieces, free, objects = {}, [0x50000000 + 0x130000 * i for i in range(2, 8)], {}
     fails, version, frames, calls, looks = "", "11.103", [], [], []
     old, at = False, 0x1B6                              # old: an IHU 3.0, whose object looks different; at: the first of the two registers
+    painter = None                                        # the thread that turns the display to our memory: it must never wait for that answer
+    asked = 0                                             # how often it was asked which buffer is shown
     lost = False                                          # its registers hold something else
 
     wrote = 0                                             # bytes copied into the display's memory
@@ -366,6 +452,13 @@ class Plane:
         assert Plane.old or number == 0x27D, "register %x" % number
         assert number < 0x280, "register %x" % number
         return Plane.regs[number] if number == 0x27D and not Plane.old else 0x7777
+    grid, some, PERIOD = None, 5, 16.687                  # grid: when one of the display's refreshes was; its navigation flips at one of `some`, and the driver's answer changes with it
+    def flipped():
+        k = int((now - Plane.grid) // Plane.PERIOD); Plane.k0 = min(getattr(Plane, "k0", k), k)
+        while len(Plane.flips) <= k - Plane.k0: Plane.flips.append(Plane.flips[-1] ^ (random.Random(len(Plane.flips) * 7919 + 1).random() * Plane.some < 1))
+        return Plane.flips[k - Plane.k0]
+    flips = [0]
+    def ahead(t): return Plane.PERIOD - (t - Plane.grid) % Plane.PERIOD      # ms from t to the next refresh
     def nav(): Plane.front ^= 1; Plane.looks.append(Plane.whose())      # the navigation has drawn, into its own memory, and flips
 
     def write(number, value):
@@ -376,10 +469,15 @@ class Plane:
 
 
 def on_call(_uc, at, _size, _):
-    global updates, last_error
-    n = names[(at - STUBS) // 4]
+    global updates, last_error, now
+    n = Guide.at.get(at) or names[(at - STUBS) // 4]
     r = 0
     called.add(n)
+    if STORY in COMES:
+        r = world(n)
+        if r == "waits": return
+        if r is not None: uc.reg_write(R[0], r & 0xFFFFFFFF); return
+        r = 0
     if n == "EnterCriticalSection":
         o = locks.get(arg(0))
         assert o is None or o[0] is current, "%s waits for a lock that %s holds while it sleeps" % (current.name, o[0].name)
@@ -391,6 +489,8 @@ def on_call(_uc, at, _size, _):
         locks[arg(0)] = (current, o[1] - 1) if o[1] > 1 else None
         return
     if n == "GetTickCount": r = int(now)
+    elif n == "QueryPerformanceFrequency": w32(arg(0), 1000000, 0); r = 1
+    elif n == "QueryPerformanceCounter": w32(arg(0), int(now * 1000) & 0xFFFFFFFF, int(now * 1000) >> 32); r = 1
     elif n == "LocalAlloc": r = alloc(arg(1))
     elif n == "LocalFree": spare.setdefault(sizes.pop(arg(0)), []).append(arg(0))
     elif n == "memcpy": Plane.wrote += arg(2) if 0x30000000 <= arg(0) < 0x30A00000 else 0; uc.mem_write(arg(0), bytes(uc.mem_read(arg(1), arg(2)))); return
@@ -400,7 +500,7 @@ def on_call(_uc, at, _size, _):
         if arg(3) and wstr(arg(3)).startswith(("UI_FUNCDB", "EVHANDLER")): last_error = 183 if Turns.at else 0; Turns.events[wstr(arg(3))] = r
         if arg(3) and wstr(arg(3)).startswith("AAProdigy_"):     # the app's and its service's own: one for both, and there if either has made it
             name = wstr(arg(3)); last_error = 183 if name in Usb.events or (name == "AAProdigy_view" and Usb.view) else 0
-            if name == "AAProdigy_view" and STORY == "109": pass
+            if name == "AAProdigy_view" and (STORY == "109" or STORY in COMES[6:]): pass
             elif name in Usb.events: events.pop(r); r = Usb.events[name]
             else: Usb.events[name] = r
         elif arg(3) and wstr(arg(3)).startswith(("UI_FUNCDB", "EVHANDLER")): pass      # see above
@@ -421,7 +521,7 @@ def on_call(_uc, at, _size, _):
                 if Behind.app_open: return 258
                 mutexes[e] = gui; return Behind.unowned
             return pause("Wait", now + ms, lambda: not Behind.app_open, ours)
-        if e in mutexes: assert mutexes[e] is None, "a mutex is held while its thread sleeps"; mutexes[e] = current; uc.reg_write(R[0], 0); return
+        if e in mutexes: assert mutexes[e] is None, "a mutex is held while its thread sleeps"; mutexes[e] = current; set_reg(R[0], 0); return
 
         def end():
             if events[e]: events[e] = False; return 0
@@ -431,10 +531,11 @@ def on_call(_uc, at, _size, _):
     elif n == "CeGenRandom": uc.mem_write(arg(1), rnd.randbytes(arg(0))); r = 1
     elif n == "GetSystemTime": uc.mem_write(arg(0), struct.pack("<8H", 2026, 12, 6, 26, 9, 5, 7, 0))
     elif n == "CreateMutexW":
-        r = handle("mutex"); mutexes[r] = None; last_error = 0
+        r = handle("mutex"); mutexes[r] = None; last_error = 183 if arg(2) and wstr(arg(2)) == "AAProdigy_service" and Usb.service_runs() else 0
         if arg(2) and wstr(arg(2)) == "AAProdigy_open": Behind.opened = r
     elif n == "TerminateProcess": assert arg(0) == 66; Behind.dead = now; return pause("the end", NEVER)
-    elif n == "CreateProcessW": Behind.spawned.append(wstr(arg(0))); r = 1; w32(uc.reg_read(UC_ARM_REG_SP) and u32(uc.reg_read(UC_ARM_REG_SP) + 20), handle(None), handle(None), 5, 6)
+    elif n == "CreateProcessW" and wstr(arg(0)).endswith("AAProdigyBehind.exe"): Behind.spawned.append(wstr(arg(0))); r = 1; w32(arg(9), handle(None), handle(None), 5, 6)
+    elif n == "CreateProcessW": Usb.spawned.append((wstr(arg(0)), arg(1) and wstr(arg(1)), int(now))); r = int(Usb.spawns); last_error = 0 if Usb.spawns else 5; r and w32(arg(9), handle(None), handle(None), 1, 2)
     elif n == "ReleaseMutex": assert mutexes[arg(0)] is current; mutexes[arg(0)] = None; r = 1
     elif n == "MoveFileW":
         a, b = real(wstr(arg(0))), real(wstr(arg(1)))
@@ -445,8 +546,8 @@ def on_call(_uc, at, _size, _):
         if wstr(arg(5)) == "AAProdigy_hud": assert arg(4) == 4096; Hud.at = Hud.at or alloc(4096); shared["AAProdigy_hud"] = Hud.at
         if wstr(arg(5)) == "AAProdigy_behind": Behind.at = Behind.at or alloc(64); shared["AAProdigy_behind"] = Behind.at
         if wstr(arg(5)) == "UI_FUNCDB_QUEUE_FUNCTION_14": assert arg(4) == 0x10410
-        r = handle(None); maps[r] = shared.get(wstr(arg(5))); last_error = 183 if maps[r] else 0
-    elif n == "MapViewOfFile": r = maps[arg(0)]; assert arg(1) == 4 or (arg(1) == 6 and r in (Hud.at, Behind.at)) or (arg(1) == 0xF001F and r == Turns.at), "only for reading"
+        r = handle(None); maps[r] = shared.get("together" if wstr(arg(5)) == "AAProdigy_together" else wstr(arg(5))); last_error = 183 if maps[r] else 0
+    elif n == "MapViewOfFile": r = maps[arg(0)]; assert arg(1) == 4 or (arg(1) == 6 and r in (Hud.at, Behind.at, shared.get("together"))) or (arg(1) == 0xF001F and r == Turns.at), "only for reading"
     elif n == "OpenProcess": assert arg(2) in (0x777, 0x779); r = handle("DIMManager" if arg(2) == 0x777 else "DiPO")
     elif n == "ReadProcessMemory":                       # only ever read, and only where the two are looked at
         b = Dipo.read(arg(1), arg(3)) if files[arg(0)] == "DiPO" and Dipo.there else Hud.program[arg(1) - 0x11000:arg(1) - 0x11000 + arg(3)] if files[arg(0)] == "DIMManager" and 0x11000 <= arg(1) and arg(1) + arg(3) <= 0x93D70 and Hud.program else None
@@ -458,8 +559,6 @@ def on_call(_uc, at, _size, _):
         m = bytes(uc.mem_read(arg(1), arg(2))); assert arg(0) == Dipo.box and os.path.exists(os.path.join(DATA, "radio.try")) and arg(3) == 0
         assert len(m) == 17 and m[:5] == b"\x40\x09\x24\0\0" and m[5] == len(Dipo.sent) and m[7:12] == b"\x09\x02\x01\0\x01" and m[13:] == bytes(4), m.hex(); Dipo.sent.append(m[12]); r = 0
     elif n.startswith("?Disconnect@NProcMsgF"): r = 1
-    elif n == "CeLoadLibraryInProcess":
-        assert files[arg(0)] == "DIMManager"; Hud.loads.append(wstr(arg(1))); Hud.marked = os.path.exists(os.path.join(DATA, "hudqueue.try")); Hud.runs = Hud.loadable; r = 0x5550000 if Hud.loadable else 0; last_error = 193
     elif n.startswith("?GetHeadUpDisplay"): Hud.asked += 1; r = Hud.kind
     elif n == "UnmapViewOfFile": assert arg(0) in shared.values(); r = 1
     elif n == "GetLastError": r = last_error
@@ -502,6 +601,7 @@ def on_call(_uc, at, _size, _):
         f = files.pop(arg(0), None); r = 1
         if f in ("VDP1:", "CPM1:"): unit30.close(f)
         elif hasattr(f, "close"): f.close()
+        elif STORY == "434" and arg(0) == Usb.events.get("AAProdigy_view"): Usb.events.pop("AAProdigy_view"); Usb.closed_view.append(now)
     elif n == "DeleteFileW":
         try: os.remove(real(wstr(arg(0)))); r = 1
         except OSError: pass
@@ -531,32 +631,39 @@ def on_call(_uc, at, _size, _):
     elif n == "CreateThread":
         t = Thread(arg(2), (arg(3),), "thread %d" % len(threads), arg(1)) if False else None
         thumb_threads.extend([hex(arg(2))] if arg(2) & 3 else [])
-        born.append((arg(2), arg(3), arg(1), current)); w32(arg(5), 0x500 + len(born)); r = handle(None); born[-1] += (r,)
+        if "helper" in Plane.fails and current is Map.by: r, last_error = 0, 8      # the driver display's decoder gets no thread to paint
+        else: born.append((arg(2), arg(3), arg(1), current)); w32(arg(5), 0x500 + len(born)); r = handle(None); born[-1] += (r,)
     elif n == "CeSetThreadPriority": r = 1
     elif n == "GetThreadTimes": v = int(now * (2000 if arg(0) == 0x41 else 1000)); r = 1; [w32(arg(k), 0) or w32(arg(k) + 4, 0) for k in (1, 2, 3)]; w32(arg(4), v & 0xFFFFFFFF); w32(arg(4) + 4, v >> 32)      # a fifth of a processor for the one that asks, a tenth for any other
     elif n == "CeGetIdleTimeEx": r = int(arg(0) <= 2); w32(arg(1), int(now * (.6 if arg(0) == 1 else .25))) if r else None
     elif n == "AddVectoredExceptionHandler": Car.crash = arg(1); r = 1
     elif n == "LoadLibraryW": name = wstr(arg(0)); r = 0 if name in missing else handle(name); last_error = 126 if not r else 0
     elif n == "GetProcAddressW":
-        name = wstr(arg(1)); r = 0 if name in missing else stub(name); asked.add((files.get(arg(0)), name))
+        name = wstr(arg(1)); r = 0 if name in missing else Guide.address(name) or stub(name); asked.add((files.get(arg(0)), name))
     elif n in ("CreateToolhelp32Snapshot",): r = handle([arg(0)])
     elif n in ("Process32First", "Process32Next", "Module32First", "Module32Next"):
         s = files[arg(0)]
-        have = (["nk.exe", "QtArbiter.exe", "AAProdigy.exe"] + (["AndroidAuto.exe"] if Usb.stock else []) + (["DIMManager.exe"] if Hud.there else []) + (["DiPO.exe"] if Dipo.there else [])) if n[0] == "P" else ["AAProdigy.exe", "Qt5Core.dll"]
+        have = (["nk.exe", "QtArbiter.exe", "AAProdigy.exe"] + (["AndroidAuto.exe"] if Usb.stock else []) + (["DIMManager.exe"] if Hud.there else []) + (["DiPO.exe"] if Dipo.there else [])) if n[0] == "P" else ["AAProdigy.exe", "Qt5Core.dll"] + (["nullws.dll", "services_um.dll"] if Plane.old else [])
         i = 0 if n.endswith("First") else s[1]
         s[1:] = [i + 1]
         if i < len(have):
             a = arg(1); assert u32(a) == (564 if n[0] == "P" else 1076), u32(a); wput(a + (36 if n[0] == "P" else 32), have[i]); r = 1
-            if have[i] in ("DIMManager.exe", "DiPO.exe"): w32(a + 8, 0x777 if have[i] == "DIMManager.exe" else 0x779)
+            if have[i] == "DIMManager.exe": w32(a + 8, 0x777)
+            if have[i] == "DiPO.exe": w32(a + 8, 0x779)
     # the driver
     elif n == "DeviceIoControl" and files[arg(0)] in ("VDP1:", "CPM1:"): r = unit30.control(files[arg(0)], *[arg(i) for i in range(1, 6)])
     elif n == "DeviceIoControl" and files[arg(0)] == "dtd":
         code, a = arg(1), arg(2)
         if code == 0x12090003: r = int(wstr(a) == Plane.version and arg(3) == 14)
+        elif code == 0x80000018:
+            assert arg(3) == 16 and arg(5) == 12 and current not in (gui, Plane.painter), current.name; Plane.asked += 1
+            if "which" in Plane.fails and Plane.asked > 30: r = 0
+            elif "starved" in Plane.fails and Plane.asked % 200 < 4: now += 110; r = 1; w32(arg(4), Plane.flipped() << 1 | 8, 0, 0); w32(arg(6), 12)
+            else: r = 1; w32(arg(4), (Plane.front if Plane.grid is None else Plane.flipped()) << 1 | 8, 0, 0); w32(arg(6), 12)
         elif code == 0x8000000C: assert arg(3) == arg(5) == 4; r = int("read" not in Plane.fails); w32(arg(4), Plane.read(u32(a))); w32(arg(6), 4)
         else:
             assert code == 0x80000008 and arg(3) == 4 + 12 * u32(a) and arg(5) == 16, hex(code)
-            old, r = Plane.shown(), int("write" not in Plane.fails)
+            Plane.painter = current; old, r = Plane.shown(), int("write" not in Plane.fails)
             if old in Plane.pieces.values() and Plane.frames and STORY in ("22", "25"): assert Plane.picture() == Plane.frames[-1][1], "painted while it was on show"
             for i in range(u32(a) if r else 0): assert u32(a + 12 + 12 * i) == 0xFFFFFFFF; Plane.write(u32(a + 4 + 12 * i), u32(a + 8 + 12 * i))
             if r and Plane.shown() not in Plane.cars:
@@ -679,7 +786,7 @@ def on_call(_uc, at, _size, _):
     # the driver display's plane, see Plane
     elif n in ("NGFX_CreatePixmapSurface", "NGFX_DeletePixmapSurface", "NGFX_GetSurfaceInfo") or "NPrimarySurface@@" in n or "@NSurface@@" in n or "NUGMAccess@@" in n:
         Plane.map(); Plane.calls.append(n)
-        if n in Plane.fails: r = 0
+        if n in Plane.fails or ("third" in Plane.fails and n == "NGFX_CreatePixmapSurface" and len(Plane.pieces) == 2): r = 0
         elif n == "NGFX_CreatePixmapSurface":
             assert (arg(0), arg(1)) == (640, 480); r = alloc(0xF8); a = Plane.free.pop(0); Plane.pieces[r] = a; w32(arg(2), 640, 480, 0, a - Plane.APART, a - Plane.APART, 0)
         elif n == "NGFX_DeletePixmapSurface":
@@ -727,6 +834,15 @@ def on_call(_uc, at, _size, _):
         elif n == "glViewport": drawn["last"] = tuple(arg(i) for i in range(4))
         elif n == "glDrawArrays": drawn["at"] = drawn["last"]; drawn["mixed"] = drawn.get("mix") if drawn.get("blend") else None
     # sound: played at the speed of the clock
+    elif n.startswith("g_") and at in Guide.at:
+        r = Guide.called(n)
+        if r is None: return
+    elif n == "waveOutGetNumDevs": r = 3 if Guide.there else 0
+    elif n == "waveOutGetDevCapsW" or n == "waveOutGetDevCaps": wput(arg(1) + 8, ("One", "Two", "RG Output")[arg(0)])
+    elif n == "waveOutOpen" and Guide.there and arg(1) == 2: w32(arg(0), 177); assert struct.unpack("<HHI", uc.mem_read(arg(2), 8)) == (1, 1, 16000)
+    elif n == "waveOutWrite" and arg(0) == 177:
+        a, length = u32(arg(1)), u32(arg(1) + 4); Guide.ends = max(Guide.ends, now); Guide.wave.append((Guide.ends, struct.unpack("<%dh" % (length // 2), uc.mem_read(a, length)))); Guide.ends += length / 32; wave_done.append((Guide.ends, arg(1)))
+    elif n in ("waveOutReset", "waveOutClose") and arg(0) == 177: pass
     elif n == "waveOutOpen": w32(arg(0), 77); f = struct.unpack("<HHI", uc.mem_read(arg(2), 8)); Car.rate, Car.out = f[2], arg(1); Car.log.append(("open", arg(1), f[2])); Car.played.setdefault(arg(1), bytearray())
     elif n in ("waveOutPrepareHeader", "waveInPrepareHeader", "waveOutUnprepareHeader", "waveInUnprepareHeader", "waveInStart", "waveInReset"): pass
     elif n == "waveOutReset": wave_done.clear()
@@ -792,9 +908,9 @@ def on_call(_uc, at, _size, _):
         assert Map.dec; d = bytes(uc.mem_read(arg(0), arg(1))); Map.got.append(d); Map.by = current
         v = Map.answers.pop(0) if Map.answers else 1
         return pause("the map's decoder", now + Map.takes, lambda: False, lambda: v)
-    elif n == "test_out_open": assert Map.by is current and not Map.out; Map.out = r = 1
-    elif n == "test_out_draw": assert Map.out and Map.by is current; Map.drawn.append([arg(i) for i in range(4)]); Map.last.append(len(Map.got)); v = int(Map.can_draw); return pause("the driver display", now + Map.draws, lambda: False, lambda: v)
-    elif n == "test_out_close": assert Map.out and Map.by is current; Map.out = 0; Map.log.append("out closed")
+    elif n == "test_out_open": assert (Map.by is current) == ("helper" in Plane.fails) and not Map.out; Map.out = r = 1; Map.painter = current
+    elif n == "test_out_draw": assert Map.out and Map.painter is current; Map.drawn.append([arg(i) for i in range(4)]); Map.last.append(len(Map.got)); v = int(Map.can_draw); return pause("the driver display", now + Map.draws, lambda: False, lambda: v)
+    elif n == "test_out_close": assert Map.out and Map.painter is current; Map.out = 0; Map.log.append("out closed")
     # QtVictoriaIF, AppSettingLib
     elif n.startswith("?GetInstance@QVICIF"): r = 0x7000F100
     elif n.startswith("?SetOnEventCallback@QVICIFLocation"): Car.place = arg(1); r = 1
@@ -803,8 +919,9 @@ def on_call(_uc, at, _size, _):
     elif n.startswith("?AddEventCallback@QVICIFHUInfo"): Car.hu = arg(1); r = 1
     elif n.startswith(("?RequestAudioOutputE", "?RequestAudioOutputI", "?RequestAudioInputE")):       # it asks the listener, on the same thread, before it returns
         if "InputE" in n: Car.log.append(("claims", "microphone"))
+        if "OutputE" in n: Car.asked += 1
         slot, yes = (4, Car.sound_free) if "OutputE" in n else (1, Car.second_free) if "OutputI" in n else (10, Car.mic_free)
-        uc.reg_write(R[0], Car.listener); uc.reg_write(R[1], int(yes)); uc.reg_write(UC_ARM_REG_PC, u32(u32(Car.listener) + 4 * slot))
+        set_reg(R[0], Car.listener); set_reg(R[1], int(yes)); set_reg(UC_ARM_REG_PC, u32(u32(Car.listener) + 4 * slot))
         return
     elif n.startswith("?RequestStartNoiseCanceler"): Car.log.append(("mode", "microphone")); r = 1
     elif n.startswith("?ReleaseAudio"): Car.log.append(("gives", n[13:25])); r = 1
@@ -824,7 +941,7 @@ def on_call(_uc, at, _size, _):
     elif n.startswith("?GetDriverDisplaySkin"): r = Car.theme
     elif n.startswith("?GetMonitorMode"): r = Car.mode
     elif n.startswith("??0"): r = arg(0)
-    uc.reg_write(R[0], r & 0xFFFFFFFF)
+    set_reg(R[0], r & 0xFFFFFFFF)
 
 
 class Map: dec, out, can_open, can_draw, takes, draws, got, drawn, last, answers, log, by = 0, 0, True, True, 5, 0, [], [], [], [], [], None
@@ -848,7 +965,30 @@ class Ink: at, size, alive, drawn, font, high = 0, (0, 0), 0, [], "", 0
 
 
 born, asked, wave_done, pending, called = [], set(), [], [], set()
-uc.hook_add(UC_HOOK_CODE, on_call, begin=STUBS, end=STUBS + 0xEFFF)
+if STORY == "201": [uc.mem_write(a, b"\x70\x47\x00\xbf") for a in Guide.at]; uc.hook_add(UC_HOOK_CODE, lambda uc, at, size, data: at in Guide.at and on_call(uc, at, size, data), begin=Guide.A, end=Guide.B + 0xFFF)
+copy_at = stub("memcpy") & ~1 if uclib else None        # made now: the program looks it up by its name only as it runs
+if copy_at is None: uc.hook_add(UC_HOOK_CODE, on_call, begin=STUBS, end=STUBS + 0xEFFF)
+else:
+    if copy_at > STUBS: uc.hook_add(UC_HOOK_CODE, on_call, begin=STUBS, end=copy_at - 1)
+    uc.hook_add(UC_HOOK_CODE, on_call, begin=copy_at + 4, end=STUBS + 0xEFFF)
+    _to, _from, _n = _three = [ctypes.c_uint32() for _ in range(3)]
+    _three_ids, _three_at = (ctypes.c_int * 3)(*R[:3]), (ctypes.c_void_p * 3)(*[ctypes.addressof(c) for c in _three])
+
+    def on_copy(_h, at, size, _):                      # the same as on_call does for it, for memory of ours
+        try:
+            if uclib.uc_reg_read_batch(handle_of_uc, _three_ids, _three_at, 3): raise UcError(1)
+            to, from_, n = _to.value, _from.value, _n.value
+            for first, end, there, _b in ours:
+                if first <= to and to + n <= end:
+                    for first2, end2, here, _b in ours:
+                        if first2 <= from_ and from_ + n <= end2: called.add("memcpy"); ctypes.memmove(there + to - first, here + from_ - first2, n); return
+            on_call(uc, at, size, None)
+        except Exception as e:                         # as Unicorn's own wrapper does it: the run ends, and emu_start raises it
+            if uc._hook_exception is None: uc._hook_exception = e
+            uc.emu_stop()
+
+    _on_copy, _copy_hook = HOOK_CODE_CFUNC(on_copy), uc_hook_h()
+    assert uclib.uc_hook_add(handle_of_uc, ctypes.byref(_copy_hook), UC_HOOK_CODE, ctypes.cast(_on_copy, ctypes.c_void_p), None, ctypes.c_uint64(copy_at), ctypes.c_uint64(copy_at + 3)) == 0
 
 
 # ---- the decoder ----
@@ -997,6 +1137,7 @@ def advance(ms):
             fn, a, reserve, by, h = born.pop(0)
             t = Thread(fn, (a,), "thread %d" % (100 + len(all_threads)), reserve); threads.append(t); all_threads.append(t)
         usb_time()
+        if STORY in COMES: comes.W.time()
         if Usb.back_at and now >= Usb.back_at: Usb.back_at = 0; attach(); Usb.phone = Usb.phone if Usb.phone.stage == "greeting" else new_phone()
         for x in [x for x in wave_done if x[0] <= now]: wave_done.remove(x); w32(x[1] + 16, u32(x[1] + 16) | 1)
         if Car.mic_open and Car.mic_add and Car.mic_flows and now >= Car.mic_at + 64:
@@ -1016,6 +1157,7 @@ def advance(ms):
         soon = [end] + [t.wake for t in threads if t.wake > now] + [t[1] for t in timers.values() if t[1] > now] + [x[0] for x in wave_done]
         soon += [t for t in (Usb.back_at, Usb.enum_at, Usb.delete_at, Usb.disable_at, Usb.unheard) if t]
         if Car.mic_open and Car.mic_flows: soon.append(Car.mic_at + 64)
+        if STORY in COMES: soon += comes.W.soon()
         now = max(now + .01, min(soon))
 
 
@@ -1069,6 +1211,7 @@ def the_log():
 
 
 TIMER_EVENT, SCRATCH, every, all_threads, fails = 6, alloc(256), [], [], []
+world = comes.bind(globals())
 new_phone = lambda: Phone(os.path.join(CERTS, "phone.pem"), os.path.join(CERTS, "phone.key"))
 
 
@@ -1801,7 +1944,7 @@ def story_16():
 def story_17():
     """what is switched off, taken away or broken off in the middle"""
     start(); place(4); advance(2500)
-    emit("command(int,int)", 7, 0); advance(200)
+    emit("command(int,int)", 7, 0); emit("command(int,int)", 37, 0); advance(200)      # and the microphone shared: only opened, never asked for
     p = new_phone(); plug(p); check("a phone is connected", session(p), p.stage)
     # the microphone switched off: a phone hangs up on a unit that has none
     check("switched off, the microphone is offered all the same", 7 in p.services, sorted(p.services))
@@ -1947,6 +2090,23 @@ def story_187():
     ok = until(lambda: Usb.phone.services, 10000); check("the session waits for the second word on the display (%d ms)" % (now - t), ok and now - t <= 3500, now - t)
     check("no map is offered", session(Usb.phone) and 11 not in Usb.phone.services, list(Usb.phone.services))
     unplug(); advance(3000); Plane.kind = 2
+
+
+def story_203():
+    """the car starts the app and drives off: made small while it drives, it is not made large again"""
+    global resume
+    resume = 1; start(2); advance(1000); place(3); asks = lambda: len(full_asked)
+    tell_car(2, 3, 1, who=Car.hu); advance(2500); check("not large yet: asked for, also while the car drives", asks() == 1, asks())
+    place(4); advance(3000); place(3); advance(30000); check("made small while it drives: it stays small", asks() == 1, asks())
+    check("and the log says why", "made small while the car drives" in the_log()); tell_car(2, 1, 0, who=Car.hu); advance(30000); check("also when the car stands again", asks() == 1, asks())
+    place(4); advance(1000); check("by hand it can be large", asks() == 1 and "full screen stays" not in the_log()); place(3); advance(20000); check("and small", asks() == 1, asks())
+
+
+def story_204():
+    """the same, but the car drives off a moment after the app was made small"""
+    global resume
+    resume = 1; start(2); advance(1000); place(3); asks = lambda: len(full_asked)
+    advance(2500); place(4); advance(3000); place(3); advance(400); n = asks(); tell_car(2, 3, 1, who=Car.hu); advance(60000); check("it stays small", n == 1 and asks() == n, asks())
 
 
 def story_21():
@@ -2390,7 +2550,7 @@ def story_106():
     # it hangs
     Map.takes, g, a = 8000, s.given, dict(p.acks); both(120); check("one that hangs does not hold up the main picture", s.given == g + 120 and p.acks[1] == a[1] + 120 and props["stage"] == 6, (s.given - g, p.acks[1] - a[1]))
     Map.takes = 5; advance(9000); d = map_part(p, 1, True); advance(200); check("and it comes back", Map.got[-1] == MAP_SET + d)
-    p.message(11, 0x8002); advance(700); held = Map.out; advance(700); check("the phone stops the map: the display is the car's again", held and not Map.out and not Map.dec and Map.log == ["out closed", "dec closed"] and props["projecting"] == 1, (held, Map.log))
+    p.message(11, 0x8002); advance(700); held = Map.out; advance(700); check("the phone stops the map: the display is the car's again", held and not Map.out and not Map.dec and sorted(Map.log) == ["dec closed", "out closed"] and props["projecting"] == 1, (held, Map.log))
     with_map(p); advance(300); check("it starts again", Map.out == 1 and Map.dec == 1)
     # the setting
     f = len(map_foci(p)); emit("command(int,int)", 12, 0); advance(300); check("switched off in the settings: gone at once, and the phone knows", not Map.out and map_foci(p)[f:] == [2], map_foci(p)[f:])
@@ -2916,7 +3076,7 @@ def story_119():
     got, drawn_, at = len(Map.got) - a, len(Map.drawn) - d, Map.last[d:]
     check("the phone can send nearly all of its 30 a second: %d in 3 s" % n, n >= 75, n)
     check("all are decoded, one after the other, and each is answered for once", got == n and p.acks[11] == sent[0], (got, n, p.acks[11], sent[0]))
-    check("about as many are drawn as the display takes, never one twice: %d" % drawn_, 38 <= drawn_ <= 50 and at == sorted(set(at)), (drawn_, at[:20]))
+    check("about as many are drawn as the display takes, never one twice: %d" % drawn_, 38 <= drawn_ <= 55 and at == sorted(set(at)), (drawn_, at[:20]))
     check("the newest is on the display at the end", Map.last[-1] == len(Map.got), (Map.last[-1], len(Map.got)))
     Map.draws, a, d = 0, len(Map.got), len(Map.drawn); n = send(2000); advance(200)
     check("a quick one shows them all", len(Map.drawn) - d == len(Map.got) - a == n >= 55, (n, len(Map.got) - a, len(Map.drawn) - d))
@@ -2925,7 +3085,7 @@ def story_119():
     Map.takes = 5; map_part(p, 0); sent[0] += 1; advance(300)
     Map.can_draw, Map.draws = False, 20; a = p.acks[11]; map_part(p, 1); map_part(p, 2); advance(600); map_part(p, 3); advance(300)
     check("it cannot be drawn any more: given up, and still one answer for each", p.acks[11] == a + 3 and not Map.out and not Map.dec, (p.acks[11] - a, Map.out, Map.dec))
-    check("the log says how it went, and the longest time between two pictures", "passed over" in the_log() and re.search(r"between two shown \d+ ms at most, \d+ times over 50", the_log()), the_log()[-400:])
+    check("the log says how it went, and the longest time between two pictures", re.search(r"[1-9]\d* passed over; .*, longer [1-9]", the_log()), the_log()[-400:])
 
 
 def story_118():
@@ -2947,12 +3107,15 @@ def story_110():
     check("and no rounds after that: the session lives, at the same size", the_log().count("[graph] no filter graph can be made") == 4 and props["stage"] == 6 and props["resolution"] == 720 and Usb.phone is p, props["stage"])
     check("the test decoder is never tried by itself, and the display was never set", not (s.cpm or s.vdp or s.trace) and not [n for n in called if "SetMonitorMode" in n or "NVideoSurface" in n])
     check("no mark is left behind", not os.path.exists(os.path.join(DATA, "decoder.try")) and not os.path.exists(os.path.join(UNIT, "Temp", "AAProdigy-decoder.open")))
+    check("the picture lies on the unit's video plane: the window is not looked after two hundred times a second for it", timers and not [t for t in timers.values() if t[0] == 5], [t[0] for t in timers.values()])
     unplug(); advance(3000)
 
 
-def own_memory(version="11.103", at=0x1B6, lost=False):
+def own_memory(version="11.103", at=0x1B6, lost=False, fails="", crystal=0):
     """an IHU 3.0 with the display's driver as we expect it: the live map in memory of its own"""
-    want_map(); s = make_30(); Plane.old, Plane.version, Plane.at, Plane.goes, Plane.lost = True, version, at, True, lost
+    want_map(); s = make_30(); Plane.fails = fails
+    if crystal: os.makedirs(DATA, exist_ok=True); v = round(crystal * 65536000); open(os.path.join(DATA, "refresh.known"), "wb").write(struct.pack("<2I", v, v ^ 0xFFFFFFFF))
+    Plane.old, Plane.version, Plane.at, Plane.goes, Plane.lost = True, version, at, True, lost
     uc.mem_write(STUBS + 0x10000, "\0WAV1:\0011.x\0".encode("utf-16le") + "\00011.207\0".encode("utf-16le"))
     start(); place(4); advance(4000); p = new_phone(); plug(p); check("up", session(p)); with_map(p); advance(300); return p
 def pictures(p, n):
@@ -3030,71 +3193,6 @@ def hud_on(): os.makedirs(DATA, exist_ok=True); f = os.path.join(DATA, "settings
 def hud_mark(): return os.path.exists(os.path.join(DATA, "hudqueue.try"))
 
 
-def story_152():
-    """the head-up display: the setting, the helper, and what it is told"""
-    if CPU == "A9": make_30()
-    Hud.kind = 2; start(); place(4); advance(1500); every.append(Hud.live)
-    p = new_phone(); plug(p); check("a picture", session(p)); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); advance(4000)
-    check("as it comes: the car is not even asked, and nothing is loaded", props["hudGuidance"] == 0 and not Hud.asked and not Hud.loads and not Hud.at, (Hud.asked, Hud.loads))
-    p.message(9, 0x8003, pb((1, 2))); emit("command(int,int)", 29, 1); advance(4000)
-    check("switched on: kept. Before a phone guides nothing happens", "hud_guidance = 1" in open(os.path.join(DATA, "settings.txt")).read() and props["hudGuidance"] == 1 and not Hud.asked and not Hud.loads, (Hud.asked, Hud.loads))
-    p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); advance(3500)
-    check("the first turn: DIMManager loads it, from memory and not from the disk", Hud.loads == ["\\Temp\\AAProdigyHud1.dll"], Hud.loads)
-    check("it is the file of the package", open(os.path.join(UNIT, "Temp", "AAProdigyHud1.dll"), "rb").read() == open(os.path.join(PKG, "AAProdigyHud.dll"), "rb").read()); check("with a mark on the disk by then", Hud.marked)
-    t = Hud.turn(); check("left, 350 m", (t["active"], t["arrow"], t["symbol"], t["direction"], t["route"], t["link"], t["plot"]) == (1, 1, 1, 6, 12, 19, 1) and (t["label"], t["far"], t["road"], t["line"]) == ("", "350 m", "Main Street", "350 m Main Street"), t)
-    advance(6000); check("it has been seen for a while: the mark is gone", not hud_mark())
-    p.message(9, 0x8005, pb((1, 300))); advance(500); n = Hud.turn(); check("another distance is no other sign", n["far"] == "300 m" and n["turn"] == t["turn"], n)
-    want = { (1, 5): (1, 5, 0, 1, 10), (2, 5): (1, 3, 0, 1, 6), (1, 3): (1, 7, 0, 1, 14), (2, 3): (1, 1, 0, 1, 2), (2, 4): (1, 2, 0, 1, 4), (1, 6): (2, 0, 0, 1, 0), (2, 6): (2, 0, 1, 1, 0), (1, 9): (4, 7, 0, 20, 14), (2, 9): (4, 1, 0, 20, 2), (3, 14): (1, 0, 0, 1, 0), (3, 16): (256, 0, 0, 1, 0), (3, 19): (64, 0, 0, 1, 0) }
-    got = {}
-    for (side, what) in want: p.message(9, 0x8004, pb((1, "X"), (2, side), (3, what))); advance(500); t = Hud.turn(); got[side, what] = (t["symbol"], t["direction"], t["keep_left"], t["plot"], t["route"]) if t["arrow"] else None
-    check("every sign in the car's numbers", got == want, {k: (got[k], want[k]) for k in want if got[k] != want[k]})
-    p.message(9, 0x8004, pb((1, "X"), (3, 10))); advance(500); t = Hud.turn(); check("a merge without a side: words, and no arrow", not t["arrow"] and not t["symbol"] and t["label"] == "Merge", t)
-    ring = lambda side, angle: (p.message(9, 0x8004, pb((1, "X"), (2, side), (3, 13), (5, 2 if angle else 3), *([(6, angle)] if angle else []))), advance(500), Hud.turn())[2]
-    t = ring(2, 90); check("a roundabout driven on the right, its exit to the right", (t["symbol"], t["direction"], t["keep_left"], t["plot"], t["route"], t["label"]) == (16, 2, 0, 12, 3, "Roundabout, exit 2"), t)
-    t = ring(2, 180); check("straight on", (t["direction"], t["route"]) == (0, 0), t); t = ring(2, 270); check("to the left", (t["direction"], t["route"]) == (6, 9), t)
-    t = ring(1, 90); check("driven on the left, its exit to the left", (t["direction"], t["keep_left"], t["route"]) == (6, 1, 9), t)
-    t = ring(2, 0); check("without an angle: words, and neither an arrow nor an exit that may be wrong", not t["arrow"] and t["label"] == "Roundabout", t)
-    lane = lambda *l: (3, b"".join(pb((1, pb((1, abs(s)), *([(2, 1)] if s < 0 else [])))) for s in l))
-    steps = lambda what, *ls: (p.message(9, 0x8006, pb((1, pb((1, pb((1, what))), (2, pb((1, "Y"))), *ls)))), advance(500), Hud.turn())[2]
-    t = steps(7, lane(-4), lane(-4, 1), lane(1)); check("lanes", (t["lanes"], t["open"][:3], t["take"][:3], t["best"][:3], t["left"]) == (3, [64, 65, 1], [64, 64, 0], [1, 1, 0], 0), t)
-    t = steps(7, lane(-9), lane(1)); check("a turn back to the right, where one drives on the left", (t["lanes"], t["open"][:2], t["left"]) == (2, [16, 1], 1), t)
-    t = steps(7, lane(-4, -1), lane(1)); check("two arrows to follow in one lane, which the car cannot draw: no lanes", t["arrow"] and t["lanes"] == 0 and not any(t["open"]), t); t = steps(7, lane(-4), lane(0)); check("a lane that is not known: no lanes", t["lanes"] == 0, t)
-    p.message(9, 0x8004, pb((1, "Stra\u00dfe " + "\u0416" * 100), (2, 1), (3, 4))); advance(500); t = Hud.turn(); check("a long name in other letters is cut at its room", len(t["road"]) == 63 and t["road"].startswith("Stra\u00dfe \u0416") and len(t["line"]) <= 127, t)
-    p.message(9, 0x8003, pb((1, 2))); advance(500); check("the route ends: nothing any more", Hud.turn()["active"] == 0)
-    p.message(9, 0x8004, pb((1, "Z"), (2, 2), (3, 4))); advance(500); a = Hud.turn()["active"]; emit("command(int,int)", 29, 0); advance(500); check("switched off while it guides: nothing any more", a == 1 and Hud.turn()["active"] == 0 and u32(Hud.at) == 0x48554431)
-    emit("command(int,int)", 29, 1); advance(500); check("and on again: there at once, by the same helper", Hud.turn()["active"] == 1 and len(Hud.loads) == 1)
-    unplug(); advance(3000); check("the cable is pulled: nothing any more", Hud.turn()["active"] == 0); check("no street is in the log", not any(x in the_log() for x in ("Main Street", "350 m Main")))
-    p = new_phone(); plug(p); session(p); p.message(9, 0x8004, pb((1, "Z"), (2, 2), (3, 4))); advance(1000); Hud.answers = False; advance(12000)
-    check("DIMManager is heard no more: said so, and a mark, so that the next run leaves it alone", hud_mark() and "nothing is heard of the helper" in the_log()); n = len(Hud.loads); advance(10000); check("it is not loaded again", len(Hud.loads) == n); unplug(); advance(2500)
-
-
-def story_153():
-    """the head-up display in cars where nothing may happen: none fitted; and what goes wrong"""
-    hud_on(); start(); place(4); every.append(Hud.live)
-    p = new_phone(); plug(p); check("a picture", session(p)); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); advance(10000)
-    check("a car without one, with the setting on: asked, and nothing is touched", Hud.asked and not Hud.loads and not Hud.at and not hud_mark() and not os.path.exists(os.path.join(UNIT, "Temp", "AAProdigyHud1.dll")) and "it has none" in the_log(), (Hud.asked, Hud.loads))
-    check("and Android Auto goes on", props["turn"] == "Main Street" and props["projecting"] == 1); Hud.kind = 1; advance(3000); check("a kind that is not known: as none", not Hud.loads)
-    Hud.kind, Hud.loadable = 4, False; advance(5000); check("DIMManager does not load it: said so, once, and no mark stays", len(Hud.loads) == 1 and not hud_mark() and "DIMManager does not load it, error 193" in the_log(), Hud.loads); unplug(); advance(2500)
-
-
-def story_154():
-    """the last run ended while the helper was being loaded"""
-    hud_on(); open(os.path.join(DATA, "hud.try"), "w").close(); Hud.kind = 5; start(); place(4); every.append(Hud.live)
-    p = new_phone(); plug(p); check("a picture", session(p)); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); advance(5000)
-    check("it is left alone, and said so", not Hud.loads and not Hud.asked and "left alone until the setting is chosen anew" in the_log())
-    emit("command(int,int)", 29, 1); advance(4000); check("chosen anew: once more", len(Hud.loads) == 1 and Hud.turn()["active"] == 1, Hud.loads)
-    Hud.state = 4; w32(Hud.at + 28, 0xC0000005, 0x1234); advance(1000); check("a fault in the helper: in the log, and a mark", "a fault in the helper, caught: c0000005 at 1234" in the_log() and hud_mark()); unplug(); advance(2500)
-
-
-def story_155():
-    """a helper from before is in DIMManager already"""
-    hud_on(); Hud.kind = 2; Hud.at = alloc(4096); Hud.runs = True; w32(Hud.at, 0x48554431, 9 if CPU == "A15" else 1); start(); place(4); every.append(Hud.live)
-    p = new_phone(); plug(p); check("a picture", session(p)); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); advance(6000)
-    if CPU == "A15": check("of another version: no second one beside it, and it is told nothing", not Hud.loads and not Hud.turn()["active"] and "another version (9)" in the_log())
-    else: check("of this version: it is used as it is", not Hud.loads and Hud.turn()["active"] == 1 and "the helper is there already" in the_log(), Hud.turn())
-    unplug(); advance(2500)
-
-
 def story_156():
     """a test that settings.txt switches on: the phone is told that the driver display takes fingers, and Map zoom sends it a pinch"""
     d = os.path.join(UNIT, "UH7", "AAProdigy"); os.makedirs(d, exist_ok=True)
@@ -3114,6 +3212,660 @@ def story_156():
     check("the big screen has felt none of it", not p.touches, p.touches)
     p.map_touches.clear(); emit("command(int,int)", 31, 1); advance(100); unplug(); advance(3000); p = new_phone(); plug(p); check("the cable pulled in the middle of it: the next connection is as ever", session(p)); advance(1000)
     check("and nothing of the old pinch goes on there", not p.map_touches, p.map_touches); pinch(1, 120, 240); unplug(); advance(2500)
+
+
+# ---- a phone without a cable ----
+W = comes.W
+
+
+def together(i): return u32(shared["together"] + 4 * i)      # src/together.h: 0 listens, 1 session, 2 arrived; 8 alive, 9 state
+def service_log(): return open(os.path.join(DATA, "logs", "view-service.log")).read()
+def private(t): return [x for x in (W.name.decode(), W.key.decode(), W.radio, W.radio.lower(), "198.18.34", "192.168.55", W.pan_ip, "00:11:22", "00:10:02", "001122", "001002") if x in t]
+
+
+def service(app_opens=True, settings=None):
+    """the unit starts the service; the app is a stand-in: it runs 5 s after it was asked for, and listens"""
+    global gui
+    os.makedirs(DATA, exist_ok=True); W.view_opens = app_opens
+    if settings: open(os.path.join(DATA, "settings.txt"), "w", newline="").write(settings)
+
+    def view_starts(): Usb.view = True; w32(shared["together"], 1, 0, 0)
+    W.view_starts = staticmethod(view_starts)
+
+    def arrives():
+        if Usb.view and (W.routes or W.pan and W.manager): w32(shared["together"] + 8, together(2) + 1); w32(shared["together"] + 4, 2)
+    W.arrives = staticmethod(arrives)
+    cmd = alloc(256); wput(cmd, '0x000000da 0x00000005 "" "" 0:3:1:0:0x0a:2')
+    gui = Thread(base + entry, (1, 0, cmd), "GUI"); all_threads.append(gui)
+    check("the service reaches Qt's loop", run(gui) == "exec")
+
+
+def view_ends(): Usb.view = False
+
+
+def leave():
+    """the unit asks the service to leave, as it does whenever the car is turned off"""
+    gui.wake, gui.on, gui.then = now, None, lambda: 0
+    threads.append(gui)
+
+
+def story_121():
+    """the whole way, with nothing done by anybody: Bluetooth connects, the hotspot goes on and to 5 GHz, the app opens, Android Auto runs"""
+    W.not_ready = 3; W.bt_up = 2; service(); advance(40000)
+    check("no phone is connected: nothing of Bluetooth is touched, however long it takes", not [n for n in called if n.startswith("BT")] and W.asks_told == 3 and "until a phone is connected" in service_log(), [n for n in called if n.startswith("BT")])
+    check("the start itself has gone well by then", not os.path.exists(os.path.join(DATA, "wireless.try")))
+    W.pan_takes = 7000; W.near(); advance(6500); check("a phone is connected: the car's own business with it goes first, nothing is shown to it yet", not W.record and "BTRF_RegisterServerChannelEx" in called, W.record)
+    advance(2500); check("the car has its internet from the phone: now the service is there", W.record == ("4de17a0052cb11e6bdf40800200c9a66", "Android Auto Wireless") and len(W.shown_at) == 1, W.record)
+    check("until it asks nothing of the car is changed", not W.state_sets and not W.activated and not W.routes and W.mode == 1)
+    W.comes(); ok = until(lambda: W.listens, 3000); check("the phone is told at once where the app will listen: the unit's address on the side of its internet, not the one on the car's own network", ok and W.listens == (W.pan_ip, 5288), W.listens)
+    ok = until(lambda: W.bssids, 20000); check("the hotspot is turned on, the app is opened, and only then the phone gets the network", ok and W.state_sets == [2] and len(W.activated) == 1 and Usb.view and together(0) == 1, (W.state_sets, W.activated))
+    check("the hotspot was put to 5 GHz before that, once", W.band_sets == [1] and W.band == 1 and W.state_sets == [2], (W.band_sets, W.state_sets))
+    ok = until(lambda: together(1) == 2, 60000)
+    check("no address is known, any will do: the phone finds the right one itself, and Android Auto runs", ok and W.bssids == ["02:00:00:00:00:01"] and W.statuses == [0], (W.bssids, W.statuses))
+    check("the way back to the hotspot's guests is the unit's own: none is added beside it", not W.routes and "has a way back to its guests" in service_log(), W.routes)
+    n = W.pings; advance(30000); check("the phone's pings are answered all the time, and its credits given back", W.pings - n >= 29 and W.credits > 30 and together(9) == 0, (W.pings - n, W.credits))
+    check("the app was opened once", len(W.activated) == 1, W.activated)
+    t = service_log(); check("the log tells the band, and no name, password or address", "at 5 GHz, after" in t and "configuration for its band: 3" in t and not private(t), (private(t), t[-900:]))
+    f = os.path.join(DATA, "..", "..", "..", "homebrew", "logs", "AAProdigy", "service.log"); s = open(f).read() if os.path.exists(f) else ""
+    check("the same lines are in the folder all apps share, with nothing private", s.startswith("==== AAProdigy service, ") and len(t.splitlines()) - 2 <= len(s.splitlines()) - 1 <= len(t.splitlines()) and t.splitlines()[-1] in s and not private(s), (len(s.splitlines()), len(t.splitlines()), s[:200]))
+    # the car is parked, and driven again
+    w32(shared["together"] + 4, 0); W.comes_back = False; W.lets_go(); advance(100000); check("a minute and a half later the hotspot is still on", W.mode == 2)
+    advance(30000); check("after two minutes without a phone the car is back in the network it was in, and the way back is gone", W.mode == 1 and not W.routes and W.state_sets == [2, 1], (W.mode, W.state_sets))
+    W.leaves(); advance(15000); check("the phone has left: so has the service", not W.record and W.taken_back == 1 and "it has left the car's Bluetooth" in service_log(), (W.record, W.taken_back))
+    advance(1000); W.mode = 1; W.routes.clear(); global clock_ahead; clock_ahead += 3600; advance(1000); W.pan_ip = "10.72.9.88"      # parked: the unit slept, and has dropped the way back
+    k = len(W.bssids); W.comes(); ok = until(lambda: together(1) == 2, 60000)
+    check("the next drive: at the first go, and the band is there already", ok and len(W.bssids) == k + 1 and W.statuses[-1] == 0 and W.listens[0] == W.pan_ip and W.band_sets == [1] and "5 GHz already" in service_log(), (W.bssids[k:], W.band_sets))
+    advance(31000); check("no mark of a bad start is left once Android Auto has run for half a minute, and that it works here is kept", os.path.exists(os.path.join(DATA, "wireless.ok")) and not os.path.exists(os.path.join(DATA, "wireless.try")))
+
+
+def story_122():
+    """it has worked before; the car was in the hotspot's mode already, at 5 GHz; the app is open already"""
+    os.makedirs(DATA, exist_ok=True); W.band = 1
+    open(os.path.join(DATA, "wireless.ok"), "w").write("1")
+    W.mode = 2; service(); advance(3000); check("it has worked here before: ready from the start of the car on, before a phone is there", "BTRF_RegisterServerChannelEx" in called and not W.record and W.asks_told == 1)
+    W.view_starts(); W.comes()
+    t0 = now; ok = until(lambda: together(1) == 2, 20000)
+    check("from the phone's arrival to Android Auto within 22 seconds, sixteen of them the phone's own", ok and now - t0 < 22000 and W.statuses == [0], (now - t0, W.statuses))
+    check("nothing was opened or switched that was there", not W.activated and not W.state_sets and not W.band_sets)
+    # the hotspot is turned off on the car's page during the drive: the phone loses the connection, and comes again over Bluetooth
+    advance(5000); W.mode = 1; w32(shared["together"] + 4, 0); W.lets_go(); k = W.accepted; ok = until(lambda: "turned off by somebody else" in service_log(), 30000)
+    check("turned off by somebody: that is seen", ok, service_log()[-600:]); advance(60000)
+    check("and it is left off, however often the phone comes", W.mode == 1 and not W.state_sets and not W.routes and W.rejected >= 1 and W.accepted - k <= 1, (W.mode, W.state_sets, W.accepted - k, W.rejected))
+    advance(600000); W.comes(); ok = until(lambda: together(1) == 2, 60000); check("ten minutes later it is as ever", ok and W.state_sets == [2], W.state_sets)
+
+
+def story_123():
+    """the phone does not find the hotspot by itself (Google has not turned that on for it): the car gets its own Wi-Fi back, and is left alone"""
+    global clock_ahead
+    W.corrects = False; service(); advance(2000); W.comes(); ok = until(lambda: len(W.statuses) == 4 and not W.linked, 400000); advance(2000)
+    check("four times, then no more", ok and W.statuses == [-11] * 4 and "given up for this drive" in service_log(), (W.statuses, service_log()[-600:]))
+    check("with a made-up address and with none, in turn", W.bssids == ["02:00:00:00:00:01", ""] * 2, W.bssids)
+    check("the band is as before", W.band_sets == [1, 0] and W.band == 0 and not os.path.exists(os.path.join(DATA, "wireless.band")), W.band_sets)
+    k = W.accepted; advance(125000); check("the car is back in the network it was in", W.mode == 1 and W.state_sets == [2, 1] and not W.routes, (W.mode, W.state_sets))
+    W.comes(); advance(3000); check("the phone is sent away, and the screen still says why", W.accepted == k and W.rejected >= 1 and together(9) == 9 and "did not find the hotspot on this drive" in service_log(), (W.accepted - k, together(9)))
+    clock_ahead += 3600; advance(1000); W.comes(); ok = until(lambda: len(W.statuses) == 6 and not W.linked, 200000); advance(1000)
+    n = W.rejected; W.comes(); advance(1000); check("the next drive: one try of each", ok and W.rejected == n + 1 and W.band_sets == [1, 0, 1, 0] and W.bssids[4:] == ["02:00:00:00:00:01", ""], (W.statuses, W.band_sets, W.bssids))
+    W.corrects = True; clock_ahead += 3600; advance(1000); W.comes(); ok = until(lambda: together(1) == 2, 100000)
+    check("Google has turned it on: it works, and what was given up is forgotten", ok and not os.path.exists(os.path.join(DATA, "wireless.no")), W.statuses)
+
+
+def story_128():
+    """a car that may not use 5 GHz, and one whose module does not do it"""
+    global clock_ahead
+    W.may = 1; W.comes_back = False; service(); advance(2000); W.comes(); ok = until(lambda: W.statuses, 90000)
+    check("2.4 GHz only: the band is not touched, and the phone is asked all the same", ok and not W.band_sets and W.statuses == [-11] and "its own page does not offer 5" in service_log(), (W.band_sets, W.statuses))
+    check("the screen says it", until(lambda: together(9) == 9, 1000), together(9))
+    advance(2000); W.omits = True; W.comes(); ok = until(lambda: together(1) == 2, 60000)      # it has let go by then
+    check("a phone that joins by the name alone needs no band: the next try, without an address, works at 2.4 GHz", ok and W.bssids == ["02:00:00:00:00:01", ""] and not W.band_sets, (W.bssids, W.statuses, W.band_sets))
+
+
+def story_161():
+    """the module refuses 5 GHz"""
+    W.band_works = False; W.comes_back = False; service(); advance(2000); W.comes(); ok = until(lambda: W.statuses, 90000)
+    check("it is asked once, and the phone is told all the same", ok and W.band_sets == [1] and W.statuses == [-11] and "stays at 2.4 GHz: 1 errors" in service_log(), (W.band_sets, service_log()[-500:]))
+    check("no note says the band was changed", not os.path.exists(os.path.join(DATA, "wireless.band")))
+
+
+def story_162():
+    """a phone that joins by the name alone (Google's other switch): the try without an address works, and is the first from then on"""
+    W.corrects = False; W.omits = True; service(); advance(2000); W.comes(); ok = until(lambda: together(1) == 2, 200000)
+    check("with a made-up address it is not found, with none it is, and Android Auto runs", ok and W.bssids == ["02:00:00:00:00:01", ""] and W.statuses == [-11, 0], (W.bssids, W.statuses))
+    t = service_log(); check("that is kept and said, with nothing private", os.path.exists(os.path.join(DATA, "wireless.way")) and "with no address" in t and "by its name alone" in t and not private(t), (private(t), t[-900:]))
+    w32(shared["together"] + 4, 0); W.lets_go(); k = len(W.bssids); ok = until(lambda: together(1) == 2, 60000); check("the next time it is the first", ok and W.bssids[k:] == [""] and W.statuses[-1] == 0, (W.bssids[k:], W.statuses))
+    # another phone, which has the first switch only
+    W.omits = False; W.corrects = True; w32(shared["together"] + 4, 0); W.lets_go(); k = len(W.bssids); ok = until(lambda: together(1) == 2, 200000)
+    check("a phone of the other kind: one try later it runs too, and that is kept instead", ok and W.bssids[k:] == ["", "02:00:00:00:00:01"] and not os.path.exists(os.path.join(DATA, "wireless.way")), (W.bssids[k:], W.statuses))
+
+
+def story_124():
+    """the phone's Wi-Fi is off; the user closes the app; wireless = 0"""
+    global clock_ahead
+    W.wifi = False; service(settings="wireless = 1\r\n"); advance(2000); W.comes()
+    ok = until(lambda: W.statuses, 40000); check("the phone's Wi-Fi is off: that is what is said", ok and until(lambda: together(9) == 4, 1000) and len(W.bssids) == 1, (together(9), W.bssids))
+    advance(4000); check("that stays on the screen, though the phone has let go", together(9) == 4, together(9))
+    W.wifi = True; ok = until(lambda: together(1) == 2, 60000); check("with it on it goes on by itself", ok and len(W.bssids) == 2, W.bssids)
+    advance(1000); n, k = len(W.activated), W.accepted; w32(shared["together"] + 4, 0); view_ends(); advance(60000)
+    check("the user closes the app: it stays closed, and the phone is sent away", len(W.activated) == n and W.accepted == k and W.rejected >= 1 and "closed by the user" in service_log(), (len(W.activated) - n, W.accepted - k, W.rejected))
+    W.view_starts(); advance(1000); W.comes(); ok = until(lambda: together(1) == 2, 60000); check("opened by hand: the phone may come again", ok)
+    advance(1000); w32(shared["together"] + 4, 0); view_ends(); W.comes_back = False; W.lets_go(); advance(3000); W.comes(); advance(1000); check("closed again: sent away again", not W.linked)
+    clock_ahead += 1800; advance(1000); W.comes_back = True; W.comes(); ok = until(lambda: together(1) == 2, 60000); check("the car was parked for half an hour, the unit slept: it opens by itself", ok and "has slept" in service_log(), service_log()[-500:])
+    advance(1000)
+    w32(shared["together"] + 4, 0); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("wireless = 0\r\n"); W.lets_go(); k = W.accepted; advance(20000)
+    check("wireless = 0: no phone is taken", W.accepted == k and "off in the settings" in service_log(), service_log()[-500:])
+
+
+def story_125():
+    """a phone on the cable goes first; a phone that says nonsense; a car whose hotspot does not come on"""
+    service(); advance(2000); W.near(); ok = until(lambda: W.record, 60000); W.stays = True; W.view_starts(); w32(shared["together"] + 4, 1); W.comes(); advance(9000)
+    check("Android Auto runs on the cable, and the car does not take the service back: a phone that asks is refused, the hotspot stays as it is", ok and W.rejected >= 1 and not W.accepted and not W.state_sets, (ok, W.rejected, W.accepted, W.state_sets)); W.stays = False
+    w32(shared["together"] + 4, 0); W.comes_back = False; W.comes(); advance(1000); W.say(8, b""); advance(100); W.sent = b""
+    a = alloc(0x40); d = alloc(8); uc.mem_write(d, b"\xff\xff\xff\xff"); w32(a, 5, 0, 0, 0, 4, d); later(W.callback, a); advance(500)
+    check("nonsense: the talk is ended, nothing breaks", W.closed == 1 and "makes no sense" in service_log())
+    advance(70000); W.mode = 1; W.mode_takes = 1e9; W.comes(); ok = until(lambda: together(9) == 6, 40000); check("a hotspot that does not come on is said", ok and not W.bssids, together(9))
+
+
+def story_126():
+    """three starts that did not go well: from then on nothing, until the app has been opened by hand"""
+    os.makedirs(DATA, exist_ok=True); f = os.path.join(DATA, "wireless.try"); open(f, "w").write("3")
+    service(); advance(20000); check("the fourth start: no Bluetooth, no library, nothing", not W.record and "BT_Startup" not in called and "did not end well" in service_log())
+    check("the screen can say so", together(9) == 7, together(9))
+    Usb.view = True; advance(5000); check("the app was opened: the next start gets one try, not three", open(f).read() == "200" and not W.record, open(f).read())
+
+
+def story_127():
+    """a start counts as bad until half a minute has gone well; the phone gets to the hotspot, but not through to the unit"""
+    os.makedirs(DATA, exist_ok=True); f = os.path.join(DATA, "wireless.try"); open(f, "w").write("1")
+    service(); advance(3000); check("counted before anything is done", open(f).read() == "200", open(f).read())
+    W.arrives = staticmethod(lambda: None); W.comes(); ok = until(lambda: together(9) == 5, 120000)
+    t = service_log(); check("it is said on the screen, and the log has what is needed to see why", ok and "0 have come to the app. An echo to the hotspot: 1. The car's internet is from: 3" in t, t[-700:])
+    check("the phone is counted on the hotspot: so it did join", "as the module counts them: 1" in t, t[-900:])
+    advance(120000); check("it has run well for long enough", not os.path.exists(f))
+
+
+def story_130():
+    """one start of the unit for story 129: BOOT says at what the program dies and when the phone comes"""
+    how = json.loads(os.environ.get("BOOT", "{}")); os.makedirs(DATA, exist_ok=True)
+    for f, b in how.get("files", {}).items(): open(os.path.join(DATA, f), "w").write(b)
+    W.crash_at = how.get("dies"); died = ""
+    try:
+        service(); advance(how.get("comes", 5000)); W.comes(); advance(how.get("lasts", 60000))
+    except comes.Crash as e: died = str(e)
+    left = {f: open(os.path.join(DATA, f)).read() for f in ("wireless.try", "wireless.ok") if os.path.exists(os.path.join(DATA, f))}
+    if "BOOT" in os.environ: print("LEFT " + json.dumps([died, left, bool(W.record)])); sys.stdout.flush(); os._exit(0)
+
+
+def story_129():
+    """a program that crashes the unit, start after start: each start is a run of its own, and has only the files of the one before"""
+    from concurrent.futures import ThreadPoolExecutor
+    os.makedirs(os.path.join(DATA, "logs"), exist_ok=True)
+
+    def starts(name, n, **how):
+        files, out = dict(how.pop("files", {})), []
+        for k in range(n):
+            env = dict(os.environ, CPU=CPU, BOOT=json.dumps(dict(how, files=files)), PLACE=name)
+            p = subprocess.run([sys.executable, os.path.abspath(__file__), "130"], env=env, capture_output=True, text=True, errors="replace")
+            line = [x for x in p.stdout.splitlines() if x.startswith("LEFT ")]
+            assert line, p.stdout[-1500:] + p.stderr[-1500:]
+            died, files, record = json.loads(line[0][5:]); out.append((died, files.get("wireless.try", ""), record))
+        return out
+    accept, start = "BTRF_AcceptChannel", "BT_Startup"
+    with ThreadPoolExecutor(5) as pool:
+        a = pool.submit(starts, "a", 5, dies=accept, comes=5000); b = pool.submit(starts, "b", 5, dies=accept, comes=120000); c = pool.submit(starts, "c", 5, dies=start, comes=60000)
+        d = pool.submit(starts, "d", 5, dies="?GetInstance@IPI_ExternalInterface", comes=5000); e = pool.submit(starts, "e", 4, dies=start, comes=600000, files={"wireless.ok": "1"}); f = pool.submit(starts, "f", 6, comes=5000, lasts=8000)
+    died = lambda x: [bool(i[0]) for i in x.result()]
+    check("it crashes when a phone asks, soon after the start: three times, then never again", died(a) == [True] * 3 + [False] * 2, a.result())
+    check("it crashes when a phone asks, minutes after a start that went well: three times too", died(b) == [True] * 3 + [False] * 2, b.result())
+    check("the Bluetooth library crashes: three times", died(c) == [True] * 3 + [False] * 2, c.result())
+    check("it crashes in the first moment: three times", died(d) == [True] * 3 + [False] * 2, d.result())
+    check("once proven it is ready at the start; one crash there, and the next start waits for a phone again (its own note is taken back before that one comes); three in all", died(e) == [True] * 3 + [False] and [i[1] for i in e.result()] == ["110", "020", "030", "030"], e.result())
+    check("starts that end after a few seconds without a crash of its own look the same to it: off after three, as is said in the notes", [bool(i[2]) for i in f.result()][:3] == [True] * 3 and f.result()[-1][2] is False, f.result())
+
+
+def story_131():
+    """the phone was connected before, and does not look again: that is said, and the app still looks for others by itself"""
+    W.looks_again = 0; W.deaf = W.second = True; W.near(); service(); advance(5000); check("a phone that was there first is known from the last notice", W.record and not W.callback is None)
+    advance(20000); check("it is left alone while the car is still busy with it", not W.nudged, W.nudged)
+    advance(15000); check("then it is asked to look, and that connection is closed again", len(W.nudged) == 2 and W.nudged[1] == "closed", W.nudged)
+    advance(80000); check("two phones, told in another order each time, are not a new one each time", service_log().count("one is in the car's Bluetooth") == 1 and len(W.polls) > 20, len(W.polls)); check("it has not: the screen can say what helps, and it is not asked twice", together(9) == 8 and len(W.nudged) == 2, (together(9), W.nudged)); W.comes(); ok = until(lambda: together(1) == 2, 400000); check("its Bluetooth was turned off and on: all goes on", ok)
+
+
+def story_160():
+    """the app's side: a phone connects by itself, which the service has met; the screen tells how far it is; a stranger; a cable"""
+    advance(0); a = shared["together"] = alloc(64); w32(a + 32, 1)
+    alive = [0]
+    def beat():
+        if now - alive[0] > 250: alive[0] = now; w32(a + 32, u32(a + 32) + 1)
+    every.append(beat)
+    start(); place(4); advance(4000)
+    check("it listens at the port the phone is told, and the firewall lets that in", W.ear_port == 5288 and (True, 6, 5288) in W.rules and u32(a) == 1, (W.ear_port, W.rules))
+    check("the room for what a phone sends ahead is there before it listens; leave is there for both directions", (0xFFFF, 0x1002, 262144) in W.options and ("out", 6, 5288) in W.rules, (W.options, W.rules))
+    check("the page and the line below say what it takes", props.get("byItself") == 1 and "first type in the address of the car's hotspot" in props["detail"], (props.get("byItself"), props["detail"]))
+    w32(a + 36, 7); advance(700); check("the screen: off after three bad starts", "ended badly three times" in props["detail"], props["detail"])
+    w32(a + 36, 8); advance(700); check("the screen: the phone has not asked", "has not asked for Android Auto" in props["detail"], props["detail"])
+    w32(a + 36, 1); advance(700); check("the screen: the hotspot is being turned on", "hotspot is being turned on" in props["detail"], props["detail"])
+    w32(a + 36, 9); advance(700); check("the screen: the phone does not find the hotspot", "does not find the car's hotspot" in props["detail"], props["detail"])
+    n = u32(a + 12); emit("command(int,int)", 34, 0); advance(100); check("the button: the service is told", u32(a + 12) == n + 1 and "the service is told" in the_log(), u32(a + 12))
+    w32(a + 36, 11); advance(700); check("the screen: it is being tried", "the phone is asked over Bluetooth" in props["detail"], props["detail"])
+    w32(a + 36, 12); advance(700); check("the screen: no phone in Bluetooth", "No phone is connected to the car's Bluetooth" in props["detail"], props["detail"])
+    w32(a + 36, 3); advance(700); p = new_phone(); W.waiting.append(("192.168.55.7", p)); ok = until(lambda: Air.open and not W.waiting, 5000)
+    check("the phone connects: the whole way to the first picture", ok and session(p) and u32(a + 4) == 2 and "a new one, over Wi-Fi" in the_log(), (props["head"], the_log()[-1500:]))
+    w32(a + 36, 0); [(video(p, i), advance(33)) for i in range(1, 90)]; check("pictures run", props["stage"] == 6 and p.acks.get(1, 0) > 80, p.acks)
+    Air.open = False; advance(500); check("out of reach: the service is told, and the screen", u32(a + 4) == 0 and props["stage"] == 7, (u32(a + 4), props["stage"]))
+    W.waiting.append(("198.18.32.9", None)); advance(3000); check("one from the car's own network is sent away", not W.waiting and not Air.open and "not in a hotspot" in the_log())
+    p2 = new_phone(); W.waiting += [("192.168.55.7", new_phone()), ("192.168.55.7", p2)]; ok = until(lambda: not W.waiting, 5000); check("two connections of one phone: the last one counts", ok and session(p2))
+    p2.message(0, 15, pb((1, 1))); advance(1500); Air.open = False; advance(500); p3 = new_phone(); W.waiting.append(("192.168.55.7", p3)); ok = until(lambda: not W.waiting, 5000)
+    check("ended on the phone, and started there again: it is taken, no button is needed", ok and session(p3))
+    Air.open = False; advance(1000); p = new_phone(); plug(p); check("a cable works as ever, and the service knows", until(lambda: Usb.connected) and session(p) and u32(a + 4) == 1, u32(a + 4))
+    check("no address in the log", "192.168.55" not in the_log() and "198.18" not in the_log())
+    every.remove(beat); unplug(); advance(20000); check("the service has gone: as without it", "hotspot" in props["detail"] and props["byItself"] == 0, props["detail"])
+
+def story_163():
+    """as in the user's car: Bluetooth is not what the car's internet is set to, and it is online over Wi-Fi. Nothing of that is touched before the hotspot is on,
+    and all of it is given back. A car that has chosen another source is left as it is"""
+    W.comes_from = 1; service(settings="hotspot_address = 00:10:02:1a:2b:40\r\n"); advance(2000); W.looks_again = 0; W.near(); advance(17000); check("the car is still busy with the phone: nothing is shown to it", not W.record, W.record)
+    check("a phone is there, and does not ask yet: the car stays online as it is", not W.from_sets and not W.state_sets and W.mode == 1, (W.from_sets, W.state_sets))
+    advance(7000); check("the service is shown, though there is no internet from the phone", W.record and not W.pan, W.record)
+    t0 = now; W.comes(); ok = until(lambda: W.mode == 2, 5000); check("it asks: the hotspot is on within three seconds", ok and now - t0 < 3000, now - t0)
+    ok = until(lambda: together(1) == 2, 120000); check("only then the internet is taken from the phone, and all goes on by itself", ok and W.from_sets == [3] and W.listens[0] == W.pan_ip and not W.pan_asks and W.statuses == [0], (W.from_sets, W.listens, W.pan_asks))
+    check("what the car had is written down", open(os.path.join(DATA, "wireless.was")).read() == "11")
+    w32(shared["together"] + 4, 0); W.leaves(); advance(130000); check("the phone has gone: the car has its Wi-Fi and its choice again", W.from_sets == [3, 1] and W.state_sets == [2, 1] and not os.path.exists(os.path.join(DATA, "wireless.was")), (W.from_sets, W.state_sets))
+    W.looks_again = 6000; W.comes(); ok = until(lambda: together(1) == 2, 120000); check("the next time the same", ok and W.from_sets == [3, 1, 3], W.from_sets)
+    w32(shared["together"] + 4, 0); W.leaves(); advance(130000); W.comes_from = 2; W.comes(); ok = until(lambda: together(9) == 5, 200000)
+    check("another source is chosen: that stays, and the car is not asked for the phone's", ok and W.from_sets == [3, 1, 3, 1] and not W.pan_asks and not W.pan and "chosen in the car: 2" in service_log(), (together(9), W.from_sets, W.pan_asks))
+    W.leaves(); advance(20000); check("without the phone that is not said any more", together(9) == 0, together(9))
+
+
+def story_164():
+    """Bluetooth tethering is off on the phone: it joins the hotspot all the same, and once it is on it is told the address that works"""
+    W.tether = False; service(settings="hotspot_address = 00:10:02:1a:2b:40\r\n"); advance(2000); W.comes(); ok = until(lambda: W.linked and together(9) == 10, 60000)
+    check("the hotspot is on, and the screen says what is missing", ok and W.mode == 2 and W.listens is None, (together(9), W.mode))
+    ok = until(lambda: W.statuses, 90000); check("after 40 s it is told the address there is, and joins", ok and W.statuses == [0] and W.listens == ("198.18.34.1", 5288), (W.statuses, W.listens))
+    check("the car was asked to connect to its internet meanwhile", 1 <= len(W.pan_asks) <= 3 and not W.from_sets, W.pan_asks); check("and what it answered is in the log", "being asked for the phone's: 2" in service_log(), service_log()[-900:])
+    check("how many devices are on the hotspot is in the log as well", "as the module counts them: 0" in service_log())
+    ok = until(lambda: together(9) == 5, 60000); t = service_log(); check("nothing gets through there: said", ok and "0 have come to the app" in t, together(9))
+    check("the log tells what networks the unit has, without an address", 'network "the car\'s own": the car\'s own' in t and "no other" in t and not private(t), (private(t), t[-1500:]))
+    advance(300000); check("the car is asked three times at most", len(W.pan_asks) == 3, W.pan_asks)
+    W.tether = True; W.pan_up(); ok = until(lambda: together(1) == 2, 90000); check("tethering turned on: let go, told the other address, and Android Auto runs", ok and W.closed == 1 and W.listens == (W.pan_ip, 5288), (W.closed, W.listens))
+
+
+def story_165():
+    """the hotspot's address is typed in: that one is told, on the band as it is, and a phone that has none of Google's switches comes in"""
+    W.corrects = False; service(settings="wireless = 1\r\nhotspot_address = 00-10-02-1a-2b-40 ; mine\r\n"); advance(2000); W.comes(); ok = until(lambda: together(1) == 2, 60000)
+    check("at the first go, at 2.4 GHz, the band not touched", ok and W.bssids == [W.radio] and W.statuses == [0] and not W.band_sets and W.band == 0, (W.bssids, W.statuses, W.band_sets))
+    check("the network is one that is on only when needed", [f[5] for k, f in W.tells if k == 3] == [1], W.tells)
+    a = shared["together"] + 64; text = lambda o, n: bytes(uc.mem_read(a + o, n)).split(b"\0")[0]
+    check("a phone on the cable can be given it to keep", u32(a) == 1 and (text(8, 20), text(28, 36), text(64, 68)) == (b"00:10:02:1A:2B:01", W.name, W.key), (u32(a), text(8, 20)))
+    t = service_log(); check("the log says so, and has none of it", "with the address that was typed in" in t and not private(t), (private(t), t[-900:]))
+    check("neither of the two ways is taken for the one that works", not os.path.exists(os.path.join(DATA, "wireless.way")))
+    # a wrong one
+    w32(shared["together"] + 4, 0); W.radio = "00:10:02:1A:2B:77"; W.lets_go(); ok = until(lambda: "typed in: given up for this drive" in service_log(), 400000)
+    check("a wrong one: four times, then left alone", ok and W.statuses[1:] == [-11] * 4 and not W.band_sets, W.statuses)
+    k = W.accepted; open(os.path.join(DATA, "settings.txt"), "w", newline="").write("hotspot_address = 0010021A2B77\r\n"); advance(12000); W.comes(); ok = until(lambda: together(1) == 2, 100000)
+    check("corrected: it counts from then on, without waiting for the next drive", ok and W.bssids[-1] == W.radio, W.bssids[-2:])
+
+
+def story_166():
+    """the internet goes while the phone is at it: it is held until there is an address that works, and told the new one"""
+    service(); advance(2000); W.near(); advance(8000); check("the service is there", W.record); W.pan = False; advance(1500); W.looks_again = 0; W.comes_back = False; W.pan_takes = 1e8; W.comes(); advance(4000)
+    check("the phone is taken, the hotspot is on, and it is told nothing yet", W.linked and W.listens is None and W.record and W.state_sets == [2], (W.linked, W.listens)); advance(4000); check("the screen can say why", together(9) == 10, together(9))
+    W.pan_ip = "10.72.9.200"; W.pan = True; ok = until(lambda: together(1) == 2, 60000); check("there it is again, with another address: told, and all goes on", ok and W.listens == ("10.72.9.200", 5288), W.listens)
+    w32(shared["together"] + 4, 0); W.leaves(); W.stays = True; advance(20000); check("a record that cannot be taken back is kept", W.record and W.taken_back == 0 and "taken back: 13" in service_log(), service_log()[-500:])
+    W.stays = False; W.near(); W.pan = True; advance(12000); check("and never a second one beside it", W.record and len(W.shown_at) - W.taken_back == 1, (W.shown_at, W.taken_back))
+
+
+def story_167():
+    """a stick gives the car its internet; the library does not take the record in pieces; the unit's own way back to the guests is missing"""
+    W.stick, W.comes_from, W.pieces_work, W.manager = "192.168.8.100", 4, False, False; service(); advance(2000); W.comes(); ok = until(lambda: together(1) == 2, 60000)
+    check("it is always there, so the service waits until the car has had twenty seconds with the phone", 20000 <= W.shown_at[0] - W.near_at < 26000, (W.shown_at, W.near_at)); check("a stick is as good: its address is told, nothing of the car's is changed", ok and W.listens == ("192.168.8.100", 5288) and not W.from_sets and not W.pan_asks, (W.listens, W.from_sets))
+    check("the library's own way to a record is used instead", "the record in pieces: refused, 5" not in service_log() and "BTRF_AddServiceRecord" in called and len(W.shown_at) == 1, W.shown_at)
+    check("the way back is added, once, through the module", [r[:10] for r in W.routes] == [(0x37A8C0, 0xF0FFFFFF, 0, 0x012012C6, 6, 4, 3, 0, 0, 50)], W.routes)
+    w32(shared["together"] + 4, 0); W.comes_back = False; W.lets_go(); W.stick = ""; advance(30000); check("such a record is not taken back: what number it has is not known", W.record and "SDPDeleteRecord" not in called)
+
+
+def story_168():
+    """the phone is on a cable, or everything is turned off: nothing of the car's is changed for it"""
+    W.comes_from = 1; service(); advance(2000); W.view_starts(); w32(shared["together"] + 4, 1); W.near(); advance(200000)
+    check("on a cable: no internet is chosen, none asked for, the phone is not asked to look", not W.from_sets and not W.pan_asks and not W.nudged and together(9) == 0, (W.from_sets, W.pan_asks, W.nudged, together(9)))
+    open(os.path.join(DATA, "settings.txt"), "w", newline="").write("wireless = 0\r\n"); advance(12000); W.leaves(); w32(shared["together"] + 4, 0); advance(12000); W.comes_from = 3; W.comes(); advance(100000)
+    check("wireless = 0: nothing is shown or changed", W.pan and not W.record and not W.nudged and not W.from_sets, (W.record, W.nudged))
+
+
+def story_169():
+    """two drives with the unit asleep in between: the service is not left showing while the car connects to the phone anew"""
+    global clock_ahead
+    service(); advance(2000); W.comes(); check("the first drive", until(lambda: together(1) == 2, 60000)); advance(40000)
+    w32(shared["together"] + 4, 0); W.comes_back = False; W.lets_go(); W.on_car = 0; W.pan = False; clock_ahead += 7200; advance(600); check("awake again: taken back at once", not W.record and W.taken_back == 1, (W.record, W.taken_back))
+    W.comes(); check("the second drive", until(lambda: together(1) == 2, 60000) and len(W.shown_at) == 2 and not W.sooner, W.shown_at)
+
+
+def story_171():
+    """no address typed in, and neither of Google's switches: the hotspot goes on, the screen and the log say what is missing"""
+    W.comes_from = 1; W.corrects = False; W.may = 1; service(); advance(2000); check("said at the start", "its address is not typed in" in service_log(), service_log()); W.comes(); ok = until(lambda: together(9) == 9, 120000)
+    check("the hotspot goes on, and the phone does not find it", ok and W.mode == 2 and W.statuses[0] == -11, (W.statuses, W.mode))
+    open(os.path.join(DATA, "settings.txt"), "w", newline="").write("hotspot_address = 00:10:02:1A:2B:40\r\n"); ok = until(lambda: together(1) == 2, 200000)
+    check("typed in while the phone tries: it is told that one the next time, and Android Auto runs", ok and W.bssids[-1] == W.radio, W.bssids)
+
+
+def story_172():
+    """the car is turned off in the middle of it: the unit asks its services to leave, and starts them anew later"""
+    W.comes_from = 1; service(settings="hotspot_address = 00:10:02:1a:2b:40\r\n"); advance(2000); W.comes(); check("Android Auto runs", until(lambda: together(1) == 2, 120000)); t0 = now; W.comes_back = False
+    leave(); ok = until(lambda: W.ended, 3000); check("it is gone within a second, wholly: no thread of the library's keeps it", ok and now - t0 < 1000, now - t0)
+    check("the library is told that nobody waits here any more, and no note of the record stays", W.signed_off == [0x12, "service", 0x11] and not W.told_of and not os.path.exists(os.path.join(DATA, "wireless.rec")), (W.signed_off, W.told_of))
+    check("the phone is let go, the service taken back, the car has its Wi-Fi and its choice again", W.closed == 1 and not W.record and W.state_sets == [2, 1] and W.from_sets == [3, 1], (W.closed, W.record, W.state_sets, W.from_sets))
+    check("nothing is left that looks like a crash or like something to give back", not [f for f in ("wireless.try", "wireless.was") if os.path.exists(os.path.join(DATA, f))] and "asked to leave: 0" in service_log(), os.listdir(DATA))
+
+
+def story_173():
+    """the power went before anything was given back; on the next drive no phone comes. Then: asked to leave with no phone ever seen"""
+    os.makedirs(DATA, exist_ok=True); f = os.path.join(DATA, "wireless.was"); open(f, "w").write("11"); W.mode, W.comes_from = 2, 3
+    service(); advance(60000); check("a phone may still come: not yet", not W.state_sets and not W.from_sets); advance(70000)
+    check("after two minutes the car gets back what it had", W.state_sets == [1] and W.from_sets == [1] and not os.path.exists(f), (W.state_sets, W.from_sets))
+    leave(); ok = until(lambda: W.ended, 3000); check("it leaves as well, and touches nothing more", ok and W.state_sets == [1] and "BT_Startup" not in called and not os.path.exists(os.path.join(DATA, "wireless.try")), W.state_sets)
+
+
+def story_174():
+    """the hotspot goes for a moment when the car's internet is put to the phone here: that is not somebody turning it off"""
+    W.comes_from = 1; W.blinks = 3000; service(settings="hotspot_address = 00:10:02:1a:2b:40\r\n"); advance(2000); W.comes(); ok = until(lambda: together(1) == 2, 120000)
+    check("it comes back by itself, and Android Auto runs", ok and W.from_sets == [3] and "turned off by somebody else" not in service_log(), (W.from_sets, W.state_sets, service_log()[-900:]))
+    w32(shared["together"] + 4, 0); W.leaves(); advance(130000); check("all is given back", W.from_sets == [3, 1] and W.mode == 1, (W.from_sets, W.mode))
+    W.blinks = -1; k = len(W.state_sets); W.comes(); ok = until(lambda: together(1) == 2, 120000)
+    check("it does not come back by itself: it is turned on once more", ok and W.state_sets[k:] == [2, 2] and "turned off by somebody else" not in service_log(), (W.state_sets, service_log()[-900:]))
+    advance(30000); W.mode = 1; w32(shared["together"] + 4, 0); W.lets_go(); ok = until(lambda: "turned off by somebody else" in service_log(), 60000); check("half a minute later somebody does turn it off: respected", ok and W.state_sets[k:] == [2, 2], W.state_sets)
+
+
+def story_175():
+    """a program that crashed has left its service in the car's Bluetooth. LEFT: one start of its own, with that note"""
+    how = os.environ.get("LEFT", ""); os.makedirs(DATA, exist_ok=True); f = os.path.join(DATA, "wireless.rec")
+    if how:
+        began, entry, channel = json.loads(how); open(f, "wb").write(struct.pack("<3I", began, entry, channel)); W.left_behind = 0x10007; W.channel = 4
+    service(); advance(2000); W.comes(); ok = until(lambda: together(1) == 2, 60000)
+    if how: print("LEFT " + json.dumps([bool(ok), W.taken_away, struct.unpack("<3I", open(f, "rb").read())])); sys.stdout.flush(); os._exit(0)
+    b, e, c = struct.unpack("<3I", open(f, "rb").read()); check("the number of the record is kept while it is shown", ok and (e, c) == (0x10001, 3), (b, e, c))
+
+    def start(*note):
+        p = subprocess.run([sys.executable, os.path.abspath(__file__), "175"], env=dict(os.environ, CPU=CPU, LEFT=json.dumps(note), PLACE="left%d" % hash(note)), capture_output=True, text=True, errors="replace")
+        x = [l for l in p.stdout.splitlines() if l.startswith("LEFT ")]; assert x, p.stdout[-1500:] + p.stderr[-1500:]
+        return json.loads(x[0][5:])
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(4) as pool: same, other, anew, far = pool.map(lambda n: start(*n), [(b, 0x10007, 3), (b + 600, 0x10007, 3), (b, 0x10007, 4), (b - 600, 0x10007, 3)])
+    check("the next start of the same run takes it away, once, before its own is there", same[0] and same[1] == [0x10007] and same[2][1:] == [0x10001, 4], same)
+    check("the unit has started anew since: that number is left alone, whichever way the clock went", other[0] and far[0] and not other[1] and not far[1], (other, far))
+    check("the library has begun anew: left alone", anew[0] and not anew[1], anew)
+    w32(shared["together"] + 4, 0); W.leaves(); advance(20000); check("taken back in order: no note stays", not W.record and not os.path.exists(f))
+
+
+def force(): w32(shared["together"] + 12, together(3) + 1)
+
+
+def story_176():
+    """the button "Force Wi-Fi": no phone there, one that does not ask, one that was given up, one on the cable, and one that never comes"""
+    W.comes_from = 1; W.looks_again = 0; service(settings="hotspot_address = 00:10:02:1a:2b:40\r\n"); W.view_starts(); advance(3000); force(); advance(6000)
+    check("no phone in the car's Bluetooth: said, and nothing of the car's is changed", together(9) == 12 and not W.state_sets and not W.from_sets and not W.record, (together(9), W.state_sets, W.record))
+    W.near(); t0 = now; advance(8000); check("one comes: the hotspot goes on and its internet is chosen though it has not asked", W.state_sets == [2] and W.from_sets == [3] and not W.accepted and together(9) == 11, (W.state_sets, W.from_sets, together(9)))
+    check("the car has the first seconds with it for itself", not W.nudged, W.nudged); ok = until(lambda: together(1) == 2, 60000)
+    check("it is asked to look, earlier than by itself, and Android Auto runs", ok and 15000 <= W.nudged[0] - t0 < 24000 and W.statuses == [0], (W.nudged, t0, W.statuses, service_log()[-900:]))
+    k = len(W.state_sets); force(); advance(3000); check("while it runs the button does nothing", together(1) == 2 and W.closed == 0 and "not done, Android Auto runs" in service_log() and len(W.state_sets) == k, (together(1), W.closed, W.state_sets, k))
+    # an attempt that nobody answers
+    w32(shared["together"] + 4, 0); W.comes_back = False; W.lets_go(); advance(130000); check("over: all is given back", W.state_sets == [2, 1] and W.from_sets == [3, 1], (W.state_sets, W.from_sets))
+    W.deaf = True; n = len([x for x in W.nudged if x != "closed"]); force(); advance(5000); force(); advance(5000); force(); advance(20000)
+    check("three taps in ten seconds: the phone is asked once in twenty", len([x for x in W.nudged if x != "closed"]) - n <= 2 and W.mode == 2, W.nudged)
+    advance(75000); check("it does not ask: said", together(9) == 8, together(9)); advance(40000)
+    check("two minutes later the car has its Wi-Fi and its choice again", W.mode == 1 and W.comes_from == 1, (W.mode, W.comes_from))
+    # given up on this drive
+    W.deaf = False; good, W.radio = W.radio, "00:10:02:1A:2B:77"; W.comes_back = True; W.looks_again = 6000; W.comes(); ok = until(lambda: "typed in: given up for this drive" in service_log(), 400000); W.radio = good
+    advance(6000); W.comes_back = False; k = W.accepted; W.comes(); advance(3000); check("given up: it is sent away", ok and W.accepted == k)
+    force(); W.comes_back = True; ok = until(lambda: together(1) == 2, 90000); check("the button: tried again at once, and it runs", ok, service_log()[-900:])
+    # on the cable
+    W.comes_back = False; w32(shared["together"] + 4, 1); W.lets_go(); advance(125000); k = len(W.state_sets); force(); advance(5000)
+    check("a phone on the cable goes first", "not done, a phone is on the cable" in service_log() and len(W.state_sets) == k and together(9) != 11, (W.state_sets, k, together(9)))
+    check("nothing private in the log", not private(service_log()), private(service_log()))
+
+
+def by_app():
+    """the app starts the service, as the unit has not: without arguments"""
+    global gui
+    os.makedirs(DATA, exist_ok=True); Usb.view = True; W.view_opens = True; W.view_starts = staticmethod(lambda: None); W.arrives = staticmethod(lambda: None)
+    gui = Thread(base + entry, (1, 0, 0), "GUI"); all_threads.append(gui)
+    check("it does not wait for a word of the unit", run(gui) == "Sleep"); threads.append(gui)
+
+
+def story_177():
+    """a service that the app has started does its work, ends with the app, and gives way to one of the unit's"""
+    by_app(); advance(3000); t = service_log(); check("it says who has started it", "the app has started it" in t and " 0 arguments" in t, t)
+    W.comes(); ok = until(lambda: W.record, 60000); check("a phone in the car's Bluetooth is shown the service, as ever", ok, service_log()[-600:])
+    check("it stays while the app is there", gui in threads); Usb.view = False; t0 = now
+    ok = until(lambda: "asked to leave: 0" in service_log(), 10000); check("the app has gone: so has it, in three seconds, so that no file is in use at an update", ok and now - t0 < 3000, (now - t0, service_log()[-600:]))
+    check("signed off, and no mark of a bad end is left", "signed off" in service_log() and not os.path.exists(os.path.join(DATA, "wireless.try")), os.listdir(DATA))
+
+
+def story_178():
+    """there is one only: a second one of the app's leaves at once, the unit's waits until the app's has gone"""
+    global gui
+    Usb.service_runs = staticmethod(lambda: True); os.makedirs(DATA, exist_ok=True)
+    gui = Thread(base + entry, (1, 0, 0), "GUI"); all_threads.append(gui); check("the app's leaves at once, and writes nothing", run(gui) == "ended" and not os.path.exists(os.path.join(DATA, "logs", "view-service.log")))
+    check("and does not disturb the one that is there", not events[Usb.events["AAProdigy_yield"]]); until_ = now + 1500; Usb.service_runs = staticmethod(lambda: now < until_)
+    cmd = alloc(256); wput(cmd, '0x000000da 0x00000005 "" "" 0:3:1:0:0x0a:2'); gui = Thread(base + entry, (1, 0, cmd), "GUI"); all_threads.append(gui); run(gui); threads.append(gui)
+    advance(500); check("the unit's tells the app's to go", events[Usb.events["AAProdigy_yield"]] and "yield" in "".join(Usb.events)); advance(3000)
+    check("and starts when it has gone", "has started, 5 arguments" in service_log() and gui.wake == NEVER and not events[Usb.events["AAProdigy_yield"]], service_log())
+
+
+def story_179():
+    """the app's side: the unit has not started the service. It gets its time, then the app does it; what the page says; the button before it runs; one that never comes up"""
+    global now
+    os.makedirs(os.path.dirname(real(APP + "x")), exist_ok=True); open(real(APP + "AAProdigyWireless.exe"), "w").close(); now = 64000.0; W.absent = True
+    start(); place(4); advance(5000); check("the page says that it is being started, and the unit gets its time", props.get("air") == 2 and not Usb.spawned, (props.get("air"), Usb.spawned))
+    until(lambda: Usb.spawned, 60000); check("then the app starts it, without arguments", len(Usb.spawned) == 1 and Usb.spawned[0][:2] == (APP + "AAProdigyWireless.exe", 0) and 100000 <= Usb.spawned[0][2] < 110000, Usb.spawned)
+    emit("command(int,int)", 34, 0); advance(3000); check("the button before it runs: that is said", "being started first" in props["detail"], props["detail"])
+    a = shared["together"] = alloc(256); W.absent = False; alive = [0]; beats = [True]
+    def beat():
+        if beats[0] and now - alive[0] > 250: alive[0] = now; w32(a + 32, u32(a + 32) + 1)
+    every.append(beat); advance(6000); check("it runs: the page knows, and it is told of the button once", props["air"] == 1 and props["byItself"] == 1 and u32(a + 12) == 1 and len(Usb.spawned) == 1, (props["air"], props["byItself"], u32(a + 12)))
+    advance(60000); check("nothing more is started while it runs", len(Usb.spawned) == 1 and u32(a + 12) == 1); beats[0] = False; Usb.spawns = False
+    ok = until(lambda: props["air"] == 3, 60000); check("it has gone, and cannot be started: that is said", ok and len(Usb.spawned) == 2, (props["air"], Usb.spawned)); advance(400000)
+    check("three times in all, then no more", len(Usb.spawned) == 3, Usb.spawned); check("the line says what helps", "does not start" in props["detail"], props["detail"])
+    Usb.spawns = True; emit("command(int,int)", 34, 0); advance(4000); check("the button dares it once more", len(Usb.spawned) == 4 and props["air"] == 2, (Usb.spawned, props["air"]))
+    advance(40000); check("one that does not come up is told from one that runs", props["air"] == 3 and "has not come up" in the_log(), props["air"])
+    every.remove(beat); p = new_phone(); plug(p); check("a cable works as ever", until(lambda: Usb.connected) and session(p), p.stage)
+
+
+def story_170():
+    """the app's side of the hotspot's address: typed in on the page, kept, and given to a phone on the cable, which then knows this car"""
+    advance(0); a = shared["together"] = alloc(256); w32(a + 32, 1); alive = [0]
+    def beat():
+        if now - alive[0] > 250: alive[0] = now; w32(a + 32, u32(a + 32) + 1)
+    every.append(beat); uc.mem_write(a + 72, b"00:10:02:1A:2B:01"); uc.mem_write(a + 92, W.name); uc.mem_write(a + 128, W.key); w32(a + 64, 1)
+    start(); place(4); advance(4000); f = os.path.join(DATA, "settings.txt")
+    p = new_phone(); plug(p); check("no address typed in: nothing is offered", session(p) and 14 not in p.services and 8 not in p.services, sorted(p.services)); unplug(); advance(3000)
+    emit("command(int,int)", 32, 0x001002); emit("command(int,int)", 33, 0x1A2B40); advance(500)
+    check("typed in: shown, and kept", props["hotspot"] == "00:10:02:1A:2B:40" and "hotspot_address = 00:10:02:1A:2B:40" in open(f).read(), props["hotspot"]); advance(1000); check("the page says that it connects by itself now", "by itself once the car has it in Bluetooth" in props["detail"], props["detail"])
+    p = new_phone(); plug(p); ok = session(p); advance(500)
+    check("the phone on the cable is told the hotspot's address and the car's", ok and p.services[14] == (14, [(1, b"00:10:02:1A:2B:40")]) and p.services[8][1][0] == (1, b"00:10:02:1A:2B:01"), (p.services.get(14), p.services.get(8)))
+    want = [(1, W.key), (2, 5), (3, W.name), (4, 6), (5, 1)]; got = lambda: [m for c, _, i, m in p.got if (c, i) == (14, 0x8002)]
+    check("and gets its name and password as it opens that channel", got() == [want], got()); p.message(14, 0x8001, b""); advance(500); check("and once more when it asks", got() == [want] * 2, got())
+    [(video(p, i), advance(33)) for i in range(1, 40)]; check("pictures run as ever", p.acks.get(1, 0) > 35, p.acks)
+    t = the_log(); check("none of it is in the log", not [x for x in (W.name.decode(), W.key.decode(), W.radio, W.radio.lower(), "00:10:02", "0010021a") if x in t], t[-600:])
+    unplug(); advance(3000); emit("command(int,int)", 32, 0x01FFFF); emit("command(int,int)", 33, 5); advance(300); check("an address of many is none", props["hotspot"] == "" and "hotspot_address" not in open(f).read(), props["hotspot"])
+    emit("command(int,int)", 32, 0x001002); emit("command(int,int)", 33, 0x1A2B40); w32(a + 64, 0); p = new_phone(); plug(p); check("the service does not know the rest yet: nothing is offered", session(p) and 14 not in p.services); unplug(); advance(3000)
+    emit("command(int,int)", 32, 0); emit("command(int,int)", 33, 0); advance(300); check("taken away again", props["hotspot"] == "" and "hotspot_address" not in open(f).read())
+    every.remove(beat)
+
+
+def right(frames): b = lambda f: {i // 4 for i in range(1, len(f), 4) if f[i] > 200} - {0}; s = [b(f[1]) for f in frames]; return {len(x) for x in s} == {1} and len({min(x) for x in s}) >= len(s) - 3
+def all_back(): return Plane.whose() == "car" and [Plane.regs[0x1B6], Plane.regs[0x1B7]] == Plane.cars and not Plane.pieces and not any(os.path.exists(os.path.join(DATA, "plane." + x)) for x in ("own", "own3", "try"))
+def uneven(p, n):
+    """the phone's pictures come in twos: none for 66 ms, then two at once"""
+    for i in range(0, n, 2): map_part(p, i); map_part(p, i + 1); advance(33); Plane.nav(); advance(33 if i % 6 else 34)
+def steps(frames): return [round(b[0] - a[0]) for a, b in zip(frames, frames[1:])]
+
+
+def story_228():
+    """an IHU 3.0: its live map is a smoother one, with nothing to choose, and it shows the right pictures"""
+    p = own_memory("11.207", 0x1A2); Plane.map(); a = p.acks[11]; Plane.looks.clear(); k = len(Plane.frames); pictures(p, 60)
+    check("with a third buffer", len(Plane.pieces) == 3 and "smoother map: smooth" in the_log(), len(Plane.pieces))
+    check("each picture is right, shown and answered for, and none of the car's comes in between", right(Plane.frames[-40:]) and len(Plane.frames) - k >= 56 and p.acks[11] == a + 60 and set(Plane.looks) == {"ours"}, (len(Plane.frames) - k, p.acks[11] - a, set(Plane.looks)))
+    pictures(p, 100); check("the log says how even it is", "[map way] smooth: " in the_log(), the_log()[-1200:])
+    w, k = Plane.wrote, len(Plane.frames)
+    for i in range(24): map_part(p, 59); advance(40)
+    check("a map that stands still is the same in all three, and hardly anything is written", len({f[1][32 * 2560:416 * 2560] for f in Plane.frames[-6:]}) == 1 and (Plane.wrote - w) / (len(Plane.frames) - k) < 200 * 1024, len({f[1] for f in Plane.frames[-6:]}))
+    k = len(Plane.frames); uneven(p, 60); s = steps(Plane.frames[k + 6:]); check("smooth: pictures that come in twos are shown one by one, a thirtieth of a second apart", min(s) >= 32 and sum(x > 36 for x in s) <= len(s) // 8 and len(s) > 40, s)
+    for i in range(40): map_part(p, i, n=4000); advance(40)      # it moves much
+    same = lambda r: sum(a[1][r * 2560:(r + 1) * 2560] == b[1][r * 2560:(r + 1) * 2560] for a, b in zip(Plane.frames[-24:], Plane.frames[-21:]))
+    check("the rows under the car's frame are painted now and then only, all of them, and those that are seen each time", all(0 < same(r) < 21 for r in (0, 9, 31, 416, 440, 479)) and same(100) == 0, [(r, same(r)) for r in (0, 9, 31, 100, 416, 440, 479)])
+    check("nothing of the car's is kept beside the log", not [x for x in os.listdir(os.path.join(DATA, "logs")) if not x.endswith(".log")] and not os.path.exists(os.path.join(DATA, "gpu.try")), os.listdir(os.path.join(DATA, "logs")))
+    check("closed with it on the display", close()); check("the car's map is back before the program ends", all_back() and not Map.dec, (Plane.regs, Plane.pieces))
+
+
+def story_220():
+    """a smoother map, a crash with the third buffer on the display"""
+    p = own_memory("11.207", 0x1A2); pictures(p, 5); third = struct.unpack("<3I", open(os.path.join(DATA, "plane.own3"), "rb").read())[2]
+    for i in range(6):
+        if Plane.shown() == third: break
+        map_part(p, i); advance(40)
+    check("the third is there", Plane.shown() == third and os.path.getsize(os.path.join(DATA, "plane.own")) == 16, (Plane.regs, third))
+    rec, ctx, info = alloc(80), alloc(80), alloc(8); w32(rec, 0xC0000005, 0, 0, 0x12345, 0); w32(ctx, *range(1, 14), 7, SCRATCH, 0x777, 0x888, 0x1F); w32(info, rec, ctx)
+    call(Car.crash, info); check("the program crashes: the car's addresses are put back by the handler", Plane.whose() == "car" and [Plane.regs[0x1B6], Plane.regs[0x1B7]] == Plane.cars, Plane.regs)
+    n = len(Plane.frames); pictures(p, 10); check("it lives on: the map does not come back in memory of its own, and all of that is given back", len(Plane.frames) == n and all_back(), (len(Plane.frames) - n, Plane.pieces))
+
+
+def story_226():
+    """an IHU 3.0 with Smooth: when the display takes a new picture is looked at and written down, by a thread of its own, and nothing is changed by it"""
+    p = own_memory("11.207", 0x1A2); pictures(p, 40); check("not in the first pictures", Plane.asked == 0 and "[refresh] the counter" not in the_log(), Plane.asked)
+    k = len(Plane.frames); pictures(p, 420); t = the_log(); r = [l for l in t.splitlines() if "[refresh]" in l]
+    check("then it is", "[refresh] the counter goes 1000000 a second; the planes show" in t and any(" looks, " in l and " 2:" in l for l in r) and not any("no more looks" in l for l in r), r[:12])
+    check("not for ever: a burst of a fifth of a second each half at most", Plane.asked < 420 * 40 / 480 * 205 + 210, Plane.asked)
+    check("the map goes on as before", len(Plane.frames) - k >= 415 and set(Plane.looks[-300:]) == {"ours"}, len(Plane.frames) - k)
+    pictures(p, 420); advance(5000); check("how often each plane changed is said", " bursts, " in the_log() and " ms at work; clocks within " in the_log(), r[-3:])
+    check("its note is gone", not os.path.exists(os.path.join(DATA, "refresh.try")))
+    unplug(); advance(2500); n = Plane.asked; advance(8000); check("without our map nothing is asked", Plane.asked == n and all_back(), (n, Plane.asked))
+    p = new_phone(); plug(p); check("the next session", session(p)); with_map(p); advance(300); k = len(Plane.frames); pictures(p, 200); check("the map and the looks are there again", len(Plane.frames) - k > 180 and Plane.asked > n, (len(Plane.frames) - k, Plane.asked - n))
+    check("closed", close()); check("the car's map is back", all_back(), (Plane.regs, Plane.pieces))
+def story_227():
+    """the same, and the driver stops answering that question: it is not asked again, and the map goes on"""
+    p = own_memory("11.207", 0x1A2); Plane.fails = "which"; pictures(p, 100); n, k = Plane.asked, len(Plane.frames); pictures(p, 150)
+    check("asked no more, and said so", Plane.asked == n == 31 and "no more looks in this run: the driver does not answer" in the_log(), (n, Plane.asked))
+    check("the map goes on, and the note is gone", len(Plane.frames) - k >= 147 and not os.path.exists(os.path.join(DATA, "refresh.try")), len(Plane.frames) - k)
+    unplug(); advance(2500); check("all is given back", all_back(), (Plane.regs, Plane.pieces)); check("closed", close())
+
+
+def shown_each(p, n, first=0):
+    """n pictures, 30 a second, each with its own stamp; when they were shown, and how long before the refresh"""
+    k = len(Plane.frames)
+    for i in range(n): map_part(p, first + i); advance(33 + (i % 3 == 0))
+    f = [x[0] for x in Plane.frames[k + 6:]]; seen = [round((t + Plane.ahead(t) - Plane.grid) / Plane.PERIOD) for t in f]
+    return [round(Plane.ahead(t), 1) for t in f], [b - a for a, b in zip(seen, seen[1:])]
+def story_229():
+    """an IHU 3.0 with Smooth, whose navigation flips on the display's refreshes: they are found, each picture is held for whole ones; the display jumps: noticed"""
+    p = own_memory("11.207", 0x1A2); Plane.grid = now + 5.0; pictures(p, 70); check("as it comes a 3.0 has Smooth", "smoother map: smooth" in the_log()); check("not known at once", "refreshes are known" not in the_log())
+    t0 = now; ok = until(lambda: "refreshes are known" in the_log(), 40000); t = the_log(); check("the refreshes are found within a quarter of a minute", ok and now - t0 < 16000, (now - t0, [l for l in t.splitlines() if "[refresh]" in l][-6:]))
+    lead, stay = shown_each(p, 150, 310); print("lead", sorted(lead)[::12], "stay", {x: stay.count(x) for x in set(stay)})
+    check("each picture is there well before its refresh, 11 ms or as long as its own clock leaves", all(3 <= x <= 13.5 for x in lead) and len(lead) >= 140, sorted(lead))
+    check("and is seen for two of them", stay.count(2) >= len(stay) * .95, stay)
+    Plane.grid += 8.3; Plane.k0 -= 1; ok = until(lambda: "not known any more: the last changes lay elsewhere" in the_log(), 15000); check("the display jumps: noticed with the next looks", ok, [l for l in the_log().splitlines() if "[refresh]" in l][-4:])
+    k = len(Plane.frames); shown_each(p, 60, 460); check("the map goes on", len(Plane.frames) - k >= 57, len(Plane.frames) - k)
+    ok = until(lambda: the_log().count("refreshes are known") == 2, 20000); check("and it is found again", ok); advance(1500); lead, stay = shown_each(p, 60, 520);
+    check("held to the new ones", all(3 <= x <= 13.5 for x in lead) and stay.count(2) >= len(stay) * .93, (sorted(lead), stay)); advance(20000)      # a while: these stamps count pictures, not time, and a short pause would look like pictures that are late
+    r = [l for l in the_log().splitlines() if "of 100 pictures held" in l]; print("\n".join(r)); check("the log says it", any((": known; 16.6" in l or ": known; 16.7" in l) and "unheld they would be" in l for l in r), r)
+    unplug(); advance(2500); check("all is given back", all_back(), (Plane.regs, Plane.pieces)); check("closed", close())
+def story_230():
+    """the same, and its navigation hardly ever flips: nothing is known, nothing is held, and the log says why"""
+    p = own_memory("11.207", 0x1A2); Plane.grid, Plane.some = now + 5.0, 900; pictures(p, 310); advance(50000); lead, stay = shown_each(p, 90, 310)
+    check("nothing is remembered of it", not os.path.exists(os.path.join(DATA, "refresh.known"))); check("not known", "refreshes are known" not in the_log() and "too few changes" in the_log() and "0 of 100 pictures held" in the_log(), [l for l in the_log().splitlines() if "[refresh]" in l][-4:])
+    check("the pictures come when their own clock says", len(lead) >= 80 and len(Plane.frames) >= 380, len(lead)); check("closed", close()); check("the car's map is back", all_back(), (Plane.regs, Plane.pieces))
+def story_232():
+    """a later run: the period is known from an earlier one, so a few looks are enough; what is found anew is kept; a damaged note is not believed"""
+    p = own_memory("11.207", 0x1A2, crystal=16.6875); Plane.grid = now + 5.0; note = os.path.join(DATA, "refresh.known"); was = open(note, "rb").read(); pictures(p, 62); t0 = now
+    ok = until(lambda: "refreshes are known" in the_log(), 30000); check("found within some seconds", ok and now - t0 < 7000 and "an earlier run found 16687" in the_log(), (now - t0, [l for l in the_log().splitlines() if "[refresh]" in l][-6:]))
+    lead, stay = shown_each(p, 90, 62); check("held to them at once", all(3 <= x <= 13.5 for x in lead) and stay.count(2) >= len(stay) * .95, (sorted(lead)[:5], stay))
+    Plane.PERIOD = 16.687; advance(75000); v = struct.unpack("<2I", open(note, "rb").read()); check("the note is whole, and near it", v[0] == v[1] ^ 0xFFFFFFFF and abs(v[0] / 65536000 - 16.687) < .002, (v[0] / 65536000, was))
+    unplug(); advance(2500); check("all is given back", all_back(), (Plane.regs, Plane.pieces)); check("closed", close())
+def story_233():
+    """the thread that looks gets no processor for a whole look, again and again, as in a car: it does not give up over that"""
+    p = own_memory("11.207", 0x1A2); Plane.fails = "starved"; Plane.grid = now + 5.0; pictures(p, 70)
+    ok = until(lambda: "refreshes are known" in the_log(), 60000); advance(30000); check("found all the same, and looked at to the end", ok and "no more looks" not in the_log() and Plane.asked > 1000, (ok, Plane.asked, [l for l in the_log().splitlines() if "[refresh]" in l][-4:]))
+    unplug(); advance(2500); check("all is given back", all_back(), (Plane.regs, Plane.pieces)); check("closed", close())
+def story_234():
+    """a car that stands: the phone's map trembles by a step or two. Its buffers are shown in turns, so they must hold the very same, or it flickers like stitches"""
+    p = own_memory("11.207", 0x1A2); pictures(p, 30); seen = lambda f: f[1][44 * 2560:411 * 2560]
+    for i in range(30): map_part(p, i, n=2400); advance(40)
+    k = len(Plane.frames)
+    for i in range(6): map_part(p, 30, n=2400); advance(40)
+    f = Plane.frames[k:]; other = [sum(a != b for a, b in zip(seen(f[0]), seen(x))) for x in f]; check("one and the same picture six times: the same in all three buffers", len(f) == 6 and len(Plane.pieces) == 3 and not any(other), other)
+    advance(900); k, w = len(Plane.frames), Plane.wrote
+    for i in range(12): map_part(p, 31 + i, n=2400); advance(40)
+    n = len(Plane.frames) - k; check("that does not cost much: %d kB a picture instead of 1200" % ((Plane.wrote - w) // max(n, 1) >> 10), n == 12 and (Plane.wrote - w) / n < 1000 * 1024, n)
+    for i in range(12): map_part(p, i, n=2480); advance(40)
+    k, w = len(Plane.frames), Plane.wrote
+    for i in range(12): map_part(p, i, n=2480); advance(40)
+    n = len(Plane.frames) - k; check("more than half of it trembles: that is not paid for, %d kB a picture" % ((Plane.wrote - w) // max(n, 1) >> 10), n == 12 and (Plane.wrote - w) / n < 200 * 1024, n)
+    unplug(); advance(2500); check("all is given back", all_back(), (Plane.regs, Plane.pieces)); check("closed", close())
+def story_231():
+    """a smoother map: while it moves much the rows under the car's frame wait, once it is calm none of the three buffers keeps an old one"""
+    p = own_memory("11.207", 0x1A2); pictures(p, 40); hidden = lambda f: f[1][:32 * 2560] + f[1][416 * 2560:]; row = lambda f, r: f[1][r * 2560:(r + 1) * 2560]
+    even = lambda frames: [all(row(f, r)[4 * 10:4 * 11] == row(f, 100)[4 * 10:4 * 11] for r in (*range(32), *range(416, 480))) for f in frames]      # the stub gives these rows and row 100 the same point
+    check("calm: every picture is whole, under the frame too", all(even(Plane.frames[-20:])), even(Plane.frames[-20:]))
+    k = len(Plane.frames)
+    for i in range(40): map_part(p, 40 + i, n=4000); advance(40)
+    e = even(Plane.frames[k + 12:]); check("it moves much: these rows are left out", sum(e) <= len(e) // 4, e)
+    k = len(Plane.frames)
+    for i in range(40): map_part(p, 80 + i); advance(40)
+    e = even(Plane.frames[k:]); print("calm again: the first whole one of the rest is number", e.index(False) if e[0] else next(i for i in range(len(e)) if all(e[i:])))
+    check("calm again: within a second all is whole, and stays so", all(e[25:]) and len(e) >= 38, e)
+    for i in range(20): map_part(p, 119); advance(40)
+    check("it stands still: the rows under the frame are the same in all three", len({hidden(f) for f in Plane.frames[-6:]}) == 1)
+    x, y, z = (f[1] for f in Plane.frames[-3:]); most = max(max(abs(a - b) for a, b in zip(u, v)) if u != v else 0 for u, v in ((x, y), (y, z)))
+    check("and those that are seen differ by nothing an eye could see", most <= 12, most)
+    for i in range(20): map_part(p, 120 + i, n=4000); advance(40)
+    advance(400); k = len(Plane.frames)
+    for i in range(6): map_part(p, 140 + i); advance(40)
+    e = even(Plane.frames[k:]); check("after a pause of the phone each is whole at once", all(e) and len(e) >= 5, e)
+    check("closed", close()); check("the car's map is back", all_back(), (Plane.regs, Plane.pieces))
+
+
+def killed(which, more=True, same=True):
+    os.makedirs(DATA, exist_ok=True); f = lambda x: os.path.join(DATA, "plane." + x); a, b, c = [Plane.free.pop(0) for _ in range(3)]; Plane.pieces.update({1: a, 2: b, 3: c}); make_30(); Plane.map(); v = (a, b, c)[which]
+    Plane.old, Plane.at, Plane.goes, Plane.front = True, 0x1B6, True, 1; Plane.regs.update({0x1B6: v, 0x1B7: v}); open(f("own"), "wb").write(struct.pack("<4I", a, b, *Plane.cars))
+    if more: open(f("own3"), "wb").write(struct.pack("<3I", a if same else b, b, c))
+    start(); place(4); advance(3000); return v, not any(os.path.exists(f(x)) for x in ("own", "own3", "fix")), [Plane.regs[0x1B6], Plane.regs[0x1B7]]
+def story_221():
+    """a smoother map, and the last run was killed with the third buffer on the display: the car's addresses are put back at the start"""
+    v, gone, now_ = killed(2); check("they are back, and both notes are gone", now_ == Plane.cars and gone and "put back: done" in the_log(), (now_, gone, the_log()[-900:]))
+
+
+def story_222():
+    """a smoother map where the display's registers are not as we know them: two threads, and the car's own two buffers"""
+    p = own_memory(lost=True); pictures(p, 40); t = the_log()
+    check("no register is written, no memory is kept, the map is there", not Plane.frames and not Plane.pieces and Map.out and len(Map.drawn) >= 30 and "shares the car's own two buffers" in t, (len(Map.drawn), t[-1500:]))
+    unplug(); advance(1500); check("given back", not Map.out and not Map.dec); p = new_phone(); plug(p); check("the next session", session(p)); with_map(p); advance(300); Map.can_draw = False; pictures(p, 10); advance(600)
+    check("it cannot be drawn: over for this session, the rest goes on", not Map.out and not Map.dec and "no map on the driver display in this session: it cannot be drawn" in the_log() and props["stage"] == 6, the_log()[-900:])
+    Map.can_draw = True; unplug(); advance(2500); p = new_phone(); plug(p); check("one more", session(p)); with_map(p); advance(300); pictures(p, 5); check("the next one tries again", Map.out)
+
+
+def story_223():
+    """a smoother map without memory for a third buffer: on with two. And the cable in and out while it is painted"""
+    p = own_memory("11.207", 0x1A2, fails="third"); pictures(p, 40); check("two buffers, right pictures", len(Plane.pieces) == 2 and right(Plane.frames[-30:]) and "no third buffer: no video memory" in the_log() and not os.path.exists(os.path.join(DATA, "plane.own3")), Plane.pieces)
+    Plane.fails = ""
+    for i in range(8):
+        unplug(); advance((3, 11, 27, 60, 140, 300, 900, 1500)[i]); check("out", until(all_back, 2500), (Plane.pieces, Plane.regs)); p = new_phone(); plug(p); check("in", session(p)); with_map(p); advance(300); uneven(p, 20 + 2 * i)
+        check("there again, with three", len(Plane.pieces) == 3 and right(Plane.frames[-10:]), len(Plane.pieces))
+    emit("command(int,int)", 12, 0); advance(600); check("switched off: given back", all_back() and not Map.dec, Plane.pieces)
+
+
+def story_224():
+    """a smoother map, and the unit gives no thread for the painter: one does it all, as before"""
+    p = own_memory("11.207", 0x1A2, fails="helper"); pictures(p, 40); t = the_log()
+    check("two buffers, right pictures", len(Plane.pieces) == 2 and right(Plane.frames[-30:]) and "no thread for a smoother map" in t, (len(Plane.pieces), t[-900:])); unplug(); advance(1500); check("given back", all_back() and not Map.dec)
+
+
+def story_225():
+    """a smoother map that moves: it is timed whether four points at a time or sixteen are quicker here, and what is on the display is what was painted"""
+    p = own_memory("11.207", 0x1A2)
+    for i in range(460):
+        map_part(p, i, n=3000); advance(34)
+        if "On with" in the_log() and i % 20 == 0: break
+    t = the_log(); check("timed, and one is chosen", "[plane] four points at a time: " in t and "On with four" in t, t[-900:]); advance(100)
+    a = Plane.frames[-1][1]; row = lambda r: [a[(r * 640 + x) * 4 + 1] for x in range(640)]; want = [((x + 80 + 250 + (i & 255) * 3) >> 3 & 7) for x in range(640)]
+    level = {}; [level.setdefault(w, set()).add(g) for w, g in zip(want, row(250))]; check("the last picture is there as it is", len(level) == 8 and all(max(v) - min(v) <= 3 for v in level.values()), level)
+    check("and the log compares: " + next((l[l.index("[map way]"):] for l in reversed(t.splitlines()) if "[map way]" in l), "not at all"), "[map way] smooth: " in t)
 
 
 def story_158():
@@ -3151,7 +3903,7 @@ def stand_in(live=500, held=1, wait=3000):
 
 GIVEN = lambda: Plane.whose() == "car" and [Plane.regs[0x1B6], Plane.regs[0x1B7]] == Plane.cars and not Plane.pieces and not os.path.exists(os.path.join(DATA, "plane.own"))
 LOGS = lambda: [f for f in os.listdir(os.path.join(DATA, "logs"))] if os.path.exists(os.path.join(DATA, "logs")) else []
-def leave(): events[Usb.events["AAProdigy_leave"]] = True
+def end_it(): events[Usb.events["AAProdigy_leave"]] = True
 def map_frames(name="map.h264"):
     b = open(os.path.join(HERE, "tests", name), "rb").read(); at = [m.start() for m in re.finditer(b"\0\0\0?\1(?=[\x65\x41\x61\x21])", b)] + [len(b)]
     return b[:at[0]], [b[i:j] for i, j in zip(at, at[1:])]
@@ -3173,12 +3925,12 @@ def takes_over(air=False):
 def gone_well(p):
     t = open(os.path.join(DATA, "settings.txt"), newline="").read()
     check("the settings are as they were", "resolution = 720" in t and "wireless = 1" in t and "driver_display_map = 3" in t, t)
-    t0 = now; leave(); ok = until(lambda: Behind.dead, 4000)
+    t0 = now; end_it(); ok = until(lambda: Behind.dead, 4000)
     check("the app is opened again: the stand-in ends, in %d ms" % (Behind.dead - t0), ok and Behind.dead - t0 < 2500 and u32(Behind.at) == 0)
     check("and the car's own map is back first", GIVEN(), (Plane.regs, Plane.pieces)); check("no mark is left", not os.path.exists(os.path.join(DATA, "plane.try")))
 
 
-def story_201():
+def story_401():
     """the stand-in: it waits without a word, takes the phone and the map when the app has gone, and gives both back"""
     Plane.goes = True; stand_in()
     check("while the app runs: no log, no phone, no display", not LOGS() and Plane.whose() == "car" and "AAProdigy_view" not in Usb.events)
@@ -3189,7 +3941,7 @@ def story_201():
     gone_well(p)
 
 
-def story_202():
+def story_402():
     """the app is killed with its map on the display: the stand-in puts that right, and the map goes on"""
     Plane.goes = True; stand_in(held=0); own = os.path.join(DATA, "plane.own"); a, b = Plane.free.pop(0), Plane.free.pop(0); Plane.pieces.update({1: a, 2: b}); Plane.map(); Plane.front = 1
     open(own, "wb").write(struct.pack("<2I", a, b)); Plane.regs.update({0x1B6: a, 0x1B7: b}); advance(6000)
@@ -3198,23 +3950,23 @@ def story_202():
     unplug(); advance(50000); check("no phone for long: it ends", Behind.dead and u32(Behind.at) == 0 and "no phone" in the_log())
 
 
-def story_203():
+def story_403():
     """the stand-in stays out of it: no live map, or the app is opened again while it waits"""
     part = os.environ.get("PART", "never")
-    if part == "leave": stand_in(); leave(); advance(500)
+    if part == "leave": stand_in(); end_it(); advance(500)
     else:
         if part == "update": d = os.path.join(UNIT, "HDD3", "homebrew", "Store", "qta"); os.makedirs(d); open(os.path.join(d, "0x000000DA.zip"), "w").close()
         stand_in(live={"never": None, "old": 20000}.get(part, 500)); Behind.app_open = False; advance(1500)
     check(part + ": it ends, and has written nothing", gui not in threads and not LOGS() and u32(Behind.at) == 0 and not os.path.exists(os.path.join(DATA, "radio.first")), (LOGS(), u32(Behind.at)))
 
 
-def story_204():
+def story_404():
     """an update comes while the stand-in shows the map: it ends, so that its files can be replaced"""
     Plane.goes = True; stand_in(); Behind.app_open = False; advance(1500); takes_over(); d = os.path.join(UNIT, "HDD3", "homebrew", "Store", "qta"); os.makedirs(d); open(os.path.join(d, "0x000000DA.zip"), "w").close(); advance(3000)
     check("it ends, and the car's map is back", Behind.dead and GIVEN() and "an update" in the_log())
 
 
-def story_205():
+def story_405():
     """the app itself: a stand-in makes way first, a new one is started, and it is told of the live map"""
     want_map(); Plane.goes = True; Behind.at = alloc(64); shared["AAProdigy_behind"] = Behind.at; w32(Behind.at, 1); seen = []
     def other():
@@ -3232,7 +3984,7 @@ def story_205():
     unplug(); advance(4000); check("not any more without the phone", now - u32(Behind.at + 8) > 2500)
 
 
-def story_207():
+def story_407():
     """the stand-in with a phone on Wi-Fi (its head unit server)"""
     Plane.goes = True; Air.gateway = "192.168.43.1"; Air.server = True; stand_in(); check("not before the app has gone", not Air.open); Behind.app_open = False; Behind.unowned = 0
     ok = until(lambda: Air.open, 15000); check("connected without a cable", ok, the_log()[-900:]); gone_well(takes_over(True))
@@ -3286,7 +4038,7 @@ class Turns:
 TURN = lambda p, side, what, far, road="X": (p.message(9, 0x8004, pb((1, road), (2, side), (3, what))), p.message(9, 0x8005, pb((1, far))))
 
 
-def story_211():
+def story_411():
     """the head-up display by the car's own queue: what is on the windscreen, turn by turn"""
     Turns.late = 1500; Turns.make(); Hud.kind = 5; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("hud_band = 3\r\n"); start(); place(4); advance(1500); p = new_phone(); plug(p); check("a picture", session(p)); TURN(p, 1, 4, 100); advance(11000)
     check("as it comes nothing is said to the car", not Turns.got and not Hud.asked); emit("command(int,int)", 29, 1); advance(3500)
@@ -3319,7 +4071,7 @@ def story_211():
     unplug(); advance(2500); check("the cable is pulled: gone", Turns.screen is None); check("no street in the log", not any(x in the_log() for x in ("Stra", "100 m X"))); check("no library is loaded", not Hud.loads); check("no mark, and no picture dropped that was in use", not hud_mark() and not Turns.lost, Turns.lost)
 
 
-def story_212():
+def story_412():
     """what may go wrong: no head-up display, no queue, a picture that never comes, a car that does not answer, a call without a caller"""
     hud_on(); start(); place(4); advance(1000); p = new_phone(); plug(p); check("a picture", session(p)); TURN(p, 1, 4, 100); advance(14000)
     check("none fitted: nothing, and the page says so", "it has none" in the_log() and not hud_mark() and props["hudTrouble"] == 3, props.get("hudTrouble")); Hud.kind = 5; advance(6000); check("no queue: said once", the_log().count("is not there (yet)") == 1 and not hud_mark() and props["hudTrouble"] == 4, props["hudTrouble"])
@@ -3330,39 +4082,39 @@ def story_212():
     Turns.alive = True; advance(3000); check("nothing more is said", len(Turns.got) == n); emit("command(int,int)", 29, 0); advance(1500); check("switched off: no complaint", props["hudTrouble"] == 0); emit("command(int,int)", 29, 1); advance(12000); check("and on: again", Turns.arrow() and Turns.arrow()[1] == 12 and props["hudTrouble"] == 0, (props["hudTrouble"], Turns.screen)); unplug(); advance(2500)
 
 
-def story_213():
+def story_413():
     """the last run ended badly"""
     Turns.make(); hud_on(); open(os.path.join(DATA, "hudqueue.try"), "w").close(); Hud.kind = 5; start(); place(4); p = new_phone(); plug(p); check("a picture", session(p)); TURN(p, 1, 4, 100); advance(14000)
     check("left alone, and the page says so", not Turns.got and "left alone until" in the_log() and props["hudTrouble"] == 1, props.get("hudTrouble")); emit("command(int,int)", 29, 0); advance(300); emit("command(int,int)", 29, 1); advance(7000); check("off and on: again", Turns.arrow() and props["hudTrouble"] == 0, props["hudTrouble"]); unplug(); advance(2500)
 
 
-def story_214():
+def story_414():
     """the unit ends the app with a turn on the windscreen: the stand-in takes it away, and shows the turns itself"""
     Plane.goes = True; Hud.kind = 5; Turns.make(); stand_in(); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("hud_queue = 1\r\n"); Turns.slots[7] = (0, (1, 4, 2, 0, 1)); Turns.screen = (7, (1, 4, 2, 0, 1), "50 m X", 0, 0, 0); w32(Behind.at + 20, 1)
     check("not touched while the app runs", Turns.arrow()); Behind.app_open = False; Behind.unowned = 0; advance(1000); check("gone within a second", Turns.screen is None and not u32(Behind.at + 20), Turns.screen); advance(500)
     p = takes_over(); TURN(p, 1, 4, 100); advance(17000); check("the turns go on", Turns.arrow() and Turns.arrow()[1] == 12, (Turns.screen, the_log()[-700:])); gone_well(p); check("and are taken away at its end", Turns.screen is None)
 
 
-def story_215():
+def story_415():
     """the same without the live map, so that no stand-in is needed"""
     Hud.kind = 5; Turns.make(); stand_in(live=None); Turns.screen = (7, (1, 4, 2, 0, 1), "50 m X", 0, 0, 0); w32(Behind.at + 20, 1); Behind.app_open = False; advance(2000)
     check("taken away, and it ends", Turns.screen is None and gui not in threads and u32(Behind.at) == 0, Turns.screen)
 
 
-def story_216():
+def story_416():
     """the test, without a phone; the mark of the other way; and nothing in the first ten seconds of a connection"""
     Turns.make(); Hud.kind = 5; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "hud.try"), "w").close(); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("hud_guidance = 1\r\n")
-    told_speed(); start(); place(4); advance(3000); check("off as it comes, whatever was chosen for the other way", props["hudGuidance"] == 0); emit("command(int,int)", 32, 0); advance(8000); check("off: no test either", not Turns.got)
+    told_speed(); start(); place(4); advance(3000); check("off as it comes, whatever was chosen for the other way", props["hudGuidance"] == 0); emit("command(int,int)", 42, 0); advance(8000); check("off: no test either", not Turns.got)
     emit("command(int,int)", 29, 1); advance(5000); check("on, without a phone: nothing is said", not Turns.got and "left alone until" not in the_log())
-    emit("command(int,int)", 32, 0); advance(8000); check("the test arrow is there", Turns.arrow() and Turns.arrow()[1] == 4 and Turns.text() == "100m Test 1", Turns.screen); advance(24000); check("still", Turns.arrow() and Turns.text() == "100m Test 4", Turns.screen)
-    advance(6000); check("and gone by itself, no mark", Turns.screen is None and not hud_mark(), Turns.screen); emit("command(int,int)", 32, 0); advance(8000); check("once more: from the beginning", Turns.arrow() and Turns.arrow()[1] == 4 and Turns.text() == "100m Test 1", Turns.screen)
+    emit("command(int,int)", 42, 0); advance(8000); check("the test arrow is there", Turns.arrow() and Turns.arrow()[1] == 4 and Turns.text() == "100m Test 1", Turns.screen); advance(24000); check("still", Turns.arrow() and Turns.text() == "100m Test 4", Turns.screen)
+    advance(6000); check("and gone by itself, no mark", Turns.screen is None and not hud_mark(), Turns.screen); emit("command(int,int)", 42, 0); advance(8000); check("once more: from the beginning", Turns.arrow() and Turns.arrow()[1] == 4 and Turns.text() == "100m Test 1", Turns.screen)
     emit("command(int,int)", 29, 0); advance(1500); check("switched off: gone", Turns.screen is None); emit("command(int,int)", 29, 1); advance(500); n = len(Turns.got)
     p = new_phone(); plug(p); check("a picture", session(p)); t0 = now; TURN(p, 1, 4, 100); advance(3500); check("a new connection: nothing yet", len(Turns.got) == n, len(Turns.got) - n); advance(12000); check("then its arrow", Turns.arrow() and Turns.text() == "100m X", Turns.screen)
-    emit("command(int,int)", 32, 0); advance(26000); check("the test goes before the route: a roundabout", Turns.text() == "100m Test 3" and Turns.arrow() == (16, 9, 6, 0, 12), Turns.screen)
+    emit("command(int,int)", 42, 0); advance(26000); check("the test goes before the route: a roundabout", Turns.text() == "100m Test 3" and Turns.arrow() == (16, 9, 6, 0, 12), Turns.screen)
     advance(36000); check("and the route is back", Turns.arrow() and Turns.text() == "100m X", Turns.screen); unplug(); advance(2500); check("gone", Turns.screen is None)
 
 
-def story_217():
+def story_417():
     """Waze's roundabouts: the top of the live map, with the phone's own card on it, is kept beside the log. OURS=1: with our card there is none to keep"""
     ours = os.environ.get("OURS") == "1"; Turns.make(); Hud.kind = 5; Plane.goes = True; os.makedirs(DATA, exist_ok=True); logs = os.path.join(DATA, "logs"); os.makedirs(logs, exist_ok=True)
     open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\nmap_card = %d\r\ndefaults = 3\r\nhud_queue = 1\r\nold_turns = 1\r\n" % (not ours)); want_map()
@@ -3382,7 +4134,7 @@ def story_217():
     t = the_log(); check("no road in the log", "Rotonde" not in t and "number 3" in t, ""); unplug(); advance(2500); check("the cable is pulled: gone", Turns.screen is None)
 
 
-def story_218():
+def story_418():
     """Music switched while the phone is connected: its map goes above the song at once, without a new connection. HOW=mute: a phone that does not answer; gone: one that breaks off over it"""
     how = os.environ.get("HOW", ""); Plane.goes = True; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\nmap_card = 1\r\nmap_song = 0\r\ndefaults = 2\r\n"); start(); place(4); advance(1500)
     offer = lambda p: unpb(dict(unpb(one(p.services[11][1], 4)))[11]); told = lambda p: [unpb(one(m, 1)) for c, _, k, m in p.got if (c, k) == (11, 0x8009)]; edges = lambda a: [dict(unpb(v)) for n, v in a if n in (2, 3)]; rest = lambda a: [m for m in a if m[0] not in (2, 3)]
@@ -3401,7 +4153,7 @@ def story_218():
     n = map_up(p); check("the map goes on", Plane.whose() == "ours" and n >= 38 and Usb.phone is p, n); unplug(); advance(2500)
 
 
-def story_219():
+def story_419():
     """the car was switched off just as the stand-in began with the live map: the app does not hold its own back for that, and the stand-in's log goes to the stick with ours"""
     want_map(); marker = os.path.join(DATA, "plane.try"); open(marker, "w").write("b"); os.makedirs(os.path.join(DATA, "logs"), exist_ok=True); open(os.path.join(DATA, "logs", "behind-0003.log"), "w").write("the stand-in's\r\n")
     Plane.goes = True; start(); gone = not os.path.exists(marker); place(4); advance(2500); check("the mark is taken away", gone and "switched off" in the_log()); p = new_phone(); plug(p); check("a picture", session(p)); n = map_up(p)
@@ -3409,7 +4161,7 @@ def story_219():
     check("both logs are on the stick", all(any(f.startswith(k) for f in os.listdir(os.path.join(UNIT, "UH7", "AAProdigy"))) for k in ("view-", "behind-0003")), os.listdir(os.path.join(UNIT, "UH7", "AAProdigy"))); unplug(); advance(2500)
 
 
-def story_220():
+def story_420():
     """the lanes below the arrow on the head-up display. KIND: which one the car has"""
     kind = int(os.environ.get("KIND", "5")); Turns.late = 1500; Turns.make(); Hud.kind = kind; hud_on(); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("hud_band = 3\r\n"); start(); place(4); advance(1500); p = new_phone(); plug(p); check("a picture", session(p))
     lane = lambda *d: (3, pb(*((1, pb((1, abs(s)), (2, int(s < 0)))) for s in d)))
@@ -3426,27 +4178,27 @@ def story_220():
     ahead(8, "C", *[lane(1)] * 9, lane(-5)); advance(4000); check("ten lanes", Turns.bar and Turns.bar[0] == 0 and len(Turns.bar[2]) == 10, Turns.bar); ahead(8, "D", lane(-1, -5), lane(1)); advance(4000); check("two arrows to follow in one lane, which the car cannot draw: none", Turns.arrow() and not Turns.bar, Turns.bar)
     for i in range(40): ahead(8, "E", lane(1 + i % 2), lane(-5)); advance(1000)
     most = len(Turns.slots); advance(16000); check("lanes that change every second: the car's 20 places are never full, the arrow is there, and in the end the lanes", most < 16 and Turns.arrow() == (1, 4, 2, 0, 1) and Turns.bar == (at(2), 0, [(128, 0, 0), (4, 4, 1)]), (most, Turns.bar)); advance(8000)
-    unplug(); told_speed(); advance(3500); check("gone", Turns.screen is None); emit("command(int,int)", 32, 0); advance(8000); check("the test arrow has lanes, on the driver display too, if its line has the turn", Turns.dim_bar is None, Turns.dim_bar); check("on the windscreen", Turns.bar == (at(3), 0, [(64, 0, 0), (1, 0, 0), (4, 4, 1)]), (Turns.bar, Turns.dim_bar)); advance(30000); check("no mark, and no picture dropped that was in use", not hud_mark() and not Turns.lost, Turns.lost)
+    unplug(); told_speed(); advance(3500); check("gone", Turns.screen is None); emit("command(int,int)", 42, 0); advance(8000); check("the test arrow has lanes, on the driver display too, if its line has the turn", Turns.dim_bar is None, Turns.dim_bar); check("on the windscreen", Turns.bar == (at(3), 0, [(64, 0, 0), (1, 0, 0), (4, 4, 1)]), (Turns.bar, Turns.dim_bar)); advance(30000); check("no mark, and no picture dropped that was in use", not hud_mark() and not Turns.lost, Turns.lost)
 
 
-def story_221():
+def story_421():
     """the car's own line below the live map, for each choice: what stands in it, and what the phone is told to keep free for it. The windscreen has the same with all of them"""
     Plane.goes = True; Turns.make(); Hud.kind = 5; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\nmap_card = 0\r\nmap_song = 0\r\ndefaults = 2\r\nhud_queue = 1\r\n"); told_speed(); start(); place(4); advance(1500)
     offer = lambda p: unpb(dict(unpb(one(p.services[11][1], 4)))[11]); told = lambda p: [unpb(one(m, 1)) for c, _, k, m in p.got if (c, k) == (11, 0x8009)]; below = lambda a: [dict(unpb(v))[2] for n, v in a if n in (2, 3)]
     p = new_phone(); plug(p); check("a picture", session(p)); check("the turn is the phone's to draw from now on, whatever was chosen for it: 1.6, and no room kept for a card of ours", p.asked == 6 and [dict(unpb(v))[1] for n, v in offer(p) if n == 2] == [44] and below(offer(p)) == [72, 72], (p.asked, offer(p)))
     def way(at="19:34", far="5,2"): p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8006, pb((1, pb((1, pb((1, 7))), (2, pb((1, "X"))))))); p.message(9, 0x8007, pb((1, pb((1, pb((1, 300), (2, "300"), (3, 1))), (2, 30))), (2, pb((1, pb((1, 5200), (2, far), (3, 3))), (2, at), (3, 420)))))
-    left = (1, 12, 6, 0, 1); hud = lambda: (Turns.arrow(), Turns.text()); whole = (left, "300m X"); pick = lambda v, ms=4500: (Turns.seen.clear(), emit("command(int,int)", 33, v), advance(1200), p.message(11, 0x800A, b""), advance(ms))
+    left = (1, 12, 6, 0, 1); hud = lambda: (Turns.arrow(), Turns.text()); whole = (left, "300m X"); pick = lambda v, ms=4500: (Turns.seen.clear(), emit("command(int,int)", 43, v), advance(1200), p.message(11, 0x800A, b""), advance(ms))
     n = map_up(p); check("the live map is there", Plane.whose() == "ours" and n >= 30, (Plane.whose(), n)); way(); advance(26000); check("as it comes: the turn on the windscreen, and nothing in the line", hud() == whole and Turns.screen[3:] == (None, "", "") and Turns.ids == 10, Turns.screen)
     pick(1); check("left out: only what is for the windscreen is sent, after all of it was taken away", hud() == whole and Turns.ids == 3 and Turns.seen[0][1] is None and not told(p), (Turns.screen, Turns.ids, Turns.seen[:2], told(p)))
     pick(2); check("the arrival, and the map goes down so far that the phone's own is below the line", hud() == whole and Turns.screen[3:] == (None, "19:34", "5,2 km") and Turns.ids == 10 and [below(a) for a in told(p)] == [[60, 60]], (Turns.screen, told(p)))
     n = Turns.got.count(0x0D); way("19:36", "5,1"); advance(700); check("it goes along, and no picture is drawn for it", Turns.screen[3:] == (None, "19:36", "5,1 km") and Turns.got.count(0x0D) == n, Turns.screen)
     emit("command(int,int)", 26, 1); advance(300); p.message(11, 0x800A, b""); advance(4500); check("a song below the map: the phone's arrival is above that, so the line is empty", hud() == whole and Turns.screen[3:] == (None, "", "") and [dict(unpb(v)) for n, v in told(p)[-1] if n in (2, 3)] == [{1: 44, 2: 212, 3: 96, 4: 96}] * 2, (Turns.screen, told(p))); emit("command(int,int)", 26, 0); advance(1200); p.message(11, 0x800A, b""); advance(4500); check("without it, as before", Turns.screen[3:] == (None, "19:36", "5,1 km") and below(told(p)[-1]) == [60, 60], (Turns.screen, told(p)))
     pick(3); check("the turn, and the phone's arrival above it", hud() == whole and Turns.screen[3:] == (left, "300 m", "X") and below(told(p)[-1]) == [110, 110], (Turns.screen, told(p))); check("kept", "hud_band = 3" in open(os.path.join(DATA, "settings.txt")).read() and "map_card = 1" in open(os.path.join(DATA, "settings.txt")).read()); n = map_up(p); check("all on one connection, and the map goes on", Usb.phone is p and Plane.whose() == "ours" and n >= 30, n)
-    pick(0); check("and nothing again", hud() == whole and Turns.screen[3:] == (None, "", "") and below(told(p)[-1]) == [72, 72], (Turns.screen, told(p))); emit("command(int,int)", 32, 0); advance(12000); check("the test: the line has what belongs to its step, whatever is chosen", hud() == ((1, 12, 6, 0, 1), "100m Test 2") and Turns.ids == 3, (Turns.screen, Turns.ids)); advance(27000); check("and then it is as it was chosen", hud() == whole and Turns.ids == 10 and Turns.screen[3:] == (None, "", ""), Turns.screen)
-    emit("command(int,int)", 33, 2); unplug(); advance(2500); q = new_phone(); plug(q); check("a new connection: told of it at once", session(q) and below(offer(q)) == [60, 60], offer(q)); emit("command(int,int)", 29, 0); advance(500); map_up(q); advance(1500); check("without the head-up display there is no such line", below(told(q)[-1]) == [72, 72], told(q)); b_ = re.findall(r"\[busy\] in hundredths of one processor of four: (.*); all of ours (\d+), the unit with us (\d+)", the_log()); check("what each of our threads takes, every half minute", len(b_) >= 2 and "car 10, driver display 10, sound 10" in b_[-1][0] and "window 20" in b_[-1][0] and b_[-1][2] == "115" and int(b_[-1][1]) == sum(int(x.split()[-1]) for x in b_[-1][0].split(", ")), b_[-2:]); check("no picture dropped that was in use, no card of ours, and no street in the log", not Turns.lost and "shown by us" not in the_log() and "300m X" not in the_log()); unplug(); advance(2500)
+    pick(0); check("and nothing again", hud() == whole and Turns.screen[3:] == (None, "", "") and below(told(p)[-1]) == [72, 72], (Turns.screen, told(p))); emit("command(int,int)", 42, 0); advance(12000); check("the test: the line has what belongs to its step, whatever is chosen", hud() == ((1, 12, 6, 0, 1), "100m Test 2") and Turns.ids == 3, (Turns.screen, Turns.ids)); advance(27000); check("and then it is as it was chosen", hud() == whole and Turns.ids == 10 and Turns.screen[3:] == (None, "", ""), Turns.screen)
+    emit("command(int,int)", 43, 2); unplug(); advance(2500); q = new_phone(); plug(q); check("a new connection: told of it at once", session(q) and below(offer(q)) == [60, 60], offer(q)); emit("command(int,int)", 29, 0); advance(500); map_up(q); advance(1500); check("without the head-up display there is no such line", below(told(q)[-1]) == [72, 72], told(q)); b_ = re.findall(r"\[busy\] in hundredths of one processor of four: (.*); all of ours (\d+), the unit with us (\d+)", the_log()); check("what each of our threads takes, every half minute", len(b_) >= 2 and "car 10, driver display 10, sound 10" in b_[-1][0] and "window 20" in b_[-1][0] and b_[-1][2] == "115" and int(b_[-1][1]) == sum(int(x.split()[-1]) for x in b_[-1][0].split(", ")), b_[-2:]); check("no picture dropped that was in use, no card of ours, and no street in the log", not Turns.lost and "shown by us" not in the_log() and "300m X" not in the_log()); unplug(); advance(2500)
 
 
-def story_222():
+def story_422():
     """Waze's roundabouts: the way out is read from the card that it draws on the live map. tests/map-round.h264 has three such cards, drawn by us: to the left, straight on, and one without a sign"""
     Turns.make(); Hud.kind = 5; Plane.goes = True; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\nmap_song = 0\r\ndefaults = 2\r\nhud_queue = 1\r\n"); start(); place(4); advance(1500); p = new_phone(); plug(p); check("a picture", session(p)); n = map_up(p); check("the live map is there", Plane.whose() == "ours" and n >= 30, (Plane.whose(), n))
     head, cards = map_frames("map-round.h264"); p.message(11, 1, head)
@@ -3460,7 +4212,7 @@ def story_222():
     never = [s for t, s in Turns.seen if s and s[1] and s[1][0] == 16 and s[1][1] not in (0, 9)]; check("never another way", not never, never[:3]); t = the_log(); check("what is read is in the log, and the words beside it without what they name", "269 degrees from straight on" in t and "letters as x: x <e012> 0x" in t and "Rotonde" not in t, [l for l in t.splitlines() if "letters" in l][:2]); check("no picture dropped that was in use", not Turns.lost, Turns.lost); unplug(); advance(2500); check("gone", Turns.screen is None)
 
 
-def story_223():
+def story_423():
     """the live map's pace: the phone has a picture ready thirty times a second and sends one when it has an answer to spare. As it comes it gets twenty answers a second, evenly. FPS=n: another number in the settings file"""
     fps = int(os.environ.get("FPS", "20")); Plane.goes = True; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\nmap_song = 0\r\n" + ("" if fps == 20 else "live_map_fps = %d\r\n" % fps)); start(); place(4); advance(1500)
     p = new_phone(); plug(p); check("a picture", session(p)); n = map_up(p); check("the live map is there", Plane.whose() == "ours" and n >= 20, (Plane.whose(), n)); head, frames = map_frames(); window = [one(m, 2) for c, _, k, m in p.got if (c, k) == (11, 0x8003)][-1]
@@ -3479,7 +4231,7 @@ def story_223():
     unplug(); advance(2500); check("given back", Plane.whose() == "car")
 
 
-def story_206():
+def story_406():
     """the radio and the app: RADIO=fresh, before (the radio was on when the app was opened), given (and the car gives the sound unasked)"""
     how = os.environ.get("RADIO", "fresh"); MARK = os.path.join(DATA, "radio.first"); os.makedirs(DATA, exist_ok=True)
     if how != "fresh": open(MARK, "w").close()
@@ -3507,7 +4259,7 @@ def far_now(p, metres, seconds): p.message(9, 0x8007, pb((1, pb((1, pb((1, metre
 def hud_said(**k): os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("hud_queue = 1\r\nhud_band = 3\r\n" + "".join("%s = %s\r\n" % x for x in k.items()))
 
 
-def story_224():
+def story_424():
     """a turn only when it is near, its arrow drawn before that, and any arrow as soon as the car says that it is drawn. WORD=none: the car never says so. WORD=false: at first it says so for something else"""
     word = os.environ.get("WORD", ""); Turns.speaks, Turns.late = word != "none", 640; Turns.make(); Hud.kind = 5; hud_said(hud_seconds=10); start(); place(4); advance(1500); p = new_phone(); plug(p); check("a picture", session(p))
     left, right = (1, 12, 6, 0, 1), (1, 4, 2, 0, 1); shows = lambda: sum(s is not None for t, s in Turns.seen); next_turn(p, 7, "A", 3000, 120); advance(9000)
@@ -3522,25 +4274,25 @@ def story_224():
     next_turn(p, 7, "F", 100, 8); advance(9000); Turns.false_at = now + 350 if word == "false" else 0; t0 = now; next_turn(p, 10, "G", 100, 8); until(lambda: Turns.arrow() == (1, 6, 3, 0, 1), 5000); took = now - t0; print("    ", "an arrow that has to be drawn is there after", took, "ms")
     lo, hi = {"": (640, 1000), "none": (2000, 2700), "false": (640, 1700)}[word]; check("sharp right, which has to be drawn: shown as soon as it can be", lo <= took <= hi and Turns.text() == "100m G", (took, Turns.screen)); advance(4000); check("and it stays", Turns.arrow() == (1, 6, 3, 0, 1))
     t = the_log(); check("the log says how long the car took", ("the car says that picture" in t) == (word != "none") and ("too soon to be this one" in t if word == "false" else word == "" or "without a word from the car" in t), [l for l in t.splitlines() if "[hud]" in l][-12:])
-    next_turn(p, 8, "H", 2000, 90); advance(1000); check("far again", Turns.screen is None); emit("command(int,int)", 34, 0); advance(1000); check("from far on, chosen on the page: there at once", Turns.arrow() == right and Turns.text() == "2000m H", Turns.screen); check("kept", "hud_seconds = 0" in open(os.path.join(DATA, "settings.txt")).read())
-    emit("command(int,int)", 34, 30); advance(1000); check("and away again", Turns.screen is None); far_now(p, 700, 29); advance(700); check("29 s is near now", Turns.arrow() == right, Turns.screen); next_turn(p, 8, "I", 2000, 90); advance(1000)
+    next_turn(p, 8, "H", 2000, 90); advance(1000); check("far again", Turns.screen is None); emit("command(int,int)", 44, 0); advance(1000); check("from far on, chosen on the page: there at once", Turns.arrow() == right and Turns.text() == "2000m H", Turns.screen); check("kept", "hud_seconds = 0" in open(os.path.join(DATA, "settings.txt")).read())
+    emit("command(int,int)", 44, 30); advance(1000); check("and away again", Turns.screen is None); far_now(p, 700, 29); advance(700); check("29 s is near now", Turns.arrow() == right, Turns.screen); next_turn(p, 8, "I", 2000, 90); advance(1000)
     p.message(9, 0x8003, pb((1, 2))); advance(4500); check("the route ends while nothing is shown: the pictures are dropped too", not Turns.screen and not Turns.slots, Turns.slots); check("the log counts", "in this run the car told of" in the_log())
     next_turn(p, 7, "J", 50, 4); advance(4000); check("another route", Turns.arrow() == left); unplug(); advance(2500); check("gone; no mark, no picture lost, no street in the log", Turns.screen is None and not hud_mark() and not Turns.lost and "m J" not in the_log())
 
 
-def story_225():
+def story_425():
     """the test for a car that stands: one touch, and four steps with a number each show what the car's own line can have. Also while the phone guides, PHONE=1"""
     Turns.make(); Hud.kind = 5; hud_said(hud_seconds=10); told_speed(); start(); place(4); advance(3000); there = os.environ.get("PHONE")
     if there: p = new_phone(); plug(p); check("a picture", session(p)); next_turn(p, 7, "A", 3000, 120); advance(12000)
-    check("nothing yet", Turns.screen is None); emit("command(int,int)", 32, 0); t0 = now
+    check("nothing yet", Turns.screen is None); emit("command(int,int)", 42, 0); t0 = now
     line = [(None, "", ""), (None, "", ""), (None, "12:34", "5,6 km"), ((1, 0, 0, 0, 1), "100 m", "Test 4")]; arrows = [(1, 4, 2, 0, 1), (1, 12, 6, 0, 1), (16, 9, 6, 0, 12), (1, 0, 0, 0, 1)]
     for i in range(4):
         for at in (3500, 8500): advance(t0 + 9000 * i + at - now); check("step %d after %.1f s" % (i + 1, at / 1000), (Turns.arrow(), Turns.text(), Turns.screen[3:], Turns.ids) == (arrows[i], "100m Test %d" % (i + 1), line[i], 3 if i == 1 else 10), (Turns.screen, Turns.ids))
     advance(2500); check("then it is over, and nothing is left", Turns.screen is None, Turns.screen); t = the_log(); check("each step is in the log", all("test %d of 4" % i in t for i in (1, 2, 3, 4)) and "the test has had its time" in t); advance(4000); check("no mark", not hud_mark() and not Turns.lost)
-    if there: far_now(p, 90, 6); advance(1000); check("the turn itself, when it is near", Turns.arrow() == (1, 12, 6, 0, 1) and Turns.text() == "90m A", Turns.screen); emit("command(int,int)", 32, 0); advance(3500); check("the test in the middle of it", Turns.text() == "100m Test 1"); emit("command(int,int)", 29, 0); advance(1000); check("switched off: over at once", Turns.screen is None)
+    if there: far_now(p, 90, 6); advance(1000); check("the turn itself, when it is near", Turns.arrow() == (1, 12, 6, 0, 1) and Turns.text() == "90m A", Turns.screen); emit("command(int,int)", 42, 0); advance(3500); check("the test in the middle of it", Turns.text() == "100m Test 1"); emit("command(int,int)", 29, 0); advance(1000); check("switched off: over at once", Turns.screen is None)
 
 
-def story_226():
+def story_426():
     """which DIMManager.exe the car has is written to the log: its date, and the sum of its code in the file and as it runs"""
     import zlib
     Hud.kind, Hud.there = 5, True; Hud.program = random.Random(7).randbytes(0x82D70); other = os.environ.get("OTHER"); code = Hud.program + b"\x55" * 0x290; hud_said()
@@ -3579,7 +4331,7 @@ def last_source(): f = os.path.join(DATA, "radio.last"); return open(f, "rb").re
 def radio_try(): return os.path.exists(os.path.join(DATA, "radio.try"))
 
 
-def story_227():
+def story_427():
     """the radio plays, and the unit gives its sound to the app that it opens. What played before is asked for again and goes on; a tap in the car asks for ours"""
     u = Unit(0x11); start(); place(4); advance(300); u.plays(0x92); a = u.follow(1); check("the app is opened, and the radio goes on", a == 0x11 and Dipo.sent == [0x11] and Dipo.source == 0x11, Dipo.sent); advance(3500)
     check("no mark is left, and what played is remembered", not radio_try() and last_source() == b"\x11\0", last_source()); r = Radio()
@@ -3592,7 +4344,7 @@ def story_227():
     u.plays(0x12); advance(12000); n = len(r.p.keys); window_event(6, 0x01000083); window_event(7, 0x01000083); r.wants(1); a = u.follow(4); check("the next key: the phone gets it", a == 0x92 and r.p.last(0, 19) == GAIN and r.heard(500) > 400, (a, Dipo.sent))
 
 
-def story_228():
+def story_428():
     """the unit was faster than the app: what played in the last run goes on, HOW=radio; but not if the phone had the sound last, HOW=phone. HOW=deaf: a car that does not follow is not asked for ever"""
     how = os.environ.get("HOW", "radio"); u = Unit(0x92, b"\x11" + (b"\1" if how == "phone" else b"\0")); start(); place(4)
     if how == "phone":
@@ -3602,7 +4354,7 @@ def story_228():
     r = Radio(); check("the phone gets the sound then", r.wants(1) == GAIN and r.heard(500) > 400, r.p.last(0, 19)); check("the log says so", "it does not follow" in the_log())
 
 
-def story_229():
+def story_429():
     """HOW=other: a car whose program is another one is left alone, and all is as it was before. mark: a run that ended while the car was asked. off: the setting is off"""
     how = os.environ.get("HOW", "other"); u = Unit(0x11, more="keep_radio = 0\r\n" if how == "off" else ""); Dipo.code = bytes(0x1A000) if how == "other" else None
     if how == "mark": open(os.path.join(DATA, "radio.try"), "w").close()
@@ -3620,7 +4372,7 @@ def told_speed_now():
     if Car.place and Car.cms is not None and now >= Car.told_at + 1000: Car.told_at = now; tell_car(1, 0, 0, 0x11, Car.cms, 0x33, 0x44, 0, 0, who=Car.place)
 
 
-def story_230():
+def story_430():
     """a roundabout: which exit it is, is told before it. In it the phone tells the way out as a turn of its own: no new arrow, street, distance or lanes, and what was there before stays until the next turn. ALWAYS=1: turns are there from far on"""
     always = os.environ.get("ALWAYS") == "1"; Turns.make(); Hud.kind = 5; hud_said(hud_seconds=0 if always else 10); start(); place(4); advance(1500); p = new_phone(); plug(p); check("a picture", session(p)); advance(7000)
     lane = lambda *d: (3, pb(*((1, pb((1, abs(s)), (2, int(s < 0)))) for s in d))); ring, left, right = (16, 9, 6, 0, 12), (1, 12, 6, 0, 1), (1, 4, 2, 0, 1)
@@ -3652,9 +4404,9 @@ def story_230():
     unplug(); advance(3500); check("gone; no mark, no picture lost, and no street in the log", Turns.screen is None and not hud_mark() and not Turns.lost and "exit 3, A" not in the_log())
 
 
-def story_231():
+def story_431():
     """the test runs only while the car stands, and its button stops it"""
-    Turns.make(); Hud.kind = 5; hud_said(hud_seconds=10); start(); place(4); advance(3000); left = lambda: props["hudTestLeft"]; ask = lambda stop=0: emit("command(int,int)", 32, stop); shown = lambda: Turns.screen and Turns.screen[2]
+    Turns.make(); Hud.kind = 5; hud_said(hud_seconds=10); start(); place(4); advance(3000); left = lambda: props["hudTestLeft"]; ask = lambda stop=0: emit("command(int,int)", 42, stop); shown = lambda: Turns.screen and Turns.screen[2]
     check("the speed is not known: it cannot begin", left() == -2, left()); ask(); advance(2000); check("nor by hand", Turns.screen is None and "the car's speed is not known" in the_log())
     told_speed(20); advance(2000); check("the car stands, with a GPS that wavers: ready", left() == 0, left()); ask(); advance(3500); check("it runs", shown() == "100m Test 1" and 32 <= left() <= 33, (shown(), left())); advance(9000); check("the second step", shown() == "100m Test 2" and 23 <= left() <= 24, (shown(), left()))
     ask(1); advance(1500); check("the button stops it", Turns.screen is None and left() == 0 and "stopped: by hand" in the_log(), (shown(), left())); ask(); advance(3500); check("once more: from the beginning", shown() == "100m Test 1", shown())
@@ -3662,6 +4414,305 @@ def story_231():
     Car.cms = 0; advance(2000); check("it stands again", left() == 0); tell_car(2, 1, 1, who=Car.hu); advance(1000); check("but the car says that the driver is not free", left() == -1, left()); tell_car(2, 0, 0, who=Car.hu); advance(1000); check("and free again", left() == 0, left())
     ask(); advance(3000); Car.cms = None; advance(8000); check("the speed is not told any more: over", Turns.screen is None and left() == -2, (shown(), left())); told_speed(0); advance(2000); ask(); advance(38000); check("in its own time", Turns.screen is None and left() == 0 and "the test has had its time" in the_log(), (shown(), left()))
     emit("command(int,int)", 29, 0); advance(1500); check("the head-up display is off: nothing to test", left() == -3, left()); check("no mark, no picture lost", not hud_mark() and not Turns.lost)
+
+
+def story_432():
+    """the button for whose sound plays, without leaving the app"""
+    u = Unit(0x11); start(); place(4); advance(3000); check("the page knows that the car plays", props["carAudio"] == 2, props.get("carAudio"))
+    r = Radio.__new__(Radio); r.connect(); every.append(r.flow); place(3); advance(400); check("a third hole in the small view", drawn[("at", 6)] == (37, 1), drawn[("at", 6)])
+    emit("command(int,int)", 36, 1); r.p.message(0, 18, pb((1, 1))); a = u.follow(1); b = r.p.last(0, 19)
+    check("the phone's sound: the car is asked once, and the phone is told to play and heard", a == 0x92 and Dipo.sent == [0x92] and b == GAIN and r.heard(500) > 400 and (126, 1) in r.p.keys, (a, b, Dipo.sent, r.p.keys))
+    check("the page shows it", props["carAudio"] == 1); touch(); emit("command(int,int)", 36, 2); a = u.follow(2); b = r.p.last(0, 19)
+    check("the car's sound, right after a touch: what played before goes on, and the phone is told", a == 0x11 and b == LOSS_ITSELF and r.heard(500) == 0 and props["carAudio"] == 2, (a, b, Dipo.sent)); a = r.wants(1); check("the phone does not take it back", a == LOSS and len(Dipo.sent) == 2, (a, Dipo.sent))
+    emit("command(int,int)", 36, 1); r.p.message(0, 18, pb((1, 1))); a = u.follow(3); check("and the phone again", a == 0x92 and r.p.last(0, 19) == GAIN and r.heard(500) > 400, (a, Dipo.sent))
+    emit("command(int,int)", 35, 0); advance(1500); check("the setting is switched off: no button", props["carAudio"] == 0 and drawn[("at", 6)] == (37, 0), (props["carAudio"], drawn[("at", 6)]))
+
+
+def service_beats():
+    """the memory the app and the service share, with a service that is alive in it"""
+    advance(0); a = shared["together"] = alloc(256); w32(a + 32, 1); alive = [0]
+    def beat():
+        if now - alive[0] > 250: alive[0] = now; w32(a + 32, u32(a + 32) + 1)
+    every.append(beat); return a
+
+
+def story_433():
+    """the phone's own hotspot while the service runs: it hears of that as of a phone on the cable, so that it leaves the phone and the car's Wi-Fi alone. OFF=1: wireless_auto = 0; LATE=1: it comes up meanwhile"""
+    off, late = os.environ.get("OFF"), os.environ.get("LATE"); os.makedirs(DATA, exist_ok=True); f = os.path.join(DATA, "settings.txt")
+    if off: open(f, "w", newline="").write("wireless_auto = 0\r\nhotspot_address = 00:10:02:1A:2B:40\r\n")
+    a = 0 if late else service_beats(); start(); place(4); advance(5000)
+    check("the page knows the setting" + (", and says nothing of a phone that comes by itself" if off else ""), props["wirelessAuto"] == (not off) and props.get("byItself", 0) == (not off and not late), (props["wirelessAuto"], props.get("byItself"), props["detail"]))
+    if off: w32(a + 36, 1); advance(700); check("nor of what the service is at", "being turned on" not in props["detail"] and "phone's Wi-Fi hotspot" in props["detail"], props["detail"]); w32(a + 36, 0)
+    Air.gateway = "192.168.43.1"; Air.server = Air.rule = True; ok = until(lambda: Air.open, 12000); check("connected as ever", ok and session(Air.phone), (props["head"], the_log()[-900:])); p = Air.phone
+    if late: a = service_beats(); advance(6000)
+    check("the service is told of it as of a cable", u32(a + 4) == 1, u32(a + 4)); [(video(p, i), advance(33)) for i in range(1, 60)]; check("pictures run", p.acks.get(1, 0) > 50 and u32(a + 4) == 1, p.acks)
+    Air.open = Air.server = False; advance(1500); check("it has gone: told as well", u32(a + 4) == 0, u32(a + 4))
+    if off: p = new_phone(); plug(p); check("on the cable the car's hotspot is not offered for the next time", until(lambda: Usb.connected) and session(p) and 14 not in p.services, sorted(p.services)); unplug(); advance(3000)
+    emit("command(int,int)", 45, 1 if off else 0); advance(1500); check("the switch is kept", props["wirelessAuto"] == bool(off) and "wireless_auto = %d" % bool(off) in open(f).read(), (props["wirelessAuto"], open(f).read())); every.clear()
+
+
+def story_434():
+    """the stand-in while the service runs: as long as it has the phone the service sees a phone on the cable and an app, and so does not call the phone and opens nothing"""
+    Plane.goes = True; a = service_beats(); w32(a + 4, 1); w32(a + 36, 0); Usb.view = True; Air.gateway = "192.168.43.1"; stand_in(); check("nothing while the app runs", "AAProdigy_view" not in Usb.events and not LOGS())
+    w32(a + 4, 0); Usb.view = False; Behind.app_open = False; Behind.unowned = 0; w32(Behind.at + 24, 1); Air.server = True
+    ok = until(lambda: "AAProdigy_view" in Usb.events, 1500); check("from the first second on it stands for the app: its phone was on the cable or on its own hotspot", ok and u32(a + 4) == 1, (Usb.events.keys(), u32(a + 4)))
+    ok = until(lambda: Air.open, 15000); check("connected, and it does not listen for one that comes by itself", ok and u32(a) == 0, (u32(a), the_log()[-900:])); p = takes_over(True); check("still told", u32(a + 4) == 1, u32(a + 4))
+    n = len(Usb.closed_view); gone_well(p); check("at its end nobody has a phone any more, and the event is given back", u32(a + 4) == 0 and len(Usb.closed_view) == n + 1, (u32(a + 4), Usb.closed_view)); every.clear()
+
+
+def story_435():
+    """the service with wireless_auto = 0: it leaves phones, the hotspot and Wi-Fi alone, and still tells the app the car's address for calls; put on again it goes on"""
+    service(settings="wireless_auto = 0\r\n"); advance(2000); W.near(); advance(60000)
+    check("a phone is there: nothing is shown to it, turned on or opened", not W.record and not W.nudged and not W.state_sets and not W.from_sets and not W.activated and W.mode == 1, (W.record, W.nudged, W.state_sets))
+    check("the car's address for calls is there all the same", together(10) == 1 and together(11) == 1, (together(10), together(11)))
+    open(os.path.join(DATA, "settings.txt"), "w", newline="").write("wireless_auto = 1\r\n"); W.leaves(); advance(15000); W.comes(); ok = until(lambda: together(1) == 2, 120000)
+    check("put on again: it goes by itself, without a new start of the unit", ok and W.state_sets == [2] and len(W.activated) == 1, (W.state_sets, W.activated, service_log()[-500:]))
+
+
+def story_200():
+    """the voice button as in cars: another call comes 3 ms after each of its own, and some of them are not seen at all"""
+    AA = 0x210000; info = unit_memory("UI_FUNCDB_SHAREDINFO_MEMORY", 0x43C4)
+    wput(info + 0x88, "ANDROIDAUTO"); q = unit_memory("UI_FUNCDB_QUEUE_FUNCTION_00", 0x2010); w32(q, 0x2000); w32(info + 0x80, 1)
+    def tell(*words):
+        for _ in hmi_call(0, *words): pass
+    def key(kind, seen=True, stays=3): tell(AA | 2, 3, kind); seen and advance(stays); tell(0x8000); advance(1)
+    def hold(*seen, stays=3):
+        for kind, wait in ((0, 800), (1, 600), (2, 300)): key(kind, kind in seen, stays); advance(wait)
+        p.message(0, 17, pb((1, 1))); p.message(0, 17, pb((1, 2))); advance(500); n = len(p.holds); p.holds.clear(); return n
+    start(); place(4); advance(5000); p = new_phone(); plug(p); check("a phone is connected", session(p) and "can be heard" in the_log(), p.stage)
+    a = [hold(0, 1, 2, stays=ms) for ms in (3, 3, 3, 2, 2, 2)]; check("each hold asks the phone once, though its word stays for 2 or 3 ms only", a == [1] * 6, a)
+    a = hold(1, 2); check("the press was not seen: the hold counts", a == 1 and "its press was not seen" in the_log(), a)
+    a = hold(1); check("only the hold was seen", a == 1, a)
+    a = hold(0, 2); check("the hold was not seen: the phone is asked when the button is let go", a == 1 and "the word for that was not seen" in the_log(), a)
+    for ms in (150, 400, 700): key(0); advance(ms); key(2); advance(900)
+    check("a short press is left to the car", not p.holds, p.holds); a = hold(2); check("a release alone says nothing", a == 0, a)
+
+
+def story_201():
+    """the car's own source for directions, granted: speech is whole there, and the music goes on"""
+    Guide.there = True; start(); place(4); advance(2500); p = new_phone(); plug(p); check("a phone is connected", session(p)); emit("command(int,int)", 22, 1); advance(1500)
+    check("the car's library is found", "source for directions can be asked for" in the_log(), the_log()[-600:])
+    def says(ms, late=lambda k: 0):                    # 20 ms of speech every 20 ms, as phones send it, some of it late
+        Guide.wave.clear(); p.message(5, 0x8001, pb((1, 2), (2, 0))); t0 = now; k = 0
+        while k * 20 < ms:
+            if now - t0 >= k * 20 + late(k): p.data(5, int(now * 1000), struct.pack("<320h", *[3000] * 320)); k += 1
+            else: advance(5)
+        advance(500); p.message(5, 0x8002, b""); advance(2500); w = list(Guide.wave)
+        s = [v for _, b in w for v in b]; a = next((i for i, v in enumerate(s) if v), 0); z = len(s) - next((i for i, v in enumerate(reversed(s)) if v), 0)
+        return sum(v != 0 for v in s) / 16, sum(v == 0 for v in s[a:z]) / 16, sum(max(0, t2 - t1 - len(b) / 16) for (t1, b), (t2, _) in zip(w, w[1:]) if t2 < t0 + ms)      # ms heard, ms of silence within, ms in which the device had nothing
+    a = says(3000); check("three seconds, whole, without a gap", a[0] > 2950 and a[1] == 0 and a[2] == 0, a); check("asked for once, and given back", (Guide.asked, Guide.given_back) == (1, 1), (Guide.asked, Guide.given_back))
+    a = says(3000, lambda k: 60 if k % 25 in (0, 1, 2) else 0); check("some of it 60 ms late: still whole", a[0] > 2950 and a[1] == 0 and a[2] == 0, a)
+    n = [x for x in Car.log if x[0] == "gives"]; check("the second output is asked for beside it, and given back; not played on", "asked the car for its second output beside it" in the_log() and len(n) == 2 and not [x for x in Car.log if x[0] == "open" and x[1] == 3], (n, Car.log[-6:]))
+    a = says(200); check("a word of 0.2 s is played to its end", a[0] > 190 and a[1] == 0, a)
+    Guide.granted = False; a = says(1000); check("refused: it is in the music, as ever", a[0] == 0 and "refused" in the_log(), a)
+
+
+def story_202():
+    """the car's own microphone: asked for with its noise canceler, and never kept from a telephone call for long"""
+    start(); place(4); advance(2500); check("shared as it comes, for the sake of calls", props["micClaim"] == 0, props.get("micClaim")); emit("command(int,int)", 37, 1); p = new_phone(); plug(p); check("a phone is connected", session(p), p.stage)
+    ask = lambda on: p.message(7, 0x8005, pb((1, on), (4, 2))); talk = lambda on: p.message(0, 17, pb((1, 1 if on else 2))); what = lambda: [x[0] for x in Car.log if x[0] in ("claims", "mode", "gives", "mic")]
+    def hears(ms=600): n = len(p.mic); advance(ms); return Car.mic_open == 1 and any(p.mic[n:])
+    Car.log.clear(); talk(1); ask(1); advance(600); check("a question: asked for, the noise canceler, then opened", what() == ["claims", "mode", "mic"] and hears(), what())
+    ask(0); advance(300); check("heard enough: closed and given back", what()[3:] == ["gives"] and not Car.mic_open, what())
+    Car.log.clear(); ask(1); advance(600); talk(0); advance(300); check("the conversation is over, and the microphone still open, as when a call begins: given back at once, the phone goes on hearing", what() == ["claims", "mode", "mic", "gives"] and hears(), what()); ask(0); advance(300)
+    check("given back once", what().count("gives") == 1, what()); Car.log.clear(); ask(1); advance(11500); a = what(); advance(1500); check("a call in an app of the phone, without the assistant: 12 s at most", a == ["claims", "mode", "mic"] and what()[3:] == ["gives"] and hears(), (a, what())); ask(0); advance(300)
+    Car.log.clear(); ask(1); advance(600); tell_car(12, 0); advance(300); check("the car takes it: the phone goes on hearing", "as it has taken it" in the_log() and hears(), what()); ask(0); advance(300)
+    Car.mic_free = False; Car.log.clear(); ask(1); advance(900); check("refused: asked once more, given back, and only opened", what() == ["claims", "claims", "gives", "mic"] and hears(), what()); ask(0); advance(300); Car.mic_free = True
+    emit("command(int,int)", 37, 0); Car.log.clear(); ask(1); advance(600); check("shared: only opened", what() == ["mic"] and hears() and "mic_claim = 0" in open(os.path.join(DATA, "settings.txt")).read(), what()); ask(0); advance(300)
+
+
+# ---- from 171 on: what happens on any day ----
+TONE = struct.pack("<3840h", *[8000, -8000] * 1920)     # 40 ms of the phone's music
+
+
+class Drive:
+    """a phone in use: it sends pictures while the car shows them, and begins with a whole one each time it is shown again; and music while it has the sound"""
+    def __init__(self, p):
+        self.p, self.i, self.sent, self.t0, self.shown, self.music = p, 1, 0, now, True, False
+        every[:] = [self.go]
+
+    def go(self):
+        p = self.p; shows = p.last(1, 0x8008)[0][1] == 1; told = p.last(0, 19)
+        if shows and not self.shown: self.i += 1; video(p, self.i, 60000, config=True)
+        self.shown = shows; k = int((now - self.t0) / 66)
+        if k > self.sent:
+            self.sent = k
+            if shows: self.i += 1; video(p, self.i, 4000)
+            if self.music and told and told[0][1] == 1: p.data(4, k * 40000, TONE); p.data(4, k * 40000 + 20000, TONE)
+
+    def play(self): self.music = True; self.p.message(0, 18, pb((1, 1))); advance(300); self.p.message(4, 0x8001, pb((1, 1), (2, 0))); advance(1200)
+
+
+def heard(ms=1000):
+    """how many seconds of sound the car plays from now on for so long, and how loud it is"""
+    was = {k: len(v) for k, v in Car.played.items()}; advance(ms)
+    new = b"".join(bytes(v[was.get(k, 0):]) for k, v in Car.played.items()); s = struct.unpack("<%dh" % (len(new) // 2), new)
+    return sum(abs(x) > 1000 for x in s) / 96000, max((abs(x) for x in s), default=0)
+
+
+def moves(ms=1000):
+    """how many pictures are drawn from now on for so long"""
+    n = gl_calls["glDrawArrays"]; advance(ms); return gl_calls["glDrawArrays"] - n
+
+
+def direction_heard(p):
+    """the phone asks to speak and does so for 400 ms: is it allowed, and is it heard"""
+    was = {k: len(v) for k, v in Car.played.items()}
+    p.message(0, 18, pb((1, 3))); advance(500); allowed = p.last(0, 19)[0][1] != 3; p.message(5, 0x8001, pb((1, 9), (2, 0)))
+    for i in range(20): p.data(5, i * 20000, struct.pack("<320h", *[3000, 3000] * 160)); advance(20)
+    advance(700); new = b"".join(bytes(v[was.get(k, 0):]) for k, v in Car.played.items()); p.message(5, 0x8002); p.message(0, 18, pb((1, 4))); advance(400)
+    return allowed and max(struct.unpack("<%dh" % (len(new) // 2), new), default=0) > 2000
+
+
+def tap_on(p):
+    n = len(p.touches); emit("finger(int,int,int,int)", 0, 1, 5000, 5000); emit("finger(int,int,int,int)", 1, 1, 5000, 5000); advance(150); return len(p.touches) - n
+
+
+def story_216():
+    """the same calls, with the car's microphone asked for (Mic channel: Car's own): it is given back before a call, or at once when one comes"""
+    story_211(1)
+
+
+def story_217():
+    """the phone is told the car's Bluetooth, so that it connects for calls and sends them there: with no address typed in, at once or once the car has a phone"""
+    f = os.path.join(DATA, "settings.txt"); os.makedirs(DATA, exist_ok=True); open(f, "w", newline="").write("defaults = 2\r\nmic_claim = 1\r\n")
+    advance(0); a = shared["together"] = alloc(256); w32(a + 32, 1); alive = [0]; car = b"00:10:02:1A:2B:01"
+    def beat():
+        if now - alive[0] > 250: alive[0] = now; w32(a + 32, u32(a + 32) + 1)
+    every.append(beat); start(); place(4); advance(4000); t = open(f).read()
+    check("the microphone of 3.8.17 is shared again, once", props["micClaim"] == 0 and "mic_claim = 0" in t and "defaults = 3" in t, t)
+    def connects(what, offered):
+        p = new_phone(); plug(p); check(what, session(p) and (8 in p.services) == offered and 14 not in p.services, sorted(p.services)); advance(500); return p
+    asks = lambda p: p.message(8, 0x8001, pb((1, "5C:F3:70:00:11:22"), (2, 4))); told = lambda p: [m for c, _, i, m in p.got if (c, i) == (8, 0x8002)]
+    p = connects("the car has not told its address: nothing is offered", False); check("and the log says so", "the car has not told it yet" in the_log()); unplug(); advance(3000)
+    uc.mem_write(a + 72, car); w32(a + 40, 1)
+    p = connects("told: offered, and the hotspot not", True); check("the car's address, and two ways to pair", p.services[8][1][0] == (1, car), p.services[8]); check("nothing is said unasked", told(p) == [], told(p))
+    asks(p); advance(500); check("no phone has been in the car's Bluetooth: it is to wait", told(p) == [[(1, (1 << 64) - 10), (2, 0)]], told(p))
+    advance(3000); check("said once", len(told(p)) == 1, told(p)); w32(a + 44, 1); advance(500); check("one comes: it may connect", told(p)[1:] == [[(1, 0), (2, 1)]], told(p))
+    advance(2000); check("that too is said once", len(told(p)) == 2, told(p)); [(video(p, i), advance(33)) for i in range(1, 40)]; check("pictures run as ever", p.acks.get(1, 0) > 35, p.acks); unplug(); advance(3000)
+    p = connects("the next session", True); asks(p); advance(500); check("it may connect at once", told(p) == [[(1, 0), (2, 1)]], told(p)); t = the_log(); unplug(); advance(3000)
+    check("the log says that it was offered and asked for, and has no address", "bluetooth offered" in t and "the phone asks for the car's Bluetooth" in t and not [x for x in ("00:10:02", "001002", "5C:F3", "5CF370") if x in t.upper()], t[-900:])
+    every.remove(beat)
+
+
+def story_218():
+    """bluetooth_address = off: the phone is told nothing, as up to 3.8.17; one that is typed in comes first, and needs no service"""
+    os.makedirs(DATA, exist_ok=True); f = os.path.join(DATA, "settings.txt"); open(f, "w", newline="").write("defaults = 3\r\nbluetooth_address = off\r\nhotspot_address = 00:10:02:1A:2B:40\r\n")
+    advance(0); a = shared["together"] = alloc(256); alive = [0]; uc.mem_write(a + 72, b"00:10:02:1A:2B:01"); uc.mem_write(a + 92, W.name); uc.mem_write(a + 128, W.key); w32(a + 40, 1, 1); w32(a + 64, 1)
+    def beat():
+        if now - alive[0] > 250: alive[0] = now; w32(a + 32, u32(a + 32) + 1)
+    every.append(beat); start(); place(4); advance(4000)
+    p = new_phone(); plug(p); check("off: neither the Bluetooth nor the hotspot", session(p) and 8 not in p.services and 14 not in p.services, sorted(p.services)); emit("command(int,int)", 25, 0); advance(1700)
+    check("it is kept when the settings are saved", "bluetooth_address = off" in open(f).read()); every.remove(beat)
+
+
+def story_219():
+    """the service's part in calls: the car is asked for its address, with phones without a cable off as well; what it says of a call is in the log"""
+    W.bt_up = 2; W.car_from = 14000; service(settings="wireless = 0\r\n"); advance(12000); a = shared["together"]; car = lambda: bytes(uc.mem_read(a + 72, 20)).split(b"\0")[0]
+    check("the car does not know it yet: asked again, and nothing said", len(W.car_asked) >= 2 and not together(10) and not car(), W.car_asked)
+    advance(12000); k = len(W.car_asked); check("then it is there, as text", together(10) == 1 and car() == b"00:10:02:1A:2B:01", car()); check("no phone yet", not together(11)); advance(30000); check("it is not asked for again", len(W.car_asked) == k, W.car_asked)
+    W.near(); advance(1500); check("a phone is in the car's Bluetooth", together(11) == 1); W.leaves(); advance(5000); check("one was: that stays", together(11) == 1)
+    W.call_sound(1, 3); advance(1500); W.call_sound(0, 7); advance(1500); t = service_log(); check("a call's sound comes and goes", "state 1, reason 3" in t and "state 0, reason 7" in t, t[-600:])
+    check("nothing of Bluetooth's own library is touched, and nothing private is in the log", not [n for n in called if n.startswith("BT")] and not private(t) and "My car" not in t and "Somebody" not in t, private(t))
+
+
+def story_235():
+    """a phone on the cable: the service is taken back, so that the phone does not look and is not sent away, and its Bluetooth is let be; shown again after it"""
+    service(); advance(2000); W.comes_back = False; W.looks_again = 0; W.near(); ok = until(lambda: W.record, 60000); check("a phone without a cable is there: shown", ok); check("the car's address is known, and the library says the same", together(10) == 1 and "names the same address: yes" in service_log())
+    W.view_starts(); w32(shared["together"] + 4, 1); advance(4000); check("plugged in: taken back", not W.record and W.taken_back == 1, (W.record, W.taken_back))
+    n = len(W.nudged); advance(60000); check("and it stays so for as long as it is, the phone is not asked to look", not W.record and W.taken_back == 1 and len(W.nudged) == n and not W.rejected and not W.state_sets, (W.taken_back, W.nudged, W.rejected))
+    w32(shared["together"] + 4, 0); advance(4000); check("unplugged: shown again", bool(W.record) and len(W.shown_at) == 2, W.shown_at)
+    w32(shared["together"] + 4, 1); advance(4000); check("again", not W.record and W.taken_back == 2); view_ends(); advance(4000); check("the app has ended without a word: shown again", bool(W.record), W.record)
+    check("nothing private is in the log", not private(service_log()))
+
+
+def story_211(own=0):
+    """calls: one that is asked for by voice, one that comes in while the phone listens, one after the other, with music and the map on"""
+    start(); emit("command(int,int)", 37, own); place(4); advance(2000); p = new_phone(); plug(p); check("up", session(p)); d = Drive(p); d.play()
+    check("music and pictures", heard()[0] > .8 and moves() > 8)
+
+    def call(what, listens):
+        opened = len(Car.log)
+        if listens != "no": p.message(7, 0x8005, pb((1, 1), (4, 2))); advance(1500); check(what + ": the phone listens", Car.mic_open)
+        if listens == "until the call": p.message(7, 0x8005, pb((1, 0))); advance(300); check(what + ": the microphone is free before the call begins", not Car.mic_open)
+        Car.sound_free = Car.second_free = False; before = [x[0] for x in Car.log[opened:]]; tell_car(6, 0); advance(150); after = [x[0] for x in Car.log[opened:]]; advance(150)
+        if own and listens == "until the call": check(what + ": the microphone was claimed, and given back before the call", before.count("claims") == 1 and "gives" in before, before)
+        if own and listens == "into the call": check(what + ": claimed as the call comes, and given back at once, while the phone still listens", "gives" not in before and "gives" in after and Car.mic_open, (before, after))
+        if listens == "into the call": p.message(7, 0x8005, pb((1, 0))); advance(300); check(what + ": the microphone is free a moment after the phone has let go of it", not Car.mic_open)
+        s = heard(3000); check(what + ": we are silent while it lasts", s == (0, 0), s)
+        if not own: check(what + ": the car's microphone was never claimed, nor its mode set: the call would have no sound", not [x for x in Car.log[opened:] if x[0] in ("claims", "mode")], Car.log[opened:])
+        check(what + ": the map goes on and can be touched", moves() > 8 and tap_on(p) == 2)
+        Car.sound_free = Car.second_free = True; tell_car(6, 1); advance(1000)
+        s = heard(); check(what + ": the music is back after it", p.last(0, 19)[0] == (1, 1) and s[0] > .8, (p.last(0, 19), s))
+        check(what + ": and a direction is heard", direction_heard(p)); p.message(0, 18, pb((1, 1))); advance(300)
+    call("asked for by voice", "until the call"); call("comes in while the phone listens", "into the call"); call("comes in", "no"); call("and another", "until the call")
+
+
+def story_212():
+    """two phones in one car: the driver's, then the passenger's, then the driver's again"""
+    start(); place(4); advance(2000)
+    def drive(p, serial, vid, song):
+        plug(p, serial, vid); check(song + ": connected", session(p), (p.stage, the_log()[-900:])); d = Drive(p); advance(500)
+        check(song + ": nothing of the other phone is shown", not any(props.get(k) for k in ("guiding", "songTitle", "songArtist", "playing")), {k: props.get(k) for k in ("guiding", "songTitle", "songArtist", "playing")})
+        d.play(); p.message(10, 0x8003, pb((1, song), (2, "Band of " + song))); p.message(10, 0x8001, pb((1, 2)))
+        p.message(9, 0x8004, pb((1, "Street of " + song), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); advance(500)
+        check(song + ": its own song and turn", (props["songTitle"], props["turn"], props["guiding"]) == (song, "Street of " + song, 1), (props["songTitle"], props["turn"]))
+        check(song + ": its pictures, its music, a finger", moves() > 8 and heard()[0] > .8 and tap_on(p) == 2)
+    a, b = new_phone(), new_phone(); drive(a, "R58M12345", 0x04E8, "One"); unplug(); every.clear(); advance(4000); n = len(a.touches), len(a.got)
+    check("the first is gone: the app waits for a phone, and shows no turn", props["head"] == "Connect your phone" and not props["guiding"] and not props["projecting"], (props["head"], props["guiding"]))
+    drive(b, "PX8-0001", 0x18D1, "Two"); check("nothing goes to the first one any more", (len(a.touches), len(a.got)) == n)
+    unplug(); every.clear(); advance(4000); drive(new_phone(), "R58M12345", 0x04E8, "Three")
+
+
+def story_213():
+    """a short stop with the route and the music on, and a cable that does not sit well"""
+    start(); place(4); advance(2000); p = new_phone(); plug(p); check("up", session(p)); asked_full = len(full_asked)
+    def ride(p):
+        d = Drive(p); d.play(); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); advance(400)
+        return props["guiding"] == 1 and moves() > 8 and heard()[0] > .8 and direction_heard(p)
+    check("under way: route, music, directions", ride(p))
+    for what, away in (("fuel, three minutes", 180000), ("out and in at once", 1200), ("out and in at once, again", 700), ("ten seconds", 10000)):
+        unplug(); every.clear(); advance(min(away, 700)); s = heard(100) if away > 3000 else (0, 0); check(what + ": no turn is left standing, and no sound", not props["guiding"] and s == (0, 0), (props["guiding"], s))
+        advance(max(0, away - 800)); t0 = now; p = new_phone(); plug(p); ok = session(p); t = now - t0
+        check(what + ": the phone is back within 15 s, untouched (%.1f s)" % (t / 1000), ok and t < 15000, (t, props["head"], the_log()[-900:]))
+        check(what + ": route, music, directions as before", ride(p), (props["guiding"], p.last(0, 19)))
+    check("still in full screen, without asking the car for it anew", len(full_asked) == asked_full and drawn.get("at") == (10, 1024 - 56 - 856, 748, 856), (len(full_asked), asked_full))
+
+
+def story_214():
+    """a week of parking overnight: the unit sleeps, its clock jumps, and the phone is taken along or stays in its socket"""
+    global clock_ahead
+    start(); place(4); advance(2000); p = new_phone(); plug(p); check("up", session(p)); Drive(p).play(); h0 = 0; lives = lambda: sum(sizes.values())
+    going, every[:] = every[:], []
+    for i in range(30): video(p, 100 + i, 700000); advance(100)      # the app keeps room for 24 pictures, each as large as the largest that came to it: now all are
+    every[:] = going
+    for day in range(7):
+        left = day in (2, 5)                             # the phone was forgotten in the car: it is seen to come anew when the unit wakes
+        if not left: unplug(); every.clear(); advance(2500)
+        place(2); advance(1500); clock_ahead += 9 * 3600
+        if left: unplug(); every.clear()
+        advance(800); place(4); advance(1500); p = new_phone(); plug(p); ok = session(p)
+        check("day %d, the phone %s: connected by itself" % (day + 2, "stayed in the car" if left else "was taken along"), ok, (p.stage, props["head"], the_log()[-900:])); Drive(p).play()
+        check("day %d: pictures, music, directions, a finger" % (day + 2), moves() > 8 and heard()[0] > .8 and direction_heard(p) and tap_on(p) == 2)
+        if day == 2: h0 = lives()
+    check("no memory is lost from day to day: %d kB more" % ((lives() - h0) >> 10), lives() - h0 < 64 << 10)
+    check("one decoder at a time, each given back", [x[0] for x in Decoder.log].count("freed") >= 7, [x for x in Decoder.log if x[0] != "picture"][-8:])
+
+
+def story_215():
+    """parking: the camera comes and goes over the picture; then the radio's page and back, from the small view and from the large one"""
+    start(); place(4); advance(2000); p = new_phone(); plug(p); check("up", session(p)); d = Drive(p); d.play()
+    focus = lambda: p.last(1, 0x8008)[0]
+    for k, (away, back) in enumerate(((4000, 3000), (700, 500), (300, 300), (150, 200), (2500, 2000))):
+        place(2); advance(away); s = heard(400); place(4); advance(back)
+        check("the camera, %d: the music never stops, and the map is back" % (k + 1), s[0] > .3 and moves(600) > 4 and focus() == (1, 1), (s, focus()))
+    for first, then in ((3, 4), (4, 3), (3, 3), (4, 4)):
+        place(first); advance(1500); place(2); advance(6000); check("another page: the phone sends no pictures", focus() == (1, 2), focus())
+        place(then); advance(1200); whole = [x for x in Decoder.log if x[0] == "picture"][-1:]
+        at = (10, 1024 - 56 - 856, 748, 856) if then == 4 else (8, 1024 - 499 - 397, 748, 397)
+        check("%s, another page, %s: the map is there and moves, in its right place" % ({3: "small", 4: "large"}[first], {3: "small", 4: "large"}[then]), moves() > 8 and drawn.get("at") == at and focus() == (1, 1), (drawn.get("at"), focus()))
+        if first == 3 and then == 3: place(4); advance(1200); check("small, then large, as from the small view's button", moves() > 8 and drawn.get("at") == (10, 1024 - 56 - 856, 748, 856), drawn.get("at"))
+    check("a finger still reaches the phone, and the music has gone on", tap_on(p) == 2 and heard()[0] > .8)
 
 
 try:

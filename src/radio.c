@@ -15,7 +15,8 @@
  *     looks: it never asks for a source;
  *   - so is whether the phone had the sound last. Then nothing is given back as the app is opened: there was no radio to go on with;
  *   - a source counts only once it has been there for some seconds, as the unit may pass through others as it is switched off;
- *   - as long as the source cannot be read, sound.c does as it did without all this, and refuses nobody for good. */
+ *   - as long as the source cannot be read, sound.c does as it did without all this, and refuses nobody for good;
+ *   - the button for the car's sound (radio_pick) asks for that same source, and is there only when one is known. */
 #include "unit.h"
 
 enum { OURS = 0x92, CARPLAY = 0x5d, ANDROID_AUTO = 0x86 };
@@ -36,6 +37,7 @@ static volatile int begun, usable, hold, failed;       /* usable: the source can
 static volatile int playing, pending;                  /* the source, 0: not known; pending: it is being changed back */
 static volatile int last, by_phone;                    /* the last source that is no phone's, 0: none known; by_phone: the phone has had the sound since then */
 static volatile u32 since, shown_at, took_at;
+static volatile int picked;                            /* by the button: 1 the car's sound, 2 the phone's */
 static int visible, loaded;
 static u32 back_at[3];                                 /* when it was given back: at most three times a minute */
 static int often(void) { return back_at[0] && (int)(GetTickCount() - back_at[0]) < 60000; }
@@ -173,6 +175,19 @@ int radio_take(void)
   return request(OURS);
 }
 
+/* the button on the page and in the small view: which one to show, and what it does. As aaayd has it, but for `last` */
+int radio_state(void) { int k = radio_knows(); return k == 1 && !last ? 0 : k; }
+void radio_pick(int car) { __atomic_store_n(&picked, car ? 1 : 2, __ATOMIC_RELEASE); }
+static void pick(int what)
+{
+  LOG("[radio] the button: %s", what == 1 ? "the car's sound" : "the phone's");
+  if (what == 2) { if (playing != OURS) radio_take(); return; }
+  if (playing != OURS || !last) return;
+  sound_forget();                                      /* or a touch a moment ago would let the phone have it back at once */
+  __atomic_store_n(&took_at, 0, __ATOMIC_RELEASE);
+  if (request(last)) comes(last, PATIENCE); else failed++;
+}
+
 void radio_opened(int on)                              /* the app is on the screen, or not */
 {
   if (on && !visible) __atomic_store_n(&shown_at, GetTickCount() | 1, __ATOMIC_RELEASE);
@@ -209,6 +224,8 @@ static DWORD radio_thread(void *unused)
       if (!(f = find())) { Sleep(i < 20 ? 100 : 2000); continue; }
       if (f < 0) return 0;
     }
+    int button = __atomic_exchange_n(&picked, 0, __ATOMIC_ACQ_REL);
+    if (button && able()) pick(button);
     int now = source(), was = playing;
     if (!now) {                                        /* it has ended, or was never told */
       u32 v;

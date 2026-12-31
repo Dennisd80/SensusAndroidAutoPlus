@@ -7,6 +7,7 @@
  * meta-object written out by hand below (what moc would generate for a class with seven slots). */
 #include "view.h"
 #include "graph30.h"
+#include "join.h"
 extern "C" int clusterout_held(void);
 extern "C" void words_beat(void);                       /* words.c */
 extern "C" void clusterout_dare(void);                  /* clusterout.c */
@@ -105,7 +106,7 @@ public:
 
   AutoShell(QQuickView *v, QIVIBuiltInSystemUI *ui)
     : QObject(0), view(v), sysui(ui), timer(0), ticks(0), changing(false), allowed(false), loaded(false), frames(0), blank(0), beat(0), quick(0), beats(0), seen(0),
-      described(0), told_keys(0), logs_seen(~0u), pressed(0), touches(false), mouse_only(-1), shown(-1), told_size(0), told_taken(0), plane_rows(0), pages(0), top(0), smaller(false), last(), said(),
+      described(0), told_keys(0), logs_seen(~0u), pressed(0), touches(false), mouse_only(-1), shown(-1), told_size(0), told_waits(0), address_high(0), told_taken(0), plane_rows(0), pages(0), top(0), smaller(false), last(), said(),
       by_car(false), done(false), opened(false), at(0), at_since(0), since(0), last_ask(0), asked_closed(0), asked_open(0), given(0), born(GetTickCount()), tick(born), clock(wall()) { }
 
   const QMetaObject *metaObject() const override { return &shell_meta; }
@@ -174,6 +175,7 @@ public:
     switch (what) {
     case 1: usb_retry(); return;
     case 2: session_show(); return;
+    case 34: net_force(); return;
     case 3:                                            /* 1280: upright, 720 x 1280 */
       if (v == 1280 && ihu30()) return;
       g_set.portrait = v == 1280;
@@ -197,11 +199,23 @@ public:
     case 28: g_set.car_position = v != 0; break;       /* where the car is, from the phone's own GPS or from the car's; at the next connection */
     case 29: g_set.hud_guidance = v != 0; hud_dare(); hud_start(); break;      /* the head-up display; chosen anew, a try that ended badly is forgotten */
     case 30: if (v < 60 || v > 170) return; g_set.live_dpi = 140 * v / 100; break;      /* the live map's zoom in percent, 84 to 238 dpi: Google Maps goes by the size in dp; at the next connection */
-    case 32: hud_test(v != 0); return;
-    case 35: g_set.keep_radio = v != 0; if (v) { radio_dare(); radio_start(); } break;      /* at once: the next time the phone wants the sound */
-    case 34: if (v < 0 || v > 120) return; g_set.hud_seconds = v; break;      /* how long before a turn it is there; at once */
-    case 33: if (v < BAND_NOTHING || v > BAND_TURN) return; g_set.hud_band = v; break;      /* what the car's own line below the map has; at once */
+    case 45: g_set.wireless_auto = v != 0; break;       /* the service reads it within ten seconds */
+    case 42: hud_test(v != 0); return;
+    case 43: if (v < BAND_NOTHING || v > BAND_TURN) return; g_set.hud_band = v; break;      /* what the car's own line below the map has; at once */
+    case 44: if (v < 0 || v > 120) return; g_set.hud_seconds = v; break;      /* how long before a turn it is there; at once */
+    case 32: if (v < 0 || v > 0xFFFFFF) return; address_high = v; return;      /* the address of the car's hotspot in two halves: 32, then 33 */
+    case 33: {
+      u8 mac[6] = { (u8)(address_high >> 16), (u8)(address_high >> 8), (u8)address_high, (u8)(v >> 16), (u8)(v >> 8), (u8)v };
+      if (v < 0 || v > 0xFFFFFF) return;
+      char given[13]; fmt(given, sizeof given, "%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+      if (mac_read(mac, given, 12)) mac_text(g_set.hotspot, mac); else g_set.hotspot[0] = 0;      /* all zeros: taken away */
+      LOG("[view] the hotspot's address is %s", g_set.hotspot[0] ? "typed in" : "taken away");
+      break;
+    }
     case 31: session_map_pinch(v > 0); return;         /* the test with live_map_touch */
+    case 35: g_set.keep_radio = v != 0; if (v) { radio_dare(); radio_start(); } break;      /* at once: the next time the phone wants the sound */
+    case 37: g_set.mic_claim = v != 0; break;           /* the next time the phone listens */
+    case 36: if (v == 2) radio_pick(1); else { sound_user(); radio_pick(0); session_key(AA_KEY_PLAY); } return;      /* whose sound: 2 the car's, 1 the phone's, which is told to play */
     case 24: g_set.turn_pictures = v != 0; break;      /* roundabouts with the navigation app's own picture; at the next connection */
     case 23: if (v < 50 || v > 300) return; g_set.voice_volume = v; break;      /* at once: the next sample is that loud */
     case 22: g_set.guidance_source = v != 0; guide_dare(); guide_start(); break;      /* speech on the car's own source for directions; chosen anew, a try that ended badly is forgotten */
@@ -319,7 +333,7 @@ public:
     set("knobSize", knob); set("knobY", ky); set("fullX", fx); set("gearX", gx);
     if (open) session_part(part);
     session_screen(open);
-    if (small && on) screen_holes(gx + knob / 2, ky + knob / 2, fx + knob / 2, ky + knob / 2, knob / 2 - 1); else screen_holes(0, 0, 0, 0, 0);
+    if (small && on) screen_holes(gx + knob / 2, ky + knob / 2, fx + knob / 2, ky + knob / 2, knob / 2 - 1, told_radio > 0); else screen_holes(0, 0, 0, 0, 0, 0);
     if (on) screen_place(x, y, w, h, part); else screen_place(0, 0, 0, 0, 10000);
     if (small != smaller) { smaller = small; if (on) { LOG("[view] the phone's picture is now %dx%d at %d,%d", w, h, x, y); view->quickWindow()->update(); } }
     if (on != shown) { shown = on; LOG("[view] the phone's picture is %s", on ? "on the screen" : "not shown"); view->quickWindow()->update(); }
@@ -359,11 +373,11 @@ private:
    * and sixty of them a second can be shown. The beat of 20 ms, a coarse one, let through fifty at best */
   void onPicture()
   {
-    if (allowed && shown == 1 && seen != video_pictures) { seen = video_pictures; view->quickWindow()->update(); }
+    if (allowed && shown == 1 && !video_plane() && seen != video_pictures) { seen = video_pictures; view->quickWindow()->update(); }
   }
   void onBeat()
   {
-    bool fast = allowed && shown == 1;
+    bool fast = allowed && shown == 1 && !video_plane();      /* on the unit's video plane, an IHU 3.0, the picture does not go through the window: drawing it for each picture was work for nothing */
     if (fast && !quick) quick = startTimer(5, Qt::PreciseTimer);
     else if (!fast && quick) { killTimer(quick); quick = 0; }
     onPicture();
@@ -384,6 +398,7 @@ private:
    * it is open a second later, and every five seconds until it is given. Given and taken back again (seen in a car, 4.6 s later) it is asked
    * for four times more at most, the last two after a wait of 15 s: the unit is not told from somebody who makes it small. If it lasts
    * ten seconds, or with a finger or a button in the small view, that is the end of it: somebody wants it so.
+   * Also once it has been large and is small while the car drives: the picture must not change its size by itself in front of the driver then.
    * In the logs of one 3.2 the unit never answered while the app was collapsed (69 times), and nearly always within a second when it was open. */
   void fullByItself()
   {
@@ -396,6 +411,7 @@ private:
       if (!by_car || held >= 10 * SECOND) { done = true; if (by_car) LOG("[view] full screen stays"); }
     } else if (at == 3) {
       opened = true;
+      if (by_car && given && car_driving()) { done = true; LOG("[view] made small while the car drives: full screen is not asked for again"); return; }
       if (!allowed || now < SECOND || held < SECOND || (asked_open && quiet < 5 * SECOND) || (given >= 3 && held < 15 * SECOND)) return;
       if (asked_open && (!by_car || given >= 5 || now >= LONG)) { done = true; LOG("[view] full screen is not asked for again"); return; }
       asked_open++; last_ask = beats;
@@ -443,6 +459,7 @@ private:
     if (!same(cover, cover_said)) { set("cover", cover); memcpy(cover_said, cover, sizeof cover); }
     if (u.sign != said.sign) set("sign", u.sign);
     if (u.guiding != said.guiding) set("guiding", u.guiding);
+    if (radio_state() != told_radio) { told_radio = radio_state(); set("carAudio", told_radio); show(); view->quickWindow()->update(); }      /* the third button on the small view comes or goes */
     if (u.playing != said.playing) set("playing", u.playing);
     if (u.identity != said.identity) set("identity", u.identity);
     if (told_size != resolution() || told_taken != settings_taken) showSettings();
@@ -456,6 +473,10 @@ private:
     int left = hud_test_left();
     if (left != test_said) { test_said = left; set("hudTestLeft", left); }
     if (car_display_view() != view_said) { view_said = car_display_view(); set("mapView", view_said); }
+    if (net_waits() != told_waits) { told_waits = net_waits(); set("byItself", told_waits); }
+    static int air_said = 0;
+    int air = g_set.wireless_auto ? net_air() : 0;
+    if (air != air_said) { air_said = air; set("air", air_said); }
     if (!same(u.phone, said.phone)) set("phone", u.phone);
     if (u.stage != said.stage) set("stage", u.stage);
     if (u.connected != said.connected) set("connected", u.connected);
@@ -476,7 +497,7 @@ private:
     told_size = resolution(); told_taken = settings_taken;
     set("resolution", resolution()); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", plane_held() || (old_unit() && clusterout_held())); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full); set("transparency", g_set.card_transparency); set("picturesAhead", g_set.unacked); set("mapArea", g_set.live_area); set("voiceSource", g_set.guidance_source); set("voiceVolume", g_set.voice_volume); set("turnPictures", g_set.turn_pictures); set("carPosition", g_set.car_position); set("hudGuidance", g_set.hud_guidance); set("hudBand", g_set.hud_band); set("hudSeconds", g_set.hud_seconds); set("keepRadio", g_set.keep_radio); set("turnCard", g_set.map_card); set("oldUnit30", old_unit()); set("fixedPicture", video_plane()); set("mapWidth", g_set.live_w); set("mapHeight", g_set.live_h);
     set("version", APP_VERSION);
-    set("mapSong", g_set.map_song); set("songAlone", g_set.song_alone); set("mapZoom", (g_set.live_dpi * 100 + 70) / 140); set("mapTouch", g_set.live_touch);
+    set("mapSong", g_set.map_song); set("songAlone", g_set.song_alone); set("mapZoom", (g_set.live_dpi * 100 + 70) / 140); set("mapTouch", g_set.live_touch); set("hotspot", g_set.hotspot); set("wirelessAuto", g_set.wireless_auto); set("micClaim", g_set.mic_claim);
   }
 
   void watch()
@@ -507,7 +528,8 @@ private:
   unsigned told_keys, logs_seen;
   int pressed;
   bool touches;
-  int mouse_only, shown, told_size;
+  int told_radio;                                      /* whose sound plays, as the page has it */
+  int mouse_only, shown, told_size, told_waits, address_high;
   u32 told_taken;
   int plane_rows;
   int pages;                                           /* 1: the settings are open although the phone's picture could be shown */

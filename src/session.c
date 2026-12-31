@@ -104,12 +104,12 @@ static void on_wake(void *c) { (void)c; usb_wake(); }
 static void on_video(void *c, const u8 *p, u32 n, u32 ts, int config) { (void)c; video_push(p, n, ts, config); }
 static volatile int map_pic;                           /* this session's live map in a size of its own: width * 65536 + height, or 0 */
 static volatile int map_wide;                          /* this session's map has the live one's size */
-static void on_map(void *c, const u8 *p, u32 n, int config)
+static void on_map(void *c, const u8 *p, u32 n, u32 ts, int config)
 {
   (void)c;
   if (!map_ours) map_push(p, n, config);
   else if (map_over) aa_map_done(core, 1);
-  else cluster_push(p, n, 0, config);
+  else cluster_push(p, n, ts, config);
 }
 static void on_cover(void *c, const u8 *p, u32 n) { (void)c; dim_cover(p, n); }
 static void on_turn_picture(void *c, const u8 *p, u32 n) { (void)c; dim_turn_picture(p, n); }
@@ -375,7 +375,12 @@ void session_open(int wireless)
   c.location = g_set.car_position && !old_unit();      /* only if it is wanted, and only seen on a 3.2 */
   plain_why = 0; got_to = 0; far_at = GetTickCount() - 1000;
   sound_way(wireless);
-  put(c.bluetooth, sizeof c.bluetooth, g_set.bluetooth);
+  c.bluetooth[0] = 0; c.bluetooth_waits = 0;
+  if (!str_eq(g_set.bluetooth, "off")) {               /* bluetooth_address = off: calls as up to 3.8.17, the phone is told nothing */
+    put(c.bluetooth, sizeof c.bluetooth, g_set.bluetooth);
+    net_calls(&c);
+    if (!wireless) net_hotspot(&c);
+  }
   put(c.name, sizeof c.name, "Android Auto+");
   put(c.version, sizeof c.version, APP_VERSION);
   random_bytes(c.seed, 32);
@@ -444,6 +449,7 @@ int session_live_map(int *night)
 void session_night(int n) { lock_in(&lk); at_night = n; if (core) aa_night(core, n); lock_out(&lk); }      /* the live map keeps the theme that its phone was told at the connection, see map_theme there */
 void session_location(int lat, int lon) { lock_in(&lk); placed = 1; place_lat = lat; place_lon = lon; if (core) aa_location(core, lat, lon); lock_out(&lk); }
 void session_key(int code) { if (!core) return; sound_user(); lock_in(&lk); aa_key(core, code, 1); aa_key(core, code, 0); lock_out(&lk); }
+int session_talking(void) { if (!core) return 0; lock_in(&lk); int r = aa_talking(core); lock_out(&lk); return r; }
 int session_voice(void) { if (!core) return 0; sound_user(); lock_in(&lk); int r = aa_voice(core); lock_out(&lk); return r; }
 void session_screen(int ours)
 {
@@ -534,6 +540,7 @@ void session_tick(void)
   lock_in(&lk);
   aa_tick(core);
   map_edges(now);
+  if (net_met()) aa_calls(core);
   if (look && now - part_at >= (look == 2 ? 1500 : 5000) && aa_stage_of(core) == AA_RUNNING) {      /* laid out anew, the phone leaves the hidden part black */
     int l = video_brightest(part_h + 12, used_h);
     if (l >= 0) { look--; LOG("[session] small view, %d of %d lines: the phone %s (brightest point below: %d)", part_h, used_h, l < 24 ? "has laid itself out for it" : "still draws below it", l); }

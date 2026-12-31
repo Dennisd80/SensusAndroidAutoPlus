@@ -20,7 +20,8 @@ void *qvi(const char *name)
  * until the car says otherwise, which it does within moments of moving off. ---- */
 static void hu_other(void *self, int a, int b) { (void)self; static int told; if (told++ < 30) LOGD("[car] another message: %x %x", a, b); }
 static void hu_gone(void *self) { (void)self; }
-static volatile int restricted;
+static volatile int driving;
+int car_driving(void) { return driving; }
 static void hu_speed(void *self, int level, int r)
 {
   static int before = -1;
@@ -28,7 +29,7 @@ static void hu_speed(void *self, int level, int r)
   r = (r & 0xFF) != 0;
   if (before != level * 2 + r) LOG("[car] speed level %d, the driver is %s", level, r ? "restricted" : "free to use everything");
   before = level * 2 + r;
-  __atomic_store_n(&restricted, r, __ATOMIC_RELEASE);
+  driving = r;
   session_driving(r);
 }
 static void *const hu_calls[20] = { (void *)hu_gone, (void *)hu_other, (void *)hu_speed, (void *)hu_other, (void *)hu_other, (void *)hu_other, (void *)hu_other, (void *)hu_other, (void *)hu_other, (void *)hu_other,
@@ -302,7 +303,7 @@ int car_speed_kmh(void)                                /* -1: not known, or not 
 int car_stands(void)                                   /* 1: it does, 0: it drives, -1: not known. What a GPS makes of a car that stands may be a little more than nothing */
 {
   int v = car_speed_kmh();
-  return __atomic_load_n(&restricted, __ATOMIC_ACQUIRE) ? 0 : v < 0 ? -1 : speed_cms <= 50;
+  return driving ? 0 : v < 0 ? -1 : speed_cms <= 50;
 }
 static void place_gone(void *self) { (void)self; }
 static void place_told(void *self, int lon, int lat, u32 a, u32 b, u32 c, u32 d, const void *satellites, int count)

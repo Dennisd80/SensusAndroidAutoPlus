@@ -5,6 +5,7 @@
  * It ends when the app is opened again, when the phone is gone, and when an update of the app waits: files of a program that runs cannot be replaced. */
 #include "unit.h"
 #include "graph30.h"
+#include "together.h"
 
 enum { WAS_LIVE = 15000, NO_PHONE = 45000, LAST_WORD = 2500 };
 
@@ -28,6 +29,7 @@ void sound_user(void) {}
 void sound_runs(void) {}
 void sound_playing(int on) { (void)on; }
 int sound_claimed(void) { return 0; }
+void sound_forget(void) {}
 void mic_open(int on) { (void)on; }
 void dim_turn_picture(const u8 *p, u32 n) { (void)p; (void)n; }
 void dim_cover(const u8 *p, u32 n) { (void)p; (void)n; }
@@ -43,6 +45,7 @@ static void end_now(void)
 {
   behind_area *a = behind_shared();
   log_flush();
+  net_session(WITH_NOBODY);                            /* or the service leaves every phone alone from now on */
   if (a) a->stand_in = 0;
   TerminateProcess((HANDLE)66, 0);                     /* 66: this program */
 }
@@ -124,6 +127,7 @@ int ihu_main(void)
     HANDLE h = CreateFileW(w, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
     if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
   }
+  if (a->with == WITH_CABLE) net_session(WITH_CABLE);  /* before the service sees that the app has gone: it would call the phone, and open the app */
   radio_start();                                       /* what the car plays is kept, for when the app is opened again. It is not asked for anything here */
   plane_check();
   log_run();

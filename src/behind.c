@@ -50,7 +50,7 @@ static DWORD tell(void *unused)
     int night = 0, live = session_live_map(&night);
     u32 now = GetTickCount() | 1;
     a->beat = now;
-    if (live) { a->live_at = now; a->night = night; }
+    if (live) { a->live_at = now; a->night = night; a->with = (u32)net_with(); }
     Sleep(250);
   }
   return 0;

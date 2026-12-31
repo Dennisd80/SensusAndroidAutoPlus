@@ -46,7 +46,7 @@ typedef struct {
   void (*wake)(void *ctx);                             /* aa_next_out has something */
   u32 (*ms)(void *ctx);
   void (*cover)(void *ctx, const u8 *p, u32 n);        /* the song's picture as a file, PNG or JPEG; n 0: it has none. After AA_EV_SONG. */
-  void (*map)(void *ctx, const u8 *p, u32 n, int config);               /* as video, of the small map; aa_map_done follows */
+  void (*map)(void *ctx, const u8 *p, u32 n, u32 ts, int config);       /* as video, of the small map; aa_map_done follows */
   void (*turn_picture)(void *ctx, const u8 *p, u32 n);  /* with turn_pictures: the navigation app's own picture of the next turn, a PNG as a rule; n 0: this turn came without one. Before AA_EV_TURN */
   void (*aac)(void *ctx, const u8 *p, u32 n);          /* the music, in place of `audio`, when the phone has chosen to send it as AAC: a piece of a stream of ADTS frames */
 } aa_host;
@@ -81,10 +81,16 @@ typedef struct {
   int ui_theme;                                        /* 0: the phone chooses the colours of its own bars and menus (dark, as seen). 1: told light by day and dark by night as it
                                                           connects, and kept until it connects again. 2: told anew when day turns to night, into a picture that has run a while, which ended
                                                           the connection with the one phone it was tried on. 3: told "automatic", for the phone to go by the night sensor itself */
-  char bluetooth[20];                                  /* the car's address, "" to leave calls to the car's own Bluetooth */
+  char bluetooth[20];                                  /* the car's address: the phone then sees to it that it is connected for calls, and sends their sound there. "": it is not told, and a call goes
+                                                          where the phone finds a way at that moment, which may be the phone itself */
+  int bluetooth_waits;                                 /* 1: a phone that asks is told to wait until aa_calls. One that the car does not know would try to pair again and again */
   int protocol;                                        /* 1 to 7: version 1.x is asked for; from 10 on both numbers, 43 is 4.3. From there on the phone leaves its card with the next turn out of the map */
   char name[40], version[24];
   u8 seed[32];                                         /* random */
+  /* The car's hotspot, for a phone on the cable to keep: it then knows this car as one it can come to without one. Offered with all of the address (as
+   * text, capitals and colons), the name and the password, and `bluetooth`; else "" */
+  char wifi_address[20], wifi_name[36], wifi_key[68];
+  int wifi_channel;                                    /* 0: not said */
 } aa_config;
 
 #define AA_MAP_W 800
@@ -114,6 +120,7 @@ int aa_map_coded(int w, int h, int *coded_w, int *coded_h);      /* the smallest
 void aa_touch(aa *s, int action, int index, const aa_point *p, int n);
 void aa_map_touch(aa *s, int action, int index, const aa_point *p, int n);      /* with map_touch: fingers on the driver display's map, in points of what is used of it */
 void aa_key(aa *s, int code, int down);
+int aa_talking(const aa *s);                           /* 1: a voice session runs, the assistant's */
 int aa_voice(aa *s);                                   /* starts the assistant, as the voice button held in a car: 1 asked, -1 it listens already, 0 no phone */
 void aa_video_focus(aa *s, int ours);                  /* 1: show us, 0: the screen is another's */
 int aa_theme_trouble(const aa *s);                    /* 1: this phone went silent when it was asked for another theme in a running picture */
@@ -127,6 +134,7 @@ int aa_map_edges_taken(const aa *s);                   /* 1: and it has answered
 void aa_audio_focus(aa *s, int state, int by_itself);  /* AA_FOCUS_..., by_itself: not the answer to a wish of the phone */
 void aa_driving(aa *s, int bits);
 void aa_night(aa *s, int night);
+void aa_calls(aa *s);                                  /* with bluetooth_waits: a phone has been in the car's Bluetooth, so this one need not wait any more */
 void aa_location(aa *s, int lat_e7, int lon_e7);       /* where the car is, in degrees x 10^7 */
 void aa_mic(aa *s, const short *pcm, int samples);
 typedef struct { u32 in_bytes, out_bytes, in_frames, video_frames, video_bytes, audio_bytes[AA_STREAMS], mic_bytes, mic_left_out, touches, ping_ms, queued, foreign, music_kind; } aa_counts;      /* music_kind: what the phone has set the music up as, 1 plain, 4 AAC, 0 not yet; foreign: signs, before TLS is up, that another program reads or writes as well */
