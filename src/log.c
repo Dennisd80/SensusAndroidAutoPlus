@@ -9,6 +9,7 @@
 #define ROOM (512 * 1024u)
 #define FILE_MOST (6u * 1024 * 1024)                   /* then only what matters, and nothing after twice that */
 #define RUNS 12
+#define CARDS 20                                       /* pictures of one run, 160 KB each; those of the last three runs are there */
 #define SAMPLE_MOST (1024u * 1024)
 const wchar_t *g_data;
 const wchar_t *g_app;
@@ -110,6 +111,32 @@ static void to_disk(void)
   }
 }
 
+volatile u32 settings_taken;
+
+/* makes `to` the same as `from`, which only ever grows: what is missing is added */
+static int bring(const wchar_t *from, const wchar_t *to)
+{
+  static BYTE b[32768];
+  DWORD n, put, at;
+  int ok = 1;
+  HANDLE a = CreateFileW(from, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+  if (a == INVALID_HANDLE_VALUE) return 0;
+  HANDLE c = CreateFileW(to, GENERIC_WRITE, 0, 0, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+  if (c == INVALID_HANDLE_VALUE) { CloseHandle(a); return 0; }
+  at = GetFileSize(c, 0);
+  if (at > GetFileSize(a, 0)) { CloseHandle(c); c = CreateFileW(to, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0); at = 0; }
+  if (c == INVALID_HANDLE_VALUE) { CloseHandle(a); return 0; }
+  if (at < GetFileSize(a, 0)) {
+    SetFilePointer(a, (LONG)at, 0, FILE_BEGIN);
+    SetFilePointer(c, (LONG)at, 0, FILE_BEGIN);
+    while (ok && ReadFile(a, b, sizeof b, &n, 0) && n) ok = WriteFile(c, b, n, &put, 0) && put == n;
+    FlushFileBuffers(c);
+  }
+  CloseHandle(c);
+  CloseHandle(a);
+  return ok;
+}
+
 /* what the user may put on the stick for us, in the folder AAProdigy: settings.txt, and the certificate with its key */
 static int fetch(const wchar_t *stick, const wchar_t *name, const wchar_t *as)
 {
@@ -123,6 +150,7 @@ static int fetch(const wchar_t *stick, const wchar_t *name, const wchar_t *as)
     LOG("[stick] %d settings understood", settings_text(b, n));
     ihu_free(b);
     settings_save();
+    settings_taken++;                                  /* the page, which may be up already, shows them */
     return 1;
   }
   wsprintfW(w, L"%s%s", g_data, as);
@@ -144,22 +172,33 @@ static void take_from(const wchar_t *stick)
   }
 }
 
-static void sticks(void)                               /* read only: nothing of ours is written to a stick */
+static void sticks(void)
 {
   static int before;
-  wchar_t w[340];
-  WIN32_FIND_DATAW s;
+  wchar_t to[340], from[340];
+  WIN32_FIND_DATAW s, r;
   int any = 0;
   HANDLE h = FindFirstFileW(L"\\UH*", &s);
   if (h != INVALID_HANDLE_VALUE) {
     do {
-      wsprintfW(w, L"\\%s\\%s", s.cFileName, APP_FOLDER);
-      if (!(s.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !ihu_file_exists(w)) continue;
-      any = 1;
-      if (!before) { LOG("[stick] found: %S", s.cFileName); take_from(s.cFileName); }
+      if (!(s.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+      wsprintfW(to, L"\\%s\\%s", s.cFileName, APP_FOLDER);
+      if (!ihu_file_exists(to)) CreateDirectoryW(to, 0);
+      if (!before) { LOG("[stick] found: %S", s.cFileName); if (!settings_frozen) take_from(s.cFileName); }
+      wsprintfW(from, L"%s\\*", dir);                  /* the stand-in's too: the unit may go off before it has written its own there */
+      HANDLE k = FindFirstFileW(from, &r);
+      if (k == INVALID_HANDLE_VALUE) continue;
+      do {
+        if (r.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        wsprintfW(from, L"%s\\%s", dir, r.cFileName);
+        wsprintfW(to, L"\\%s\\%s\\%s", s.cFileName, APP_FOLDER, r.cFileName);
+        if (bring(from, to)) any = 1;
+      } while (FindNextFileW(k, &r));
+      FindClose(k);
     } while (FindNextFileW(h, &s));
     FindClose(h);
   }
+  if (any && !before) LOG("[stick] the logs are on it");
   before = any;
 }
 
@@ -175,6 +214,30 @@ void log_sample(const u8 *p, u32 n)
   WriteFile(sample, p, n, &put, 0);
   sampled += n;
   if (sampled > SAMPLE_MOST) { CloseHandle(sample); LOG("[frame] the first %u bytes of the pictures are kept in %S", sampled, sample_file); }
+}
+
+/* a picture beside the log, 8 bits of gray in a BMP. It goes to the stick with the log, whose number it has; it is not in the folder that all apps share, as it names a street */
+int log_card(const u8 *gray, int w, int h)
+{
+  static int no;
+  wchar_t name[340];
+  u32 row = ((u32)w + 3) & ~3u, size = 1078 + row * (u32)h;
+  DWORD put = 0;
+  if (!started || no >= CARDS) return 0;
+  u8 *b = ihu_alloc(size);
+  if (!b) return 0;
+  memset(b, 0, size);
+  const u32 head[] = { size, 0, 1078, 40, (u32)w, (u32)h, 1 | 8 << 16, 0, row * (u32)h, 2835, 2835, 256, 0 };
+  b[0] = 'B'; b[1] = 'M';
+  memcpy(b + 2, head, sizeof head);
+  for (int i = 0; i < 256; i++) b[54 + i * 4] = b[55 + i * 4] = b[56 + i * 4] = (u8)i;
+  for (int r = 0; r < h; r++) memcpy(b + 1078 + (u32)(h - 1 - r) * row, gray + r * w, (u32)w);
+  wsprintfW(name, L"%s", file);                        /* ...\view-0007.log */
+  wsprintfW(name + ihu_wcslen(name) - 4, L"-card-%02d.bmp", no + 1);
+  HANDLE f = CreateFileW(name, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+  if (f != INVALID_HANDLE_VALUE) { WriteFile(f, b, size, &put, 0); CloseHandle(f); }
+  ihu_free(b);
+  return put == size ? ++no : 0;
 }
 
 typedef struct { void *base, *first; u32 first_protect, size, state, protect, type; } vmem_info;
@@ -234,6 +297,7 @@ static DWORD log_thread(void *unused)
   touch_stack(6);
   for (u32 looked = GetTickCount() - 3000; ; ) {
     to_disk();
+    settings_again();
     if (GetTickCount() - looked >= 5000) { looked = GetTickCount(); sticks(); }
     WaitForSingleObject(wake, 200);
   }
@@ -263,7 +327,7 @@ void log_start(const wchar_t *program)
     do {
       int n = number_of(r.cFileName);
       if (n > last) last = n;
-      if (pass && n >= 0 && n <= last - RUNS) { wsprintfW(file, L"%s\\%s", dir, r.cFileName); DeleteFileW(file); }
+      if (pass && n >= 0 && n <= last - (r.cFileName[stem + 4] == '-' ? 2 : RUNS)) { wsprintfW(file, L"%s\\%s", dir, r.cFileName); DeleteFileW(file); }
     } while (FindNextFileW(h, &r));
     FindClose(h);
   }
@@ -289,6 +353,45 @@ void log_run(void) { wake = CreateEventW(0, 0, 0, 0); thread_start("log", log_th
 /* ---- small things that need the log ---- */
 void *(*copy_fast)(void *, const void *, size_t) = memcpy;
 
+/* ---- how much of the processors each of our threads has had ---- */
+static struct { const char *name; HANDLE it; u32 was, own; } run[24];      /* it: 0 for one that tells its own time, `own` */
+static volatile int runs;
+u32 thread_worked(HANDLE it)                           /* how long a thread has had a processor, other than how long it took; 0: the unit does not say. 0x41 is the one that asks: GetCurrentThread() */
+{
+  static int (*times)(HANDLE, u64 *, u64 *, u64 *, u64 *), asked;
+  u64 made, ended, kernel = 0, user = 0;
+  if (!asked) { HANDLE core = LoadLibraryW(L"coredll.dll"); times = core ? GetProcAddressW(core, L"GetThreadTimes") : 0; asked = 1; }
+  if (!times || !times(it, &made, &ended, &kernel, &user)) return 0;
+  return ((u32)((kernel + user) >> 4)) / 625;          /* from 100 ns, without a division of 64 bits; only differences are used */
+}
+static void thread_known(const char *name, HANDLE it)
+{
+  int i = __atomic_fetch_add(&runs, 1, __ATOMIC_ACQ_REL);
+  if (i < 24) { run[i].it = it; __atomic_store_n(&run[i].name, name, __ATOMIC_RELEASE); }
+}
+void thread_mine(const char *name)                     /* now and then, by a thread that was not started here: the window's */
+{
+  static int at = -1;
+  if (at < 0) { at = runs < 24 ? runs : 23; thread_known(name, 0); }
+  run[at].own = thread_worked((HANDLE)0x41);
+}
+void threads_tell(u32 ms, u32 busy)                    /* since the last time, ms ago. busy: all of the unit, in hundredths of one processor */
+{
+  char t[500];
+  int o = 0, n = runs < 24 ? runs : 24;
+  u32 all = 0;
+  for (int i = 0; i < n; i++) {
+    const char *name = __atomic_load_n(&run[i].name, __ATOMIC_ACQUIRE);
+    if (!name) continue;
+    u32 now = run[i].it ? thread_worked(run[i].it) : run[i].own, had = now - run[i].was;
+    run[i].was = now;
+    if (!ms || had > ms * 2) continue;                 /* the first time, or it has ended */
+    had = had * 100 / ms; all += had;
+    if (had) o += fmt(t + o, (int)sizeof t - o, "%s%s %u", o ? ", " : "", name, had);
+  }
+  if (ms && o) LOG("[busy] in hundredths of one processor of four: %s; all of ours %u, the unit with us %u", t, all, busy);
+}
+
 HANDLE thread_start(const char *name, DWORD (*fn)(void *), void *arg, DWORD stack, int priority)
 {
   DWORD id = 0;
@@ -298,6 +401,7 @@ HANDLE thread_start(const char *name, DWORD (*fn)(void *), void *arg, DWORD stac
   if (!set) { HANDLE core = LoadLibraryW(L"coredll.dll"); if (core) set = GetProcAddressW(core, L"CeSetThreadPriority"); }
   int ok = priority != 251 && set ? set(th, priority) : 1;
   LOGD("[thread] %s: %x, priority %d%s", name, id, priority, ok ? "" : " refused");
+  thread_known(name, th);
   return th;
 }
 

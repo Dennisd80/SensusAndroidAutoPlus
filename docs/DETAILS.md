@@ -3,14 +3,14 @@
 ## The IHU 3.0 and 3.1
 The 3.2 decodes the phone's video with `libomxr_core.dll` and the app draws the pictures itself. The 3.0 does not have that library. There the app joins two parts
 of the unit itself, its H.264 decoder filter and its video renderer, and the renderer draws on the unit's video plane, under the app's window, which is left
-see-through there (`src/graph30.c`). The phone is asked for 1280x720 at 30 and uses the middle 640 columns, shown as 748x840.
+see-through there (`src/graph30.c`). The phone is asked for 1920x1080 at 30 and uses the middle 960 columns, or for 1280x720 and the middle 640, shown as 748x840.
 
 **Seen in a car (one S90 of 2018 with an IHU 3.0, by cable, December 2026), with this code on top of 1.2.1-beta:** the picture sharp and in full screen, the
 finger where the picture is, music, back to the tile and to full screen again, a phone that was plugged in before the app was there, and
-the [live map](#the-driver-display) on the driver display at the same time, also with the app closed to its tile. The app was a media app there (`Category = 1`, as in every build from 2.4.0-beta on), and so
+the [live map](#the-driver-display) on the driver display at the same time, also with the app closed to its tile. The app was a media app there (`Category = 1`, as in every build from 2.4.0-beta on but the tests 3.8.9 and 3.8.10), and so
 in the car's media place. The longest look at the log was three minutes with a phone: 4849 pictures came and 4848 were drawn.
 The small view does not show Android Auto on a 3.0 yet, but the page: the unit's video plane has only been tried in full screen. `portrait`, `fps` and `resolution` do
-nothing there. What a 3.1 has inside is not known.
+nothing there. Its settings page offers 1080p, as it comes, and 720p (`resolution_30`). If the unit's filters fail twice, or a run ended while they were starting, it goes back to 720 by itself. 1080p was seen in one car, for 19 minutes. How even the pictures are, and how long a finger waits for its answer, is in the log under `[pace]`. While a car was driven, five to seven pictures stood inside the decoder all the time, 200 to 330 ms, as the renderer takes one in the same 33 ms in which the phone makes one. So a decoded picture is passed over now and then, one in eight at most and never the newest, until no more than one waits. What a 3.1 has inside is not known.
 
 The app does without the leave that the car's own program asks the car for before it decodes. Instead it opens nothing while the display says that a picture of the
 car's is up, while the car's decoder is at work, or after a program has ended with the decoder open. If the filters do not join, everything is let go, it is tried
@@ -18,7 +18,7 @@ again, three times at most, and then the page says so. While the car has somethi
 
 **The reversing camera on an IHU 3.0.** The car tells its own Android Auto when something covers the screen: in one car, 0 came each time R was chosen, and the display changed for the
 camera 0.5 to 0.7 seconds later. The app reads that word along, as it does for the [voice button](#the-voice-button), and takes its picture away at once. When the camera has gone, seen
-by the display's mode, the picture comes back. The mode is still watched by itself, for a word that does not come. A word that is not followed by a change of the display holds for five
+by the display's mode, the picture comes back. The mode is still watched by itself, for a word that does not come. A word that is not followed by a change of the display holds for two
 seconds at most. In the log: `[graph] the car says 0`, then `the display went to mode 6` with the time between them.
 
 **Tested on a PC:** `tests/graph30.py` runs `graph30.c` against stand-ins for the filters and the display, and stories 101 to 114 of `tests/emulate.py` the whole app
@@ -37,11 +37,25 @@ Open Android Auto's settings, tap *Version* ten times and accept the developer m
 
 If the phone takes the connection but does not answer, stop its head unit server in the same menu and start it again.
 
-**The network.** The car and the phone have to share one Wi-Fi network. The simplest way is to make a hotspot on the phone and join the car to it (the car's *Wi-Fi* settings); the phone is then the network's gateway, and the app looks for the head unit server there. The unit reaches that gateway through its connectivity module, so its own gateway in `GetAdaptersInfo` is the module, not the phone. When the module is in the way the app finds the phone by itself — it is the unit's second hop to the internet, so a short traceroute (an echo towards 8.8.8.8 that ends at the second hop) names it, and failing that it tries, one in each round of a few seconds, the addresses an Android hotspot hands out (`192.168.43.1`, then `.44.1`, `.45.1`). You should not need to set anything; but if your phone cannot be found this way, put its address in `phone_address` (see [below](#settings-from-a-stick)), which you can read by joining the phone's hotspot with a laptop and looking at its gateway (`ip route`).
+A phone that goes from the cable is waited for there for nine seconds before Wi-Fi is looked at: when its Android Auto starts anew it is back on the cable after four to eight, and over Wi-Fi it would answer at once, which made two new connections of one. *Try again* does not wait.
+
+**The network.** The car and the phone have to share one Wi-Fi network. The simplest way is to make a hotspot on the phone and join the car to it (the car's *Wi-Fi* settings); the phone is then the network's gateway, and the app looks for the head unit server there. The unit reaches that gateway through its connectivity module, so its own gateway in `GetAdaptersInfo` is the module, not the phone. When the module is in the way the app finds the phone by itself — it is the unit's second hop to the internet, so a short traceroute (an echo towards 8.8.8.8 that ends at the second hop) names it, and failing that it tries, one in each round of a few seconds, the addresses an Android hotspot hands out (`192.168.43.1`, then `.44.1`, `.45.1`). You should not need to set anything; but if your phone cannot be found this way, put its address in `phone_address` (see [below](#settings-from-a-stick)), which you can read by joining the phone's hotspot with a laptop and looking at its gateway (`ip route`). A phone that shares its internet over Bluetooth is not looked for there: its head unit server would answer, but at some 0.1 MB/s, so three pictures a second and more than a second late (seen in a car).
 
 **The sound.** Over Wi-Fi the phone is asked for its music as AAC instead of plain samples, which is much smaller, and the app keeps 0.6 s of it in hand (0.2 s of speech), so that a short hold-up
 makes no hole. The app decodes it itself (`core/aac.c`). A phone that does not send usable AAC is asked once more, for plain samples, and `wifi_aac` goes to 0 by itself. On the cable nothing has
 changed. In the log, `[sound]` lines count the holes and say how long the decoding took.
+**The radio before.** When another source had the car's sound last, a phone that has only just come does not get it for ten seconds, as many phones go on with their music by themselves. A phone that asked in that time is told to play once they are over, unless another source has been chosen meanwhile.
+
+**Car audio** (`keep_radio`, on the settings page under Advanced; from 3.8.16; in one car FM went on beside the open app). The unit gives its sound to an app that it opens, without being asked, so opening this app ends the radio. With *Stays on* (1, as it comes) the app
+asks the unit for the source that played before, at most three times a minute. The phone gets the sound when you start something on it, by a finger, a button on the wheel or the voice, and goes on by itself as the car starts if it had the sound last. While the radio plays spoken directions come on the car's
+second output, and the radio is silent only while something is said. *Stops* (0) leaves all of that to the unit, as before. Which source plays is read from the memory of the car's own CarPlay program, `DiPO.exe`, and only when it is the very program that is known; with another
+one nothing is asked and the app does as with *Stops*. `radio.last` in the data folder keeps the last source; `radio.try` is there while a source is being asked for, and if the unit stopped then, it is left alone until the setting is chosen anew. In the log: `[radio]`.
+
+## How the phone is found on the cable
+On an IHU 3.1 or 3.2 the app looks for the phone while its page is still loading, and has it switch to Android Auto as soon as the page is there. Up to 3.8.3 it gave the car's own Android Auto four seconds to do that first; in the logs of
+143 starts of one car it never did, as it does not hear of the phone while this app is open. A phone that the car's own Android Auto has already is reset once, and put on the driver's list again right away, as that app empties the list. An IHU 3.0 keeps
+the waits it was tried with. In the log: `[usb] found before the page is up`, `[usb] try 1`, `the phone is an accessory now, after ... ms`. If the first try fails often in your car, please send that log.
+`usb_quick = 0` in the settings file brings the waits of before back.
 
 ## Beside the car's own Android Auto
 While Android Auto+ is open, the car's own Android Auto is kept off the phone. To use that one again, close the app and plug the phone in anew.
@@ -67,6 +81,27 @@ Hold the voice button on the steering wheel for about a second, and the phone's 
 still the car's own voice control. This does not work in every car yet. In the log, `[wheel]` lines say whether the button was noticed, and `[aa]` lines after it
 whether the phone listened.
 
+## The microphone
+*Settings, Advanced, Mic channel: Car's own* (`mic_claim = 1`) asks the car for its microphone and its noise canceler before it is opened, as the unit's Qt does for an app. While an app has it, the car refuses a telephone call its sound, so it is given back as soon as the assistant's conversation is over or the car takes its sound from the app, and after 12 seconds in any case. A call that comes in while the assistant listens may still be refused in that moment; the phone goes on hearing. *Shared* (`mic_claim = 0`, as it comes) only opens it, as the car's own Android Auto does and as 3.8.2 to 3.8.15 did. 3.8.16 and 3.8.17 came with *Car's own*; 3.8.18 sets it back once, for the sake of calls. If the car refuses it or takes it back, it is only opened as well. An IHU 3.0 has none of this. With *Voice channel: Car's own* the car's second output is asked for beside its source for directions, and its muting switched off. None of it has been tried in a car.
+
+## Telephone calls
+The sound of a call goes from the phone to the car over Bluetooth, in both directions, also while Android Auto runs on the cable. The car's own Android Auto tells the phone the car's address in Bluetooth. A phone that knows it connects for calls, connects again when that is lost, and sends calls there (Android Auto 18.2, read). A phone that is not told sends a call where it can at that moment, which may be its own loudspeaker and microphone. Up to 3.8.17 the app never told it.
+
+From 3.8.19 the app asks the car for the address (`src/calls.c`), with the question the car's own Android Auto uses, and tells the phone. That is one question to the car's Bluetooth program. No hotspot, no connection and no other program is started for it. The address is kept in `data\calls.car` for the next start, as the first phone is often there before the car answers. On an IHU 3.0 nothing is asked, as nobody has seen how it answers. In the build with wireless the service asks as well, and its answer goes first. A phone that asks before any phone has been in the car's Bluetooth is told to wait: one that the car does not know would try to pair again and again. The phone still has to be paired with the car. While it uses the car for calls it does not send music over Bluetooth, as with the car's own Android Auto. `bluetooth_address = off` in `settings.txt` leaves all of it out; an address there is told in place of the car's. Not tried in a car.
+
+The car's library has room for one listener in a program. *Voice channel: Car's own* needs it as well, and has it if it was chosen before the app started. Chosen while the app runs, it begins with the app's next start, and the button says so. If two runs in a row end while the car is being asked, it is left alone until the app is updated.
+
+The log: `[calls] ...` for the question and the answer, `[net] calls: ...` as the phone connects, `[aa] the phone asks for the car's Bluetooth` when it does, and with wireless in `service.log` `[calls] ...` (the state of a call's sound as the car tells it) and `calls: yes` or `no` in the line `[phone] what the car is connected to it for`. No address is written.
+
+## The radio beside Android Auto
+The car's home screen has four places: navigation, media, telephone and other. The app is in the media place, which is the radio's own (`Category = 1` in `app.conf`), so the
+two take turns there. Only the tests 3.8.9 and 3.8.10 were in the place for other apps. The unit remembers which app was open in each place: an update that changes the place makes the home screen wait for an app that never comes, so remove the app and restart the unit before such a one.
+
+- The car gives an app like this one the sound when the app starts, without being asked, so opening it stops the radio once. Choose the radio again then, or set *Car audio: Stays on* (`keep_radio`, see below).
+- When the radio is chosen, the phone is told that the sound is gone, and stops its music. Directions are still spoken, on the car's second output (`guidance_over_radio`). The car keeps the radio silent while an app has that one, so it is asked for when speech has come from the phone, and given back half a second after its end. Up to hud14 it was held from the phone's wish to speak until its word that it is done, which over a slow connection was three minutes in one drive. It is also given back when the car has taken it away by itself, when it was refused (then asked for once more), when the app closes, and once as the app starts: in a car an app that was closed while it had it left the radio silent.
+- An app can neither ask for the sound later nor give it back: `RequestAudioOutputEntertainment` sends nothing, it only tells what the car's library knows. After the radio, the car decides when the app gets
+  the sound again. How that goes has not been seen in a car yet; a restart of the unit brings it back in any case. The log says it: `[sound] asked the car for its sound: 1, it is another's`. Only with `keep_radio` the app asks the unit's audio manager itself.
+
 ## The driver display
 The display in front of the driver shows the song with its cover, and while the phone guides (Google Maps, Waze), the next turn in the
 cover's place: its sign as the picture, and the turn in words, the distance and the road as text ("Left, 350 m"). With `protocol = 7` in `settings.txt` (see below) the phone
@@ -78,7 +113,7 @@ it changes at once.
 The app hands four lines and a picture to the car through the call meant for that, `RequestSetNowPlayingInfo`. The car picks what to show by the source of the
 sound, so with the radio on it probably shows the radio. An **8-inch driver display** shows the text only: there the car leaves out the picture of every app. An IHU 3.0 takes the lines but no picture. In the log, lines with `[dim]` say what was given, whether the car took it, and whose sound it was.
 
-*Settings, Maps on the driver display* is one switch: on, it is the turns and the live map (`driver_display = 2`, `driver_display_map = 3`). On an IHU 3.1 or 3.2 it is on from the start, on a 3.0 off, where it warns first that the hardware is weak for it. What was saved before stays as it was. The still map below is only in the settings file.
+*Settings* has a page for each display. On that of the driver display, *Map* is the turns and the live map (`driver_display = 2`, `driver_display_map = 3`), and *Music* the song: below the map, with the map kept 96 points off the gauges at each side (switched on while a phone is connected, the phone is connected anew once, for a map with room for the song; switched off, or on again, nothing happens to the connection, and the room is given back at the next one. With `map_card = 0` the phone is told at once instead and lays its map out anew: a phone that is told version 1.6, as it is otherwise, broke off at each of eleven such messages in a car, and stayed at both that came with 4.3), or, with the map off, alone in the middle (`song_alone = 1`; the phone goes on drawing its map, which is painted over). The song is on light or dark as the theme is. With both off the display is the car's. How large the live map is and how roundabouts are drawn is under *Advanced*. On an IHU 3.1 or 3.2 it is on from the start, on a 3.0 off, where it warns first that the hardware is weak for it. What was saved before stays as it was. The still map below is only in the settings file.
 
 **The still map** (`driver_display_map` 1 or 2): a small map from the phone takes the place of the cover, as a still every 2.5 seconds. 1: only while the phone does not guide, then the turn's sign is there as before. 2: also during a route, instead of the sign; the turn stays there in words. It is no moving map:
 the car shrinks every picture there to 100 x 100 points and takes them one by one. Android Auto has a second, small screen for driver displays, and the app offers the phone that
@@ -86,13 +121,20 @@ screen with the next connection after it is switched on. Its pictures are decode
 or fewer on a slow unit. Off, the phone is not told of it and nothing of it runs. If the phone draws nothing there, the cover or the sign stays. `map_dpi` in the settings file (120 to 480, usually 240)
 makes things on it larger or smaller. In the log: `[map]`.
 
-**The live map** (*Maps on the driver display*, `driver_display_map = 3`): **an experiment.** A 3.0 goes another way, see below. On a 3.2 it has run for minutes in a car, but once the head unit restarted a few seconds after it began, and whether the live map was the reason is not known. Switch it off if that happens to you; the still map does not use this way. For the 12.3-inch driver display. The phone's second picture is drawn as a moving
+**The live map** (*Settings, Driver display, Map*, `driver_display_map = 3`): **an experiment.** A 3.0 goes another way, see below. On a 3.2 it has run for minutes in a car, but once the head unit restarted a few seconds after it began, and whether the live map was the reason is not known. Switch it off if that happens to you; the still map does not use this way. For the 12.3-inch driver display. The phone's second picture is drawn as a moving
 map, 640x480, on the plane that the unit's own navigation uses for that display (`src/plane.c`; how it is reached was read in the code of a 3.2). It is decoded on the processor
 (FFmpeg's decoder with its ARM code, since 2.5.0; before, a plain one that needed five times the work in the emulator) and turned into colours sixteen points at a time (`src/convert.c`). The phone sends up to 30 a second; each is
 answered as soon as it is decoded, and if several wait, only the newest is drawn, so that the map does not fall behind. Every five seconds the log says how many came and were shown and how long they took (`[map] last ...`). How many a second the unit manages in the car is not known yet. Anything unexpected (another kind of display, another size, other addresses) and the small still map is shown
 instead, when no route runs. If the app ends while the live map is starting, it is left alone until the switch is turned off and on. What to know:
 - The map has two buffers of its own, and while it is live the display reads those instead of the navigation's (two addresses in the display's registers). The navigation goes on drawing into its own, unseen, so the two no longer
-  take turns as in 2.0.0. This way has run in a car (2.4.0-beta). It writes only after it has found the car's own addresses in those registers; if the car or another program changes them, it says so in the log (`[plane]`) or gives up.
+  take turns as in 2.0.0. This way has run in a car (2.4.0-beta). It writes only after it has found the car's own addresses in those registers; if the car or another program changes them, it says so in the log (`[plane]`) or gives up. On an IHU 3.0 a map that moves took 40 to 50 ms to paint, nearly all of it in writing to the display's memory. There two threads paint it, points that differ by three steps of 256 or less from what is on the display are left.
+- **A smoother map on an IHU 3.0**, as it comes (*Map motion: Off* on the Advanced screen, or `map_smooth = 0`, brings back the drawing as it was before): one thread decodes and two others paint, with six pictures
+  between them (`src/ring.c`) and a third buffer, and writes four points at a time where that turns out quicker. Each picture is shown at the phone's own time stamp and a delay that adapts,
+  160 ms above the quickest picture at most; one that would come too late is passed over. If the stamps make no sense, a picture is shown no sooner than a thirtieth of a second after the last.
+  Rows 0-31 and 416-479, under the car's frame, are painted every eighth time while the map moves much, and always on a calm one. Without memory or a thread for it, the map goes on as before. The third buffer is in `data\plane.own3`. Every five seconds `[map way]` in
+  the log says how many pictures a second there were, how far their steps were off the phone's clock and how long they took from the phone to the display.
+  The driver says which of its two buffers each plane shows, and the navigation goes on flipping its own under our map: from these changes `beat.c` finds the display's refreshes, and each picture is then held for whole ones (`[refresh]` in the log). Not found, or lost again: as without it. In a car they came 59.93 a second, and 74 of them lay on one grid for five minutes. The period is kept in `data\refresh.known`, so that a later run needs only a few flips. The log says how many steps were not as long as the phone's, and how many it would have been without this. While the map stands, all that is not
+  the very same is written: its buffers are shown in turns, and small differences between them flickered like stitches.
 - The addresses are put back when the map ends, by the crash handler if the program crashes, and at the next start if it was killed (`data\plane.own` is the note of it). Until then a killed app leaves its last picture there.
 - **It only shows if you change the driver display application to Map** in the car. The app reads that choice every two seconds (`[car] the driver display is set to view ...`) and changes its hint in the settings if it is not 2. That 2 is the map was read from the order of the car's menu and is not proven, so nothing else hangs on it: the map goes on.
 - If the unit says that its driver display is the 8-inch one (`[car] the driver display is of kind ...`: 1 is the 8-inch one, 2 the 12.3-inch one; the car's own program for that display takes its size from this number), the phone is not asked for a map at all, live or still, as that display shows no picture of an app. The number is read every two seconds and believed when it was 1 twice in a row; if it changes later, the map is asked for again. Any other number leaves all as it was. Not on an IHU 3.0: nothing of this is asked there.
@@ -110,6 +152,66 @@ picture as it paints it. That was tried on a PC only. If the map cannot be shown
 **Writing that our own letters lack** (Arabic, Hebrew, Thai, Chinese ...), in a street, a distance or a song on the live map, is drawn by the unit's own Qt in Volvo's font (`src/words.c`), on the page's thread, and laid in with the next
 picture of the map. A unit that cannot do that shows question marks, and the log has a line with `[words]`. It was tried on a PC only, with a real Qt 5.1.
 
+## Day and night in Google Maps
+Choose **Settings → Theme → Auto** (`night = 0`) in Android Auto+. Leave the phone's Android Auto theme on automatic if it offers that choice.
+**Light** and **Dark** override the car. These choices apply to the phone's picture. The Android Auto+ settings page itself stays dark.
+
+The app checks the [live Sensus signal](https://github.com/aaayd/SensusAndroidAutoPlus/commit/1aa1eefaf265552aacd42a66f8fc667acb4510c7) every two seconds.
+The first reading counts at once. After that it follows the car's switch to night or day, also in a tunnel, once the change has lasted 10 seconds, so a bridge does not switch the theme. The stored `GetNightMode` value can stay on day after dark.
+It is used until the first live reading or if the live interface is absent. A temporary unknown reading then leaves the last live state in place.
+
+To check a transition, look in the [log](#logs) for `[car] night (signal 2, stored 0), mode 0`. This means Sensus reported night while the stored value
+still said day and **Auto** was selected. Signal 1 means day and 0 means unknown. `[aa] sensor 10 wanted` means the phone subscribed.
+The outgoing `sensor values (8003)` lines show `10:{1:1}` for night and `10:{1:0}` for day. If Maps stays fixed, try **Dark** and **Light** while parked,
+then restore **Auto**. If the outgoing values change but the map does not, check for a forced theme on the phone.
+
+## The car's position
+With **Advanced → Position → Car** (`car_position = 1`; as it comes it is **Phone**, and the car is not asked) the phone is offered, on an IHU 3.2, the position from the car's own GPS (`QVICIFLocation`): latitude and longitude, about once a second. Whether it uses them is up to the phone. Speed, direction and
+how exact the position is are not told yet. The log says that a position came (`[car] the first position has come`), never where.
+
+## The head-up display
+**This part is different in this fork:** the original loads a small library into the car's `DIMManager.exe`.
+
+With **Settings → Driver display → Head-up display** (`hud_queue = 1` in this trial build; as it comes it is off, and then nothing below happens) the next turn of the phone's route is shown on the windscreen and in the driver display's own guidance, below the map:
+the sign, the distance, the road and the lanes, drawn by the car. `hud_lanes = 0` leaves the lanes out. Builds up to hud15 were seen in one car, a V60 of 2020 with software 3.2 and head-up display kind 5, with Google Maps and Waze. The present build, hud16, has been tested on a PC only.
+
+The app writes messages for the car's `DIMManager.exe` into the queue that the car's own navigation uses; nothing is loaded into that program. That way, its messages and the order in which arrows change were found by Elliot Nash (icanflyit):
+[feat/hud](https://github.com/elliotnash/SensusAndroidAutoPlus/tree/feat/hud), [sensus-hud-research](https://github.com/elliotnash/sensus-hud-research). What was changed after that is told at the top of `src/hud.c`. It is careful all the same:
+- The car is first asked for its head-up display. Without one (or with a kind that is not known) nothing is written.
+- Nothing is written in the first five seconds of a connection, nor while another message waits.
+- What an earlier run may have left on the displays is taken away first, and the pictures of that run are dropped.
+- If the unit or the app stops in the first seconds, the file `hudqueue.try` stays in the data folder, and the next run leaves it alone until the setting is chosen anew. The same if the car does not answer five times in a row. The settings page then says which of them it is, below the name of the switch; off and on tries again.
+
+Switching it off takes the turn away at once. While the car's own navigation guides too, both write to the same place, so use one of them.
+
+**Turn appears** (`hud_seconds`, 0-120, 10 as it comes; 0: *Always*). The turn is put on both displays so many seconds before it, by the phone's own reckoning or by the metres of that time at 50 km/h, whichever says so first. Until then the car's line is not on the map and
+the windscreen has the car's own things only, while the arrow is drawn already. It then stays until the turn is much farther away than that, so that two turns soon after each other do not flicker.
+
+**Test 1 to 4** is for a car that is parked, with or without a phone. It starts only if the GPS says that the car stands, and ends when it drives off; the button stops it as well. *Start* shows four arrows of 9 s each, and says at the place of the road which one it is: 1 right with *Empty 1*, 2 left with *Empty 2*, 3 a roundabout with *Arrival*, 4 straight on with *Turn*. The number whose arrow is on
+the windscreen while the line below the map is gone is the one to choose at *Volvo's bar*.
+
+**Volvo's bar** (`hud_band`) is the car's own line below the live map, which is there as soon as the car is told of a turn. The navigation app has its own card on the map and its own arrival below it, so the line would say the same twice. It can be changed at once, also while the phone guides. How many rows the line covers the phone is told when it connects, so that it draws its arrival above them; after a change that is at the next connection.
+With nothing in it the line does not go: in a car it was a black strip along the lower edge of the map, for as long as the arrow was on the windscreen, with *Empty 1* and with *Empty 2*. The command of the car has no field for its height or for a background to look through, and nothing can be painted over it. *Turn appears* keeps it short:
+- *Empty 1* (0, as it comes): the car is sent all of its fields, those of the line empty. *Empty 2* (1): those of the line are left out. Pull request 61 has the like of it for an IHU 3.0. In the one car with a 3.2 where both were tried the arrow on the windscreen stays with either, and the two look the same.
+- *Arrival* (2): when one is there and how far that is yet, as the phone writes both. With a song below the map the line is empty, as the phone's own arrival is above the song then.
+- *Turn* (3): the next turn once more, as in the versions before.
+
+**Roundabouts.** One has an arrow when the phone gives its exit angle. Waze gives neither exit nor angle, only that it is a roundabout; but its card on the live map has the right sign, so the way out is read from that (`src/round.c`): the ring, and the arrow that leaves it. It is shown when two looks at the card agree; until then, and when it cannot be read, there is the word "Rotonde". The five cards that were kept in a car were all read right, all of them to the right; the other ways were tried with drawn signs only.
+The upper part of the map with that card is kept as a picture beside the log, two for a roundabout and twenty in a run at most, to be able to look into a wrong arrow. **It shows the name of a street**, so look before you give it to anybody.
+In the roundabout itself there is no new arrow, road, distance or lanes on the head-up display and in the car's line: what was there before it stays, without the distance, until the next turn; if nothing was there, nothing comes. The navigation app's own card on the live map goes on as it does.
+
+An arrow takes the car 0.3 to 1.7 s to draw. The car says so in the queue when it is done, and then it is shown; if it does not say so, after 2 s. It has room for twenty, so the ones that are used most are drawn ahead while nothing else is to be done, and one that was drawn before is
+there at once. The log tells how long each took, and at the end of a run how often the car said so.
+In the [log](#logs) look for `[hud]`: it says whether the car has a head-up display, and what went wrong. `[car] DIMManager's code as it runs` is the sum of the car's program (CRC-32 of 0x82D70 bytes from 0x11000, as it runs), 24 s after the start: other builds ask for just one of them, `6b0dacab`; this one does not need it.
+
+## The map beside the radio
+**This part is only in this fork.** When the radio is chosen, the car closes the app. A second program without a window, `AAProdigyBehind.exe` (`behind/main.c`), then takes over the phone and shows the live map on the driver display; the radio goes on. In one car this worked.
+- The map is away for some seconds at each change, as the phone has to connect again.
+- Meanwhile there are no spoken directions and no turns on the head-up display.
+- Opening the app again makes the car stop the radio. With *Car audio* on *Stays on* the app asks for it again. In one car, with hud13, FM was back after 51 ms and played on beside the open app. DAB has not been tried.
+- Choosing another station on the car's own page closes the app again. The buttons on the wheel do not reach the app while FM plays.
+- Unplug the phone before you update or uninstall the app: files of a running program cannot be replaced.
+
 ## The small view
 Above the phone's picture, where the car itself takes the touches, stands the next turn while the phone guides (sign, distance, road), otherwise the song with its cover, otherwise the name of the app.
 
@@ -117,7 +219,7 @@ Made small, the app goes on showing Android Auto over the whole width, at the sa
 (*Open Android Auto* leads back) and make it full screen. The phone is asked to lay itself out for the smaller place; one that does not do it shows the upper part of its picture there. In the log, `[session] small view` says which. When the app is not on the screen at all, the phone stops sending pictures.
 
 **Full screen by itself** (*Settings*, on by default): the app goes to full screen a second after it is opened. When the car starts it, the unit puts it on the home screen collapsed and may take
-full screen back while it is still starting; then the app asks again, a few times at most, until it stays or you touch something in the small view. Off, it opens as the car opens it.
+full screen back while it is still starting, in some cars for a minute or two; so the app asks for it during two minutes, until it stays or you touch something in the small view. Once it has been large and is made small while the car drives, it stays small, whoever made it so. Off, it opens as the car opens it.
 
 ## The certificate
 A phone only talks to a car that shows a head unit certificate signed for Android Auto. Android Auto+ ships with the public one
@@ -127,28 +229,40 @@ It is shared, so Google could in principle revoke it one day. To use your own in
 folder named `AAProdigy`; the app takes them over and they override the built-in one.
 
 ## Settings from a stick
-`AAProdigy/settings.txt`, lines `name = value`; what is not in it stays as it is: `resolution` 480/720/1080, `portrait` 0/1 (1: the phone is asked for 720x1280, of which
-720x824 is shown instead of 628x720; also *Portrait* under Resolution on the settings page; a phone with Android Auto 18.2 does it, no car's decoder has been tried; if it fails the app goes back to 0 by itself), `fps` 30/60, `size` 60-180, `dpi` 60-400 (instead of `size`; 0: by `size`), `wireless` 0/1, `wifi_aac` 0/1 (1: over Wi-Fi the music comes as AAC), `driver_display` 0/1/2, `driver_display_map` 0/1/2/3, `phone_address` (rarely needed: the phone's address, for a
-phone the app cannot find on its own — not the network's gateway, not a usual Android hotspot one, and not reached by the traceroute), `night` 0 car/1 day/2 night, `microphone` 0/1 (0: the phone gets silence; its switch, and that of `wireless`, is on the settings page only while it is off; it does not work with a unit that has none),
+`AAProdigy/settings.txt`, lines `name = value`; what is not in it stays as it is: `resolution_30` 720/1080 and `map_smooth` 0/1 (an IHU 3.0 only), `resolution` 480/720/1080, `portrait` 0/1 (1: the phone is asked for 720x1280, of which
+720x824 is shown instead of 628x720; also *Portrait* under Resolution on the settings page; a phone with Android Auto 18.2 does it, no car's decoder has been tried; if it fails the app goes back to 0 by itself), `fps` 30/60, `size` 60-180, `dpi` 60-400 (instead of `size`; 0: by `size`), `wireless` 0/1, `wireless_auto` 0/1 (only in the build for [phones without a cable](WIRELESS.md). 0: a phone is not met over the car's Bluetooth, and the car's own Wi-Fi and hotspot are left as they are; the phone's own hotspot goes on working. Also *Wireless by itself* on the settings page), `wifi_aac` 0/1 (1: over Wi-Fi the music comes as AAC), `driver_display` 0/1/2, `driver_display_map` 0/1/2/3, `hotspot_address` (the address of the car's own hotspot, for [phones without a cable](WIRELESS.md); on the settings page too), `phone_address` (rarely needed: the phone's address, for a
+phone the app cannot find on its own — not the network's gateway, not a usual Android hotspot one, and not reached by the traceroute), `night` 0 car/1 day/2 night (0: a change of the car's signal is told to the phone once it has lasted 10 s, so a bridge or a short tunnel does not switch the theme), `microphone` 0/1 (0: the phone gets silence; its switch, and that of `wireless`, is on the settings page only while it is off; it does not work with a unit that has none),
 `take_over` 0/1/2 (0: never switch the phone over ourselves, 2: dare it once more after a take-over from the car's own Android Auto went wrong; take the stick out afterwards), `guidance_over_radio` 0/1,
+`keep_radio` 0/1 (1: a phone that connects does not silence the car's radio; also *Car audio: Stays on* on the Advanced screen, see below; not on an IHU 3.0),
 `from_car_start` 0/1/2 (only the [build for the 3.0](#beside-the-cars-own-android-auto): the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off),
-`pictures_ahead` 1-10, `decoder_30` 0/1 (an IHU 3.0; 1: the test decoder `vdp.c`), `protocol` 1-7 (version 1.x; with the live map see above), `map_card` 0/1 (1: the phone draws the next turn into the live map itself), `card_transparency` 0-100 (percent, of our card there; also *Transparency* on the settings page), `map_song` 0/1 (1: the song with its cover below the live map; also *Music* on the settings page. With the next connection the phone keeps its map above it. Until the phone names a song the map has the whole height; a song that is paused stays there. If `live_map_edge_top` and `live_map_edge_bottom` leave no room for it, it is not shown, and the log says so),
-`live_map_dpi` 80-240 (how large the phone draws things on the live map, 140 unless set; smaller is smaller; our card with the turn keeps its size), `map_theme` 0/1/2 (the driver display's map by day and night as the car, always light, always dark; seen to work with a Pixel 10, other phones have not been tried),
-`hide_clock` 0/1, `right_hand_drive` 0/1, `bluetooth_address`, `keep_pictures` 0/1, `full_screen` 0/1, `small_layout` 0/1 (0: the phone is not asked to fit into the small view)
+`pictures_ahead` 1-10, `decoder_30` 0/1 (an IHU 3.0; 1: the test decoder `vdp.c`), `protocol` 1-7 (version 1.x; with the live map see above), `map_card` 0/1 (1, as it comes: the phone draws the next turn into the live map itself; 0: our card, as before; not on the settings page any more, and set to 1 once by this version), `hud_band` 0/1/2/3 and `hud_seconds` 0-120 (see [the head-up display](#the-head-up-display)), `usb_quick` 0/1 (0: the waits on the cable of before 3.8.12, see [how the phone is found on the cable](#how-the-phone-is-found-on-the-cable); not on the settings page), `live_map_fps` 0-60 (how many pictures a second the phone may send for the live map, evenly: 20 unless set; 0: as many as it can), `card_transparency` 0-100 (percent, of our card there; also *Transparency* on the settings page), `song_alone` 0/1 (1: with `map_song`, the song without the map), `map_song` 0/1 (1: the song with its cover below the live map; also *Music* on the settings page. With the next connection the phone keeps its map above it. Until the phone names a song the map has the whole height; a song that is paused stays there. If `live_map_edge_top` and `live_map_edge_bottom` leave no room for it, it is not shown, and the log says so),
+`live_map_dpi` 80-240 (how large the phone draws things on the live map, 140 unless set; smaller is smaller, with more road on the map; also *Map zoom* on the settings page, where 140 is 100%; our card with the turn keeps its size), `live_map_touch` 0/1 (1: a test. The phone is told that the driver display takes fingers, and *Map zoom* has the buttons − and + that send it a pinch at once; whether a phone's map answers is not known), `map_theme` 0/1/2 (the driver display's map by day and night as the car, always light, always dark; seen to work with a Pixel 10, other phones have not been tried),
+`hide_clock` 0/1, `right_hand_drive` 0/1, `bluetooth_address` (the car's, told to the phone for calls in place of what the car says; `off`: none is told), `keep_pictures` 0/1, `full_screen` 0/1, `small_layout` 0/1 (0: the phone is not asked to fit into the small view)
+
+With `keep_radio = 1` (*Car audio: Stays on*) a phone that wants to play gets the car's sound only if somebody has just asked for it in the car: within the last 10 seconds a finger touched the phone's picture, a play, next or previous button was pressed,
+the voice button was held, or the phone listened to the microphone. Or if play was pressed on the phone itself, which the app concludes from this: the phone has said that its music stands still, for 3 seconds at least, the connection is up for 20 seconds,
+and the car did not take the sound within the last 5 (the log: `play was pressed on it`). Otherwise it is refused, and what plays in the car goes on. While the sound is the phone's, the next song comes as ever; the same holds after a telephone call, if the car gives the sound back.
+The unit also gives its sound to a media app that it opens, and the radio is silent before there is a phone. The app (`src/radio.c`) reads which source the car plays, and when the sound comes to it because it was opened - within 20 seconds after its start, or 5 after it came back to the screen - it asks the unit's audio manager for the source that played before (the log: `what played before goes on`). At most three times a minute.
+When somebody asks for the phone's music after the radio was chosen, the app asks for its own source in the same way: no function for apps does that. The method is SensusCarPlay's, where it works in cars; here it has not been tried in one. It is used only if the car's program that knows the source is the very one that was looked at; else the app changes no source (the log: `it is left alone`).
+With the setting on there is a button for whose sound plays, so that the car's own page for the radio or a USB stick, which takes this app's place on the screen, need not be opened: the third round one on the small view, and *Sound: Car audio, Phone* on the app's page in full screen. The car's is the source that played last.
+A trial (`src/station.c`): while the car's own radio plays, the shared memories over which the unit's programs call each other and tell its menu what is new are read along, to find how the station is named and which call takes the radio to the next one. The log (`[station]`) has the list of the programs, who is asked which function, and for the radio's own program also the values and the texts, as these are stations. Of all other programs a text is told only by its looks, with letters as x and digits as 0. Nothing is written there and nobody is asked for anything.
+Later on, sound that comes unasked is taken for the user's choice of this app as the source, and the phone plays. With *Voice channel: Car's own* spoken directions are allowed while the radio plays, on the car's own source for them. An IHU 3.0 has none of this. `radio.last` in the data folder keeps the source that played last.
+Its limits: play pressed on the phone right after the connection, or right after the radio was chosen, is refused; press it again, or in the car. An app on the phone that starts to play by itself later on gets the sound. A phone that does not tell whether it plays has to be started in the car. The app cannot know whether the radio plays, so without a radio the phone's music does not go on by itself either. And any touch of the phone's picture counts, whatever it was for,
+so a phone that starts its music by itself within 10 seconds of one gets the sound. 0: the phone gets it whenever it asks.
 
 ## Logs
-`\HDD3\homebrew\logs\AAProdigy\view.log`, the folder all homebrew apps share. Nothing is written to a USB stick. The service writes a few lines per drive to
-`view-service.log` in the app's own folder. No names, numbers, titles, streets or addresses are in them.
+`\HDD3\homebrew\logs\AAProdigy\view.log`, the folder all homebrew apps share. In this trial build the logs are also copied to a USB stick that is in the car, into its folder `AAProdigy`. The service writes a few lines per drive to
+`view-service.log` in the app's own folder. No names, numbers, titles, streets, addresses or positions are in them; the pictures that this trial build keeps at roundabouts do show a street.
 
 For a connection that breaks off: `[link]` tells every five seconds how the cable is doing, and every second how a phone that has gone quiet looks to the car's driver; `[box]` lists the last 96
-transfers before the end (time, size and first bytes, which are encrypted); `[aa] at the end` says when each kind of message was last seen; `[car] processors busy` how busy the unit is.
+transfers before the end (time, size and first bytes, which are encrypted); `[aa] at the end` says when each kind of message was last seen; `[car] processors busy` how busy the unit is, and `[busy]`, every half minute, how much of that is ours: each of our threads in hundredths of one processor, of which the unit has four.
 
 ## Names
 Up to 0.1.3 this app was called AAProdigy, and its files and folders still are. OpenAuto Prodigy itself is made for a Raspberry Pi with Qt 6; the unit has
 Windows CE 7 and Qt 5.1, so its protocol and pages are written anew here.
 
 ## Building and testing
-`python build.py car <XX>` makes `build/car/*.vbf`, `python build.py car <XX> 3.0` the 3.0 build in `build/car-3.0`. `python tests/run.py` runs every test (`tests/vdp_same.py` only with a ROM image of your own, see there; needs `pip install "unicorn>=2" pillow PySide6-Essentials ziglang`, and OpenSSL).
+`python build.py car <XX>` makes `build/car/*.vbf`, `python build.py car <XX> 3.0` the 3.0 build in `build/car-3.0`, `python build.py car <XX> wireless` the one for [phones without a cable](WIRELESS.md) in `build/car-wireless`. `python tests/run.py` runs every test (`tests/vdp_same.py` only with a ROM image of your own, see there; needs `pip install "unicorn>=2" pillow PySide6-Essentials ziglang`, and OpenSSL).
 
 `core/` is the protocol and has nothing of the unit in it; `src/usb.c` and `src/net.c` are the two links, `video.c`, `graph30.c` (the 3.0's picture), `vdp.c` and `screen.c` the picture, `cluster.c` the map on the driver display, `sound.c` and `mic.c`
-the sound, `car.c` driving and night, `wheel.c` the voice button, `shell.cpp` the window. `service/service.c` is the second program of the 3.0 build, there from the start of the car.
+the sound, `car.c` driving and night, `wheel.c` the voice button, `shell.cpp` the window. `service/service.c` is the second program of the 3.0 build, there from the start of the car; with `service/wireless.c` it is that of the wireless build, and `core/join.c` is what is said over Bluetooth.

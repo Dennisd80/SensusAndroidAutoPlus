@@ -9,7 +9,7 @@
 #include "round.h"
 #include "words.h"
 
-enum { BACK = 0x1A2444, INK = 0xFFFFFF, SOFT = 0xB8C0D0, DARK = 0x06080E, EDGE = 18, ROUND = 16 };
+enum { BACK = 0x1A2444, INK = 0xFFFFFF, SOFT = 0xB8C0D0, DARK = 0x06080E, PAPER = 0xF1F3F6, PRINT = 0x14181E, FAINT = 0x4A515C, EDGE = 18, ROUND = 16 };
 static u32 turn_dot[STRIP_H][STRIP_W], song_dot[SONG_H][STRIP_W];      /* colour, and in the top byte how much of it covers the map */
 static u32 (*dot)[STRIP_W] = turn_dot;                 /* the one that is written on */
 static int high = STRIP_H, there, plays, turn_waits, song_waits;      /* waits: the unit has yet to draw a line of it */
@@ -184,35 +184,44 @@ int strip_set(int sign, const u8 *picture, int angle, const char *distance, cons
   return 1;
 }
 
+static u32 look;                                       /* counts how often what strip_solid speaks of has changed */
+static int light;
+void strip_light(int on) { if (light != on) song_waits = 1; light = on; }      /* written anew in the other colours */
+
 int strip_song(const char *title, const char *artist, const u32 *art, u32 number)
 {
   static char t[170], a[170];
   static u32 was;
   if (!art) number = 0;
   if (!song_waits && number == was && str_eq(t, title) && str_eq(a, artist)) return plays;
-  was = number;
+  was = number; look++;
   fmt(t, sizeof t, "%s", title); fmt(a, sizeof a, "%s", artist);
   plays = t[0] || a[0];
   song_waits = 0;
   if (!plays) return 0;
   dot = song_dot; high = SONG_H;
-  for (int j = 0; j < SONG_H; j++) for (int i = 0; i < STRIP_W; i++) dot[j][i] = 0xFF000000u | DARK;
-  int x = 0, y = (SONG_H - SMALL_H - (t[0] && a[0] ? 38 : 0)) / 2;
+  for (int j = 0; j < SONG_H; j++) for (int i = 0; i < STRIP_W; i++) dot[j][i] = 0xFF000000u | (light ? PAPER : DARK);
+  int x = SONG_IN, y = (SONG_H - SMALL_H - (t[0] && a[0] ? 38 : 0)) / 2;
   if (number) {
-    for (int j = 0; j < SONG_ART; j++) for (int i = 0; i < SONG_ART; i++) dot[(SONG_H - SONG_ART) / 2 + j][i] = 0xFF000000u | (art[j * SONG_ART + i] & 0xFFFFFF);
-    x = SONG_ART + 14;
+    for (int j = 0; j < SONG_ART; j++) for (int i = 0; i < SONG_ART; i++) dot[(SONG_H - SONG_ART) / 2 + j][SONG_IN + i] = 0xFF000000u | (art[j * SONG_ART + i] & 0xFFFFFF);
+    x += SONG_ART + 14;
   }
-  if (t[0]) { song_waits |= write_line(2, &road_font, t, x, y, STRIP_W - 2, INK, 0); y += 38; }
-  if (a[0]) song_waits |= write_line(3, &road_font, a, x, y, STRIP_W - 2, SOFT, 0);
+  if (t[0]) { song_waits |= write_line(2, &road_font, t, x, y, STRIP_W - SONG_IN, light ? PRINT : INK, 0); y += 38; }
+  if (a[0]) song_waits |= write_line(3, &road_font, a, x, y, STRIP_W - SONG_IN, light ? FAINT : SOFT, 0);
   return 1;
 }
 
+static int alone;
+void strip_alone(int on) { if (alone != on) look++; alone = on; }
+int strip_solid(int y) { return alone || (plays && y >= SONG_Y); }
+u32 strip_look(void) { return look + 1; }                /* never 0 */
+
 void strip_row(int y, u32 *line, int from, int to)
 {
-  int below = plays && y >= SONG_Y;                    /* there the map ends */
-  if (below) for (int x = from; x < to; x++) line[x] = 0xFF000000u | DARK;
-  if (below ? y >= SONG_Y + SONG_H : !there || y < STRIP_Y || y >= STRIP_Y + STRIP_H) return;
-  const u32 *s = below ? song_dot[y - SONG_Y] : turn_dot[y - STRIP_Y];
+  int at = alone ? ALONE_Y : SONG_Y, below = strip_solid(y);      /* there the map ends */
+  if (below) for (int x = from; x < to; x++) line[x] = 0xFF000000u | (light ? PAPER : DARK);
+  if (below ? !plays || y < at || y >= at + SONG_H : !there || y < STRIP_Y || y >= STRIP_Y + STRIP_H) return;
+  const u32 *s = below ? song_dot[y - at] : turn_dot[y - STRIP_Y];
   for (int i = 0, x = STRIP_X; i < STRIP_W; i++, x++) {
     u32 a = s[i] >> 24;
     if (a && x >= from && x < to) line[x] = 0xFF000000u | mix(line[x] & 0xFFFFFF, s[i] & 0xFFFFFF, a + (a >> 7));

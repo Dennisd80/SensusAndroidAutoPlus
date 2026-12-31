@@ -31,7 +31,7 @@ Card {
     MouseArea {
         id: area
         anchors { fill: track; leftMargin: -22; rightMargin: -22 }
-        function follow(x) { var v = me.lo + (x - 22) * (me.hi - me.lo) / track.width; me.drag = Math.max(me.lo, Math.min(me.hi, Math.round(v / me.by) * me.by)); }
+        function follow(x) { var v = me.lo + (x - 22) * (me.hi - me.lo) / Math.max(1, track.width); me.drag = Math.max(me.lo, Math.min(me.hi, Math.round(v / me.by) * me.by)); }
         onPressed: follow(mouse.x)
         onPositionChanged: follow(mouse.x)
         onReleased: { if (me.drag !== me.now) me.picked(me.drag); }

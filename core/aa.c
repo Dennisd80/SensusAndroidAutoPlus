@@ -8,8 +8,8 @@
 #include "tls.h"
 
 enum { F_FIRST = 1, F_LAST = 2, F_CONTROL = 4, F_CRYPT = 8 };
-enum { CH_CONTROL, CH_VIDEO, CH_INPUT, CH_SENSOR, CH_MEDIA, CH_GUIDANCE, CH_SPEECH, CH_MIC, CH_BLUETOOTH, CH_NAVIGATION, CH_PLAYBACK, CH_MAP, CH_MAP_INPUT, CHANNELS };
-static const char *const channel_name[CHANNELS] = { "control", "video", "input", "sensors", "media sound", "guidance sound", "speech sound", "microphone", "bluetooth", "navigation", "playback", "map", "map input" };
+enum { CH_CONTROL, CH_VIDEO, CH_INPUT, CH_SENSOR, CH_MEDIA, CH_GUIDANCE, CH_SPEECH, CH_MIC, CH_BLUETOOTH, CH_NAVIGATION, CH_PLAYBACK, CH_MAP, CH_MAP_INPUT, CH_NONE, CH_WIFI, CHANNELS };
+static const char *const channel_name[CHANNELS] = { "control", "video", "input", "sensors", "media sound", "guidance sound", "speech sound", "microphone", "bluetooth", "navigation", "playback", "map", "map input", "?", "hotspot" };
 static int streams(int ch) { return ch == CH_VIDEO || ch == CH_MAP || (ch >= CH_MEDIA && ch <= CH_MIC); }
 
 /* channel 0, and any channel when the frame says "control" */
@@ -19,7 +19,8 @@ enum { M_VERSION = 1, M_VERSION_ANSWER, M_TLS, M_AUTH, M_DISCOVER, M_SERVICES, M
 enum { S_DATA = 0, S_CONFIG_DATA = 1, S_SETUP = 0x8000, S_START, S_STOP, S_CONFIG, S_ACK, S_MIC_ASK, S_MIC_ANSWER, S_VIDEO_ASK, S_VIDEO_FOCUS, S_LAYOUT, S_LAYOUT_PHONE, S_THEME = 0x8011, S_THEME_ANSWER };
 enum { I_REPORT = 0x8001, I_BIND, I_BOUND };
 enum { X_ASK = 0x8001, X_ANSWER, X_BATCH };            /* sensors */
-enum { SENSOR_NIGHT = 10, SENSOR_DRIVING = 13 };
+enum { W_ASK = 0x8001, W_HOTSPOT };                    /* the hotspot */
+enum { SENSOR_LOCATION = 1, SENSOR_NIGHT = 10, SENSOR_DRIVING = 13 };
 enum { PLAIN = 1, AAC_ADTS = 4 };                      /* codings of sound */
 
 static const char *message_name(int ch, int control, int id)
@@ -31,6 +32,7 @@ static const char *message_name(int ch, int control, int id)
   if (ch == CH_CONTROL || control) return id < (int)(sizeof c / sizeof *c) ? c[id] : id == 0xFF ? "UNEXPECTED MESSAGE" : id == 0xFFFF ? "FRAMING ERROR" : "?";
   if (streams(ch)) return id == 0 ? "data" : id == 1 ? "codec settings" : id >= 0x8000 && id < 0x800B ? m[id - 0x8000] : id == S_THEME ? "theme" : id == S_THEME_ANSWER ? "theme answer" : "?";
   if (ch == CH_INPUT || ch == CH_MAP_INPUT) return id == I_REPORT ? "input" : id == I_BIND ? "keys wanted" : id == I_BOUND ? "keys" : "?";
+  if (ch == CH_WIFI) return id == W_ASK ? "hotspot wanted" : id == W_HOTSPOT ? "hotspot" : "?";
   if (ch == CH_SENSOR) return id == X_ASK ? "sensor wanted" : id == X_ANSWER ? "sensor answer" : id == X_BATCH ? "sensor values" : "?";
   return "";
 }
@@ -45,7 +47,7 @@ struct aa {
   aa_config conf;
   identity id;
   tls tls;
-  int stage, tls_on, plain_done, greeted_again, talking, voice_try;
+  int stage, tls_on, plain_done, greeted_again, talking, voice_try, bluetooth_asked;
   u32 voice_at;
   /* coming in */
   u8 frame[8 + 65536];
@@ -63,13 +65,18 @@ struct aa {
   int below, below_told, layout_trouble, theme_told, theme_trouble;   /* aa_layout */
   u32 video_at, sent_at, theme_at;                     /* when the picture started, when the last layout went, when one with another theme did */
   u32 layout_at;
+  u32 map_at; int map_edges;                           /* since when the driver display's map runs, 0: it does not; aa_map_edges: 1 told, 2 the phone has answered */
   char lanes[64];                                      /* as last told */
+  char arrival[64];                                    /* the same: when one is there, and how far that is */
+  u32 step; int step_new;                              /* the turn that was told last, and whether nothing is known yet of how far it is */
   int exit;                                            /* the same: of the roundabout ahead, 0: none */
   int exit_angle;                                      /* and the angle that came with it */
+  char exit_road[160];                                 /* and the street */
   u32 pictures;                                        /* of turns, so far: the first are told to the log */
   u32 input_ms; u64 input_now, input_us;               /* the time of touches and keys, see input_time */
   int video_focus, video_started, mic_open, mic_unacked, mic_window, mic_acked;
   int driving, night, want_driving, want_night;
+  int location, want_location, placed, lat, lon;       /* offered; asked for; whether a position has come, and the last one */
   int focus_wanted; u32 focus_at;
   /* time */
   u32 started, heard, pinged, stage_at, summed, mic_at;
@@ -176,7 +183,8 @@ static void post(aa *s, int ch, int flags, int id, const u8 *p, int n)
   s->last = m;
   s->n.queued++;
   note(s, 1, ch, (flags & F_CONTROL) != 0, id);
-  int often = id == I_REPORT || id == S_ACK || id == M_PING || id == M_PONG || (ch == CH_MIC && id == S_DATA);
+  int often = id == I_REPORT || id == S_ACK || id == M_PING || id == M_PONG || (ch == CH_MIC && id == S_DATA)
+           || (ch == CH_SENSOR && id == X_BATCH && n > 0 && p[0] == (SENSOR_LOCATION << 3 | 2));      /* where the car is stays out of the log */
   if (!often) {
     char t[700];
     if (ch == CH_CONTROL && (id == M_TLS || id == M_VERSION)) say(s, AA_DETAIL, "[aa] > %s, %d bytes", message_name(ch, 1, id), n);
@@ -186,6 +194,7 @@ static void post(aa *s, int ch, int flags, int id, const u8 *p, int n)
 }
 static void send_pb(aa *s, int ch, int id, const pbw *w) { post(s, ch, F_CRYPT, id, w->b, w->n); }
 static void send_tls(void *ctx, const u8 *p, u32 n) { post(ctx, CH_CONTROL, 0, M_TLS, p, (int)n); }
+static void discard(void *ctx, const u8 *p, u32 n);
 static void send_int(aa *s, int ch, int flags, int id, int field, int v)
 {
   u8 b[16]; pbw w;
@@ -249,8 +258,11 @@ int aa_map_coded(int w, int h, int *coded_w, int *coded_h)
   return 0;
 }
 
+static int map_wide(const aa_config *c) { return c->map_pic_w ? c->map_pic_w : c->map_w; }      /* what is used of the map's picture */
+static int map_high(const aa_config *c) { return c->map_pic_w ? c->map_pic_h : AA_MAP_H; }
+
 /* What of a picture is not to be used, in the newer way. A phone that finds this no longer looks at the two margins beside it, so they are in it again. */
-static void more_of_it(pbw *v, int margin_w, int margin_h, int edge_x, int edge_top, int edge_y, int ours, int theme)     /* ours: what the phone leaves out as we show it. 1 the clock, 5 the next turn */
+static void more_of_it(pbw *v, int field, int margin_w, int margin_h, int edge_x, int edge_top, int edge_y, int ours, int theme)     /* ours: what the phone leaves out as we show it. 1 the clock, 5 the next turn */
 {
   u8 a[80], b[24]; pbw all, side;
   pb_init(&all, a, sizeof a);
@@ -262,11 +274,29 @@ static void more_of_it(pbw *v, int margin_w, int margin_h, int edge_x, int edge_
   }
   if (theme >= 0) pb_int(&all, 4, theme);              /* 0 as the night sensor says, 1 light, 2 dark; -1: not named at all */
   if (ours) pb_int(&all, 5, ours);
-  pb_sub(v, 11, &all);
+  pb_sub(v, field, &all);
+}
+static void more_of_map(const aa_config *c, pbw *v, int field)      /* the same for the driver display's map: at the connection, and when its edges change */
+{
+  int cw = AA_MAP_W, ch = AA_MAP_H;
+  if (c->map_pic_w) aa_map_coded(c->map_pic_w, c->map_pic_h, &cw, &ch);
+  more_of_it(v, field, cw - map_wide(c), c->map_pic_w ? ch - c->map_pic_h : 0, c->map_edge_x, c->map_edge_top, c->map_edge_y, 5, c->map_theme ? c->map_theme : -1);      /* the turns are shown by us: the phone need not draw them on it */
 }
 
 static int theme(aa *s) { return (s->conf.ui_theme == 1 || s->conf.ui_theme == 2) && s->conf.protocol >= 43 ? s->night ? 2 : 1 : 0; }
 static int themed(aa *s) { return s->conf.ui_theme && s->conf.protocol >= 43; }      /* a theme is named to the phone at all; with ui_theme 3 it is 0, "automatic" */      /* what the phone is to draw its own bars and menus in; the map goes by the night sensor */
+static int hands_over(const aa_config *c) { return c->bluetooth[0] && c->wifi_address[0] && c->wifi_name[0] && c->wifi_key[0]; }
+static void send_hotspot(aa *s)                        /* asked for or not: a phone may only keep what it is given */
+{
+  const aa_config *c = &s->conf;
+  u8 b[160]; pbw w;
+  pb_init(&w, b, sizeof b);
+  pb_str(&w, 1, c->wifi_key); pb_int(&w, 2, 5); pb_str(&w, 3, c->wifi_name);     /* 5: WPA2, personal. Over Bluetooth the same is 8, see join.c */
+  if (c->wifi_channel) pb_int(&w, 4, c->wifi_channel);
+  pb_int(&w, 5, 1);                                    /* on only while a phone needs it */
+  send_pb(s, CH_WIFI, W_HOTSPOT, &w);
+  memset(b, 0, sizeof b);
+}
 static void send_services(aa *s)
 {
   static u8 all_b[2048];
@@ -285,7 +315,7 @@ static void send_services(aa *s)
   pb_int(&v, 9, c->dpi);
   pb_int(&v, 10, 3);                                   /* H.264, for phones that look here */
   s->theme_told = theme(s);
-  if (c->protocol >= 43 && (c->hide_clock || c->ui_theme)) more_of_it(&v, c->margin_w, c->margin_h, 0, 0, 0, c->hide_clock ? 1 : 0, themed(s) ? s->theme_told : -1);      /* its bars light or dark: seen in a car, a phone told day drew its map light and its bars dark */
+  if (c->protocol >= 43 && (c->hide_clock || c->ui_theme)) more_of_it(&v, 11, c->margin_w, c->margin_h, 0, 0, 0, c->hide_clock ? 1 : 0, themed(s) ? s->theme_told : -1);      /* its bars light or dark: seen in a car, a phone told day drew its map light and its bars dark */
       /* from 4.3 on the clock is left out for this, and no longer for field 13 below */
   pb_init(&w, b, sizeof b);
   pb_int(&w, 1, 3);                                    /* H.264 */
@@ -304,7 +334,7 @@ static void send_services(aa *s)
     pb_int(&v, 5, c->map_dpi);
     if (c->map_beside) { pb_int(&v, 7, 800); pb_int(&v, 9, c->map_dpi); } else pb_int(&v, 8, 10000);
     pb_int(&v, 10, 3);
-    more_of_it(&v, beside, above, c->map_edge_x, c->map_edge_top, c->map_edge_y, 5, c->map_theme ? c->map_theme : -1);      /* the turns are shown by us: the phone need not draw them on it */
+    more_of_map(c, &v, 11);
     pb_init(&w, b, sizeof b);
     pb_int(&w, 1, 3);
     pb_sub(&w, 4, &v);
@@ -312,6 +342,7 @@ static void send_services(aa *s)
     pb_int(&w, 6, 1); pb_int(&w, 7, 1);                /* screen 1; a cluster */
     add_service(&all, CH_MAP, 3, &w);
     pb_init(&w, b, sizeof b);
+    if (c->map_touch) { pb_init(&v, b2, sizeof b2); pb_int(&v, 1, map_wide(c)); pb_int(&v, 2, map_high(c)); pb_int(&v, 3, 1); pb_sub(&w, 2, &v); }
     pb_int(&w, 5, 1);
     add_service(&all, CH_MAP_INPUT, 4, &w);
   }
@@ -327,8 +358,8 @@ static void send_services(aa *s)
 
   /* sensors */
   pb_init(&w, b, sizeof b);
-  static const int sensors[] = { SENSOR_DRIVING, SENSOR_NIGHT };
-  for (int i = 0; i < 2; i++) { pb_init(&v, b2, sizeof b2); pb_int(&v, 1, sensors[i]); pb_sub(&w, 1, &v); }
+  static const int sensors[] = { SENSOR_DRIVING, SENSOR_NIGHT, SENSOR_LOCATION };
+  for (int i = 0; i < (c->location ? 3 : 2); i++) { pb_init(&v, b2, sizeof b2); pb_int(&v, 1, sensors[i]); pb_sub(&w, 1, &v); }
   add_service(&all, CH_SENSOR, 2, &w);
 
   /* the three sounds. A service names one coding only */
@@ -354,6 +385,7 @@ static void send_services(aa *s)
     pb_packed(&w, 2, ways, 2);
     add_service(&all, CH_BLUETOOTH, 6, &w);
   }
+  if (hands_over(c)) { pb_init(&w, b, sizeof b); pb_str(&w, 1, c->wifi_address); add_service(&all, CH_WIFI, 14, &w); }
   pb_init(&w, b, sizeof b);
   pb_int(&w, 1, 1000);
   if (c->turn_pictures) {                              /* turns with the navigation app's own picture: 256x256, as other head units ask for it */
@@ -389,6 +421,17 @@ void aa_driving(aa *s, int bits) { if (s->driving == bits) return; s->driving = 
 static void send_layout(aa *s);
 void aa_night(aa *s, int night) { if (s->night == night) return; s->night = night; if (s->want_night) send_sensor(s, SENSOR_NIGHT, night); }      /* the theme follows from aa_tick, see send_layout */
 
+/* latitude and longitude only: how exact it is, the height, the speed and the direction may be left out, and what the car says of them is not known yet */
+static void send_location(aa *s)
+{
+  u8 b[40], b2[32]; pbw w, v;
+  if (!s->ch[CH_SENSOR].open || !s->want_location || !s->placed) return;
+  pb_init(&v, b2, sizeof b2); pb_int(&v, 2, s->lat); pb_int(&v, 3, s->lon);
+  pb_init(&w, b, sizeof b); pb_sub(&w, SENSOR_LOCATION, &v);
+  send_pb(s, CH_SENSOR, X_BATCH, &w);
+}
+void aa_location(aa *s, int lat_e7, int lon_e7) { s->placed = 1; s->lat = lat_e7; s->lon = lon_e7; send_location(s); }
+
 /* ---- messages ---- */
 static void on_control(aa *s, int ch, int id, const u8 *p, u32 n)
 {
@@ -405,12 +448,12 @@ static void on_control(aa *s, int ch, int id, const u8 *p, u32 n)
     if (!s->id.key_type) say(s, AA_ERROR, "[aa] we have no certificate to show");
     set_stage(s, AA_TLS, 0);
     tls_start(&s->tls, &s->id, s->conf.seed, tls_log, s);
-    if (tls_push(&s->tls, 0, 0, send_tls, send_tls) < 0) set_stage(s, AA_FAILED, tls_error(&s->tls, t, sizeof t));
+    if (tls_push(&s->tls, 0, 0, send_tls, discard) < 0) set_stage(s, AA_FAILED, tls_error(&s->tls, t, sizeof t));
     return;
   }
   case M_TLS:
     if (s->stage != AA_TLS) { say(s, AA_ERROR, "[aa] TLS data at the wrong time"); return; }
-    if (tls_push(&s->tls, p, n, send_tls, send_tls) < 0) { set_stage(s, AA_FAILED, tls_error(&s->tls, t, sizeof t)); return; }
+    if (tls_push(&s->tls, p, n, send_tls, discard) < 0)      /* what a phone sends encrypted right behind its handshake is not sent back to it in the open */ { set_stage(s, AA_FAILED, tls_error(&s->tls, t, sizeof t)); return; }
     if (!tls_ready(&s->tls)) return;
     say(s, AA_INFO, "[tls] encrypted: %s; our certificate was %s", tls_cipher(&s->tls, t, sizeof t), s->tls.asked ? "asked for" : "NOT asked for");
     pb_int(&w, 1, 0);
@@ -428,6 +471,7 @@ static void on_control(aa *s, int ch, int id, const u8 *p, u32 n)
     t[0] = 0;
     while (pb_next(&r)) if ((r.field == 4 || r.field == 5) && r.type == 2) {
       int l = (int)strlen(t), k = 0;
+      if (l >= 120) break;                             /* a phone with hundreds of such fields: each one more put a space further on, past the end of t */
       if (l) t[l++] = ' ';
       for (; k < (int)r.len && l < 120; k++) t[l++] = (char)r.data[k];
       t[l] = 0;
@@ -443,6 +487,7 @@ static void on_control(aa *s, int ch, int id, const u8 *p, u32 n)
     if (service != ch) say(s, AA_ERROR, "[aa] channel %d opened for service %d", ch, service);
     if (known) { s->ch[ch].open = 1; say(s, AA_INFO, "[aa] channel open: %s", channel_name[ch]); }
     if (known) send_int(s, ch, F_CONTROL | F_CRYPT, M_OPENED, 1, 0);
+    if (ch == CH_WIFI && hands_over(&s->conf)) { say(s, AA_INFO, "[aa] the phone takes the car's hotspot, for the next time without a cable"); send_hotspot(s); }
     return;
   }
   case M_CLOSE: if (ch > 0 && ch < CHANNELS) { s->ch[ch].open = 0; say(s, AA_INFO, "[aa] channel closed: %s", channel_name[ch]); } return;
@@ -532,6 +577,23 @@ static void map_focus(aa *s)
 }
 void aa_map(aa *s, int on) { s->map_on = on; if (live(s)) map_focus(s); }
 void aa_map_again(aa *s) { if (!live(s) || !s->map_on) return; s->map_on = 0; map_focus(s); s->map_on = 1; map_focus(s); }
+/* Other edges for a map that runs: the song below it comes or goes. The same message as for the big picture, on the map's channel. mib2q-carplay (kamgurgul) sends it in a
+ * car when the driver display changes its view, and found that all else in it has to be as it was at the connection: another theme, and the phone breaks off two seconds
+ * later. The phone answers with what it uses now, as it does for the big picture. */
+int aa_map_edges(aa *s, int x, int top, int y)         /* 1: told, 0: not now */
+{
+  u8 b[100]; pbw w;
+  u32 now = s->host.ms(s->host.ctx);
+  if (!live(s) || !s->map_at || now - s->map_at < 3000) return 0;
+  s->conf.map_edge_x = x; s->conf.map_edge_top = top; s->conf.map_edge_y = y;
+  pb_init(&w, b, sizeof b);
+  more_of_map(&s->conf, &w, 1);
+  s->map_edges = 1;
+  send_pb(s, CH_MAP, S_LAYOUT, &w);
+  say(s, AA_INFO, "[aa] other edges for the map: %d at each side, %d above, %d below", x, top, y);
+  return 1;
+}
+int aa_map_edges_taken(const aa *s) { return s->map_edges == 2; }
 void aa_map_done(aa *s, int frames) { if (live(s) && s->ch[CH_MAP].open && frames > 0) ack(s, CH_MAP, frames); }
 
 static u32 time_ms(const u8 *p)                        /* microseconds, 8 bytes -> ms, without a 64-bit division */
@@ -558,7 +620,7 @@ static void on_stream(aa *s, int ch, int id, const u8 *p, u32 n)
       if (id == S_DATA && !s->n.video_frames++) map_focus(s);
       s->n.video_bytes += n;
       s->host.video(s->host.ctx, p, n, ts, id == S_CONFIG_DATA);
-    } else if (ch == CH_MAP) s->host.map(s->host.ctx, p, n, id == S_CONFIG_DATA);
+    } else if (ch == CH_MAP) s->host.map(s->host.ctx, p, n, ts, id == S_CONFIG_DATA);
     else if (stream >= 0 && stream < AA_STREAMS) {
       s->n.audio_bytes[stream] += n;
       if (ch == CH_MEDIA && s->n.music_kind == AAC_ADTS) { if (id == S_DATA) s->host.aac(s->host.ctx, p, n); }      /* its settings are in every frame's header */
@@ -582,13 +644,13 @@ static void on_stream(aa *s, int ch, int id, const u8 *p, u32 n)
     s->session[ch] = (int)pb_get(p, n, 1, 0);
     say(s, AA_INFO, "[aa] %s: start, session %d, setting %d", channel_name[ch], s->session[ch], (int)pb_get(p, n, 2, 0));
     if (ch == CH_VIDEO) { s->video_started = 1; s->video_at = s->host.ms(s->host.ctx); event(s, AA_EV_VIDEO, 1, 0, 0); send_layout(s); }
-    else if (ch == CH_MAP) event(s, AA_EV_MAP, 1, 0, 0);
+    else if (ch == CH_MAP) { s->map_at = s->host.ms(s->host.ctx) | 1; event(s, AA_EV_MAP, 1, 0, 0); }
     else if (stream >= 0 && stream < AA_STREAMS) event(s, AA_EV_AUDIO, stream, 1, 0);
     return;
   case S_STOP:
     say(s, AA_INFO, "[aa] %s: stop", channel_name[ch]);
     if (ch == CH_VIDEO) { s->video_started = 0; event(s, AA_EV_VIDEO, 0, 0, 0); }
-    else if (ch == CH_MAP) event(s, AA_EV_MAP, 0, 0, 0);
+    else if (ch == CH_MAP) { s->map_at = 0; event(s, AA_EV_MAP, 0, 0, 0); }
     else if (stream >= 0 && stream < AA_STREAMS) event(s, AA_EV_AUDIO, stream, 0, 0);
     return;
   case S_ACK: if (ch == CH_MIC) { s->mic_acked = 1; int k = (int)pb_get(p, n, 2, 1); s->mic_unacked = s->mic_unacked > k ? s->mic_unacked - k : 0; } return;
@@ -612,6 +674,7 @@ static void on_stream(aa *s, int ch, int id, const u8 *p, u32 n)
     send_video_focus(s, 0);
     return;
   }
+  case S_LAYOUT_PHONE: if (ch == CH_MAP && s->map_edges == 1) s->map_edges = 2; return;
   case S_THEME: if (ch == CH_VIDEO || ch == CH_MAP) send_int(s, ch, F_CRYPT, S_THEME_ANSWER, 1, 1); return;     /* its colours: taken note of */
   }
 }
@@ -627,19 +690,35 @@ static void on_sensor(aa *s, int id, const u8 *p, u32 n)
   if (id != X_ASK) return;
   int type = (int)pb_get(p, n, 1, 0);
   say(s, AA_INFO, "[aa] sensor %d wanted", type);
-  send_int(s, CH_SENSOR, F_CRYPT, X_ANSWER, 1, type == SENSOR_DRIVING || type == SENSOR_NIGHT ? 0 : -1);
+  send_int(s, CH_SENSOR, F_CRYPT, X_ANSWER, 1, type == SENSOR_DRIVING || type == SENSOR_NIGHT || (type == SENSOR_LOCATION && s->location) ? 0 : -1);
   if (type == SENSOR_DRIVING) { s->want_driving = 1; send_sensor(s, type, s->driving); }
   if (type == SENSOR_NIGHT) { s->want_night = 1; send_sensor(s, type, s->night); }
+  if (type == SENSOR_LOCATION && s->location) { s->want_location = 1; send_location(s); }
 }
 
+static void bluetooth_answer(aa *s)
+{
+  u8 b[24]; pbw w;
+  pb_init(&w, b, sizeof b);
+  pb_int(&w, 1, s->conf.bluetooth_waits ? -10 : 0);    /* -10: later, the phone waits for another answer */
+  pb_int(&w, 2, !s->conf.bluetooth_waits);             /* already paired: the car's own Bluetooth sees to that. The phone then connects, and looks after it */
+  send_pb(s, CH_BLUETOOTH, 0x8002, &w);
+}
 static void on_bluetooth(aa *s, int id, const u8 *p, u32 n)
 {
-  u8 b[16]; pbw w;
-  (void)p; (void)n;
+  (void)p; (void)n;                                    /* its own address, and how it would pair */
   if (id != 0x8001) return;
-  pb_init(&w, b, sizeof b);
-  pb_int(&w, 1, 0); pb_int(&w, 2, 1);                  /* already paired: the car's own Bluetooth sees to that */
-  send_pb(s, CH_BLUETOOTH, 0x8002, &w);
+  say(s, AA_INFO, "[aa] the phone asks for the car's Bluetooth, for calls: %s", s->conf.bluetooth_waits ? "it is to wait until the car has one there" : "it may connect");
+  s->bluetooth_asked = 1;
+  bluetooth_answer(s);
+}
+void aa_calls(aa *s)
+{
+  if (!s->conf.bluetooth_waits) return;
+  s->conf.bluetooth_waits = 0;
+  if (!live(s) || !s->bluetooth_asked) return;
+  say(s, AA_INFO, "[aa] the car has a phone in its Bluetooth: this one may connect, for calls");
+  bluetooth_answer(s);
 }
 
 static void copy_text(char *out, int cap, const pbr *r)
@@ -726,11 +805,13 @@ static void meters(char *d, int cap, int m)            /* negative: just past it
   if (m >= 1000) fmt(d, cap, "%d.%d km", m / 1000, m % 1000 / 100); else fmt(d, cap, "%d m", m);
 }
 
-static void leave_at(aa *s, int round, int number, int angle)     /* see AA_EV_EXIT */
+static void leave_at(aa *s, int round, int number, int angle, const char *road)     /* see AA_EV_EXIT */
 {
   if (!round || number < 1 || number > 30) number = 0;
   if (!number) angle = 0;
-  if (number == s->exit && (!angle || angle == s->exit_angle)) return;      /* the same exit again without an angle, as inside the ring (kind 43), says nothing new */
+  int same = str_eq(road, s->exit_road);
+  if (!same) fmt(s->exit_road, sizeof s->exit_road, "%s", road);
+  if (number == s->exit && (angle == s->exit_angle || (!angle && same))) return;      /* the same exit again without an angle, as inside the ring (kind 43), says nothing new. With another street it is another roundabout */
   s->exit = number; s->exit_angle = angle;
   if (number) say(s, AA_INFO, "[aa] a roundabout: the phone says exit %d, angle %d%s", number, angle, angle ? "" : " (none: no arrow is drawn from the number, which Waze does not fill with the exit)");      /* 0: the phone gave none, as with most. Seen in a car: 90 and 135 at a first exit */
   event(s, AA_EV_EXIT, number, angle, 0);
@@ -752,41 +833,85 @@ static void turn_picture(aa *s, int id, const u8 *p, u32 n, const u8 *p2, u32 n2
   s->host.turn_picture(s->host.ctx, at, at ? size : 0);
 }
 
+static void far_text(char *d, int cap, const pbr *q)       /* a Distance as the phone shows it: its own text, in its own unit */
+{
+  char t[40] = "";
+  pbr x;
+  int unit = (int)pb_get(q->data, q->len, 3, 0);
+  if (inner(q->data, q->len, 2, &x)) { copy_text(t, sizeof t, &x); fmt(d, cap, "%s%s%s", t, unit_name(unit)[0] ? " " : "", unit_name(unit)); }
+  else meters(d, cap, (int)pb_get(q->data, q->len, 1, 0));
+}
+
+static void bare_text(char *d, int cap, const char *t)      /* letters as x, digits as 0, and what is neither as its number */
+{
+  int o = 0;
+  for (; *t && o < cap - 12; ) {
+    u8 k = (u8)*t++;
+    u32 v = k < 0x80 ? k : k < 0xE0 ? k & 31u : k < 0xF0 ? k & 15u : k & 7u;
+    if (k >= 0x80) while (((u8)*t & 0xC0) == 0x80) v = v << 6 | ((u8)*t++ & 63u);
+    if ((v >= 'A' && v <= 'Z') || (v >= 'a' && v <= 'z') || (v >= 0xC0 && v < 0x250)) d[o++] = 'x';
+    else if (v >= '0' && v <= '9') d[o++] = '0';
+    else if (v >= ' ' && v < 0x7F) d[o++] = (char)v;
+    else o += fmt(d + o, cap - o, "<%x>", v);
+  }
+  d[o] = 0;
+}
+
 static void on_navigation(aa *s, int id, const u8 *p, u32 n)
 {
   char t[160] = "", d[60] = "";
   pbr r, q, x;
-  if (id == 0x8003) { int state = (int)pb_get(p, n, 1, 0); if (state != 1 && state != 3) { s->lanes[0] = 0; s->exit = s->exit_angle = 0; event(s, AA_EV_TURN, 0, 0, ""); } }     /* 1 it guides, 3 it looks for another way */
+  if (id == 0x8003) { int state = (int)pb_get(p, n, 1, 0); if (state != 1 && state != 3) { s->lanes[0] = s->arrival[0] = 0; s->step = 0; s->exit = s->exit_angle = 0; event(s, AA_EV_TURN, 0, 0, ""); } }     /* 1 it guides, 3 it looks for another way */
   else if (id == 0x8004) {
     int side = 0, what = 0, number = 0, angle = 0;
     pb_read(&r, p, n);
     while (pb_next(&r)) if (r.field == 1 && r.type == 2) copy_text(t, sizeof t, &r); else if (r.field == 2) side = (int)r.v; else if (r.field == 3) what = (int)r.v;
       else if (r.field == 5) number = (int)r.v; else if (r.field == 6) angle = (int)r.v;
-    leave_at(s, what >= 11 && what <= 13, number, angle);
+    leave_at(s, what >= 11 && what <= 13, number, angle, t);
     turn_picture(s, id, p, n, 0, 0);
-    event(s, AA_EV_TURN, old_sign(s, what, side), 1, t);
+    event(s, AA_EV_TURN, old_sign(s, what, side), what == 12 ? 3 : 1, t);
   } else if (id == 0x8005) {
     int m = (int)pb_get(p, n, 1, 0), shown = (int)pb_get(p, n, 3, 0), unit = (int)pb_get(p, n, 4, 0);
     if (shown > 0 && unit > 0 && unit < 8) {               /* as the phone shows it, in its own unit, in thousandths */
       if (unit == 3 || unit == 5 || ((unit == 2 || unit == 4) && shown < 10000 && shown % 1000 >= 100)) fmt(d, sizeof d, "%d.%d %s", shown / 1000, shown % 1000 / 100, unit_name(unit));
       else fmt(d, sizeof d, "%d %s", shown / 1000, unit_name(unit));
     } else meters(d, sizeof d, m);
-    event(s, AA_EV_DISTANCE, 0, 0, d);
+    int left = (int)pb_get(p, n, 2, 0);
+    event(s, AA_EV_DISTANCE, m < 0 ? 0 : m, left > 0 ? left : 0, d);
   } else if (id == 0x8006) {                           /* the steps ahead: the first is the next */
     if (!inner(p, n, 1, &r)) return;
     int there = inner(r.data, r.len, 1, &q), what = there ? (int)pb_get(q.data, q.len, 1, 0) : 0;
-    leave_at(s, is_round(what), there ? (int)pb_get(q.data, q.len, 2, 0) : 0, there ? (int)pb_get(q.data, q.len, 3, 0) : 0);
+    pbr y;
+    if (inner(r.data, r.len, 2, &y) && inner(y.data, y.len, 1, &x)) copy_text(t, sizeof t, &x);
+    if (!t[0] && inner(r.data, r.len, 4, &y) && inner(y.data, y.len, 1, &x)) copy_text(t, sizeof t, &x);
+    leave_at(s, is_round(what), there ? (int)pb_get(q.data, q.len, 2, 0) : 0, there ? (int)pb_get(q.data, q.len, 3, 0) : 0, t);
     turn_picture(s, id, r.data, r.len, there ? q.data : 0, there ? q.len : 0);
-    if (inner(r.data, r.len, 2, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
-    if (!t[0] && inner(r.data, r.len, 4, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
-    event(s, AA_EV_TURN, new_sign(s, what), 1, t);
+    u32 step = (u32)what + 1;
+    for (const char *c = t; *c; c++) step = step * 31 + (u8)*c;
+    if (step != s->step) {
+      s->step = step; s->step_new = 1;
+      char cue[160] = "", bare[400];                   /* Waze once had something else there than the street, at a roundabout. What it is, without what it names */
+      if (is_round(what) && inner(r.data, r.len, 4, &q) && inner(q.data, q.len, 1, &x)) copy_text(cue, sizeof cue, &x);
+      if (cue[0] && !str_eq(cue, t)) { bare_text(bare, sizeof bare, cue); say(s, AA_DETAIL, "[aa] the words for this roundabout, letters as x: %s", bare); }
+    }
+    event(s, AA_EV_TURN, new_sign(s, what), what == 44 || what == 46 ? 3 : 1, t);      /* Waze tells a roundabout in two steps, 45 the way in and 46 the way out, with no exit in either */
     lanes(s, r.data, r.len);
   } else if (id == 0x8007) {
-    if (!inner(p, n, 1, &r) || !inner(r.data, r.len, 1, &q)) return;
-    int unit = (int)pb_get(q.data, q.len, 3, 0);
-    if (inner(q.data, q.len, 2, &x)) { copy_text(t, 40, &x); fmt(d, sizeof d, "%s%s%s", t, unit_name(unit)[0] ? " " : "", unit_name(unit)); }
-    else meters(d, sizeof d, (int)pb_get(q.data, q.len, 1, 0));
-    event(s, AA_EV_DISTANCE, 0, 0, d);
+    if (inner(p, n, 1, &r) && inner(r.data, r.len, 1, &q)) {
+      far_text(d, sizeof d, &q);
+      int m = (int)pb_get(q.data, q.len, 1, 0), left = (int)pb_get(r.data, r.len, 2, 0);
+      /* Both apps tell 0 m now and then while the turn is far off, with the right number of seconds beside it, or as the first word about a new turn (logs of a car): then it is not known */
+      if (m > 0 || (left <= 5 && !s->step_new)) { s->step_new = 0; event(s, AA_EV_DISTANCE, m < 0 ? 0 : m, left > 0 ? left : 0, d); }
+      else if (s->step_new) event(s, AA_EV_DISTANCE, -1, left, "");      /* else what was told last about the same turn stays */
+    }
+    if (inner(p, n, 2, &r)) {                          /* the places ahead: the first is where the route goes to next */
+      d[0] = 0;
+      if (inner(r.data, r.len, 2, &x)) copy_text(t, 40, &x);
+      if (inner(r.data, r.len, 1, &q)) far_text(d, sizeof d, &q);
+      char all[sizeof s->arrival];
+      fmt(all, sizeof all, "%s%s%s", t, t[0] && d[0] ? " \xC2\xB7 " : "", d);
+      if (!str_eq(all, s->arrival)) { fmt(s->arrival, sizeof s->arrival, "%s", all); event(s, AA_EV_ARRIVAL, (int)pb_get(r.data, r.len, 3, 0), 0, all); }
+    }
   }
 }
 
@@ -822,6 +947,7 @@ static void on_message(aa *s, int ch, int control, const u8 *p, u32 n)
   else if (ch == CH_BLUETOOTH) on_bluetooth(s, id, p, n);
   else if (ch == CH_NAVIGATION) on_navigation(s, id, p, n);
   else if (ch == CH_PLAYBACK) on_playback(s, id, p, n);
+  else if (ch == CH_WIFI && id == W_ASK && hands_over(&s->conf)) send_hotspot(s);
 }
 
 /* ---- coming in ---- */
@@ -840,7 +966,8 @@ static void collect(void *ctx, const u8 *p, u32 n)
   if (!n) return;
   u32 need = c->n + n;
   if (need > c->cap) {
-    u32 cap = need > c->total ? need : c->total;
+    u32 said = c->total > 1024 * 1024 ? 1024 * 1024 : c->total;      /* what the phone says the message will be is believed up to this; beyond it, room is made as the bytes come */
+    u32 cap = need > said ? need : said;
     cap = cap < 32768 ? 32768 : cap + cap / 4;
     u8 *b = s->alloc(cap);
     if (!b) { set_stage(s, AA_FAILED, "a message is too large, or there is no memory for it"); return; }
@@ -945,11 +1072,11 @@ void aa_start(aa *s, const aa_config *c)
 {
   u32 now = s->host.ms(s->host.ctx);
   s->conf = *c;
-  s->have = 0; s->tls_on = 0; s->plain_done = 0; s->greeted_again = 0; s->talking = 0; s->voice_try = 0; s->ping_open = 0; s->first = s->last = 0;
+  s->have = 0; s->tls_on = 0; s->plain_done = 0; s->greeted_again = 0; s->talking = 0; s->voice_try = 0; s->bluetooth_asked = 0; s->ping_open = 0; s->first = s->last = 0;
   s->kinds = 0;
-  s->map_on = 1; s->map_set = 0; s->map_told = -1;
+  s->map_on = 1; s->map_set = 0; s->map_told = -1; s->map_at = 0; s->map_edges = 0;
   s->below = s->below_told = 0; s->layout_at = 0; s->theme_at = s->sent_at = s->video_at = 0;
-  s->video_started = -1; s->mic_open = 0; s->want_driving = s->want_night = 0; s->focus_wanted = 0; s->mic_window = 2; s->lanes[0] = 0; s->exit = s->exit_angle = 0;
+  s->video_started = -1; s->mic_open = 0; s->want_driving = s->want_night = s->want_location = s->placed = 0; s->location = c->location; s->focus_wanted = 0; s->mic_window = 2; s->lanes[0] = s->arrival[0] = 0; s->step = 0; s->step_new = 0; s->exit = s->exit_angle = 0;
   for (int i = 0; i < CHANNELS; i++) { s->ch[i].n = 0; s->ch[i].open = s->ch[i].busy = 0; s->session[i] = 0; s->told[i] = 0; }
   memset(&s->n, 0, sizeof s->n); memset(&s->before, 0, sizeof s->before);
   s->started = s->heard = s->summed = s->stage_at = s->input_ms = now;
@@ -967,6 +1094,7 @@ void aa_drop(aa *s, const char *why) { if (live(s)) set_stage(s, AA_ENDED, why);
 void aa_bye(aa *s)
 {
   if (!live(s)) return;
+  s->layout_at = 0;                                    /* it is we who go: that says nothing about how the phone bears another layout */
   if (!s->tls_on) { set_stage(s, AA_ENDED, "stopped"); return; }
   send_int(s, CH_CONTROL, F_CRYPT, M_BYE, 1, 1);
 }
@@ -1028,13 +1156,13 @@ static u64 input_time(aa *s)
   return s->input_us;
 }
 
-void aa_touch(aa *s, int action, int index, const aa_point *p, int n)
+static void touch(aa *s, int ch, int wide, int high, int action, int index, const aa_point *p, int n)
 {
   u8 b[400], t[300], one[24]; pbw w, v, q;
-  if (!live(s) || !s->ch[CH_INPUT].open || n < 1 || n > 10) return;
+  if (!live(s) || !s->ch[ch].open || n < 1 || n > 10) return;
   pb_init(&v, t, sizeof t);
   for (int i = 0; i < n; i++) {
-    int x = p[i].x < 0 ? 0 : p[i].x >= s->conf.touch_w ? s->conf.touch_w - 1 : p[i].x, y = p[i].y < 0 ? 0 : p[i].y >= s->conf.touch_h ? s->conf.touch_h - 1 : p[i].y;
+    int x = p[i].x < 0 ? 0 : p[i].x >= wide ? wide - 1 : p[i].x, y = p[i].y < 0 ? 0 : p[i].y >= high ? high - 1 : p[i].y;
     pb_init(&q, one, sizeof one);
     pb_int(&q, 1, x); pb_int(&q, 2, y); pb_int(&q, 3, p[i].id);
     pb_sub(&v, 1, &q);
@@ -1043,9 +1171,12 @@ void aa_touch(aa *s, int action, int index, const aa_point *p, int n)
   pb_init(&w, b, sizeof b);
   pb_u64(&w, 1, input_time(s) * (s->conf.touch_micros ? 1 : 1000));      /* nanoseconds, see aa_config */
   pb_sub(&w, 3, &v);
-  send_pb(s, CH_INPUT, I_REPORT, &w);
-  if (action != AA_MOVE && s->n.touches++ < 40) say(s, AA_DETAIL, "[aa] > touch %s %d of %d at %d,%d", action == AA_DOWN || action == AA_DOWN_MORE ? "down" : "up", index, n, p[index < n ? index : 0].x, p[index < n ? index : 0].y);
+  send_pb(s, ch, I_REPORT, &w);
+  if (action != AA_MOVE && s->n.touches++ < 40) say(s, AA_DETAIL, "[aa] > %stouch %s %d of %d at %d,%d", ch == CH_INPUT ? "" : "map ", action == AA_DOWN || action == AA_DOWN_MORE ? "down" : "up", index, n, p[index < n ? index : 0].x, p[index < n ? index : 0].y);
 }
+
+void aa_touch(aa *s, int action, int index, const aa_point *p, int n) { touch(s, CH_INPUT, s->conf.touch_w, s->conf.touch_h, action, index, p, n); }
+void aa_map_touch(aa *s, int action, int index, const aa_point *p, int n) { if (s->conf.map_touch) touch(s, CH_MAP_INPUT, map_wide(&s->conf), map_high(&s->conf), action, index, p, n); }
 
 static int key(aa *s, int code, int down, int held)
 {
@@ -1062,6 +1193,8 @@ static int key(aa *s, int code, int down, int held)
   return 1;
 }
 void aa_key(aa *s, int code, int down) { key(s, code, down, 0); }
+
+int aa_talking(const aa *s) { return live(s) && s->talking; }
 
 /* The unit's own Android Auto sends just this one message: the search key, down, as a long press. No "up" follows.
  * If the phone does not listen after that, aa_tick asks in other ways. */

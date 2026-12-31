@@ -57,8 +57,11 @@ static void take_turn_picture(void)
   if (h != INVALID_HANDLE_VALUE) { WriteFile(h, b, n, &put, 0); CloseHandle(h); }
   if (put == n) { for (int i = 0; i < 299 && w[i]; i++) { turn_file[i] = (char)w[i]; turn_file[i + 1] = 0; } }
   if (told++ < 6) {                                    /* the first few in the log, to be looked at: what such a picture is like is not known yet */
-    LOG("[dim] the navigation app's picture of a turn, %u bytes, written: %d. It follows in hexadecimal, 48 bytes a line", n, put == n);
-    for (u32 i = 0; i < n && i < 24000; i += 48) { char x[100]; u32 k = n - i < 48 ? n - i : 48; for (u32 j = 0; j < k; j++) fmt(x + 2 * j, 3, "%02x", b[i + j]); LOG("[dim] png %s", x); }
+    char x[100]; u32 k = n < 24 ? n : 24;              /* how it begins says what kind of picture it is; all of it filled the log */
+    for (u32 j = 0; j < k; j++) fmt(x + 2 * j, 3, "%02x", b[j]);
+    x[2 * k] = 0;
+    LOG("[dim] the navigation app's picture of a turn, %u bytes, written: %d", n, put == n);
+    LOG("[dim] png %s", x);
   }
   ihu_free(b);
 }

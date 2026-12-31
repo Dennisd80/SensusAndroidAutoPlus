@@ -1,18 +1,19 @@
 /* settings.c - data\settings.txt: lines "name = value". The same file on a USB stick, in the folder AAProdigy, is taken over. */
 #include "unit.h"
+#include "join.h"
 
-settings g_set = { 720, 30, 100, 1, 0, 0, 4, 0, 1, 1, 0, 748, 856, 1, 2, 0, 240, 1, "", "", 0, 1, 1, 0, 0, 0, 0, 1, 20, 140, 0, 0, 0, 1, -1, -1, -1, 0, 0, 175, 0, 0, 3, 0 };
+settings g_set = { 720, 30, 100, 1, 0, 0, 4, 0, 1, 1, 0, 748, 856, 1, 2, 0, 240, 1, "", "", 0, 1, 1, 0, 0, 0, 0, 1, 20, 140, 0, 0, 0, 1, -1, -1, -1, 0, 0, 175, 0, 0, 3, 0, 0, 0, 0, 0, "", 1, 1080, .hud_lanes = 1, .map_fps = 20, .hud_seconds = 10, .keep_radio = 1, .usb_quick = 1, .wireless_auto = 1 };
 static const struct { const char *name; int *at, from, to; } all[] = {
-  { "map_song", &g_set.map_song, 0, 1 },
+  { "map_song", &g_set.map_song, 0, 1 }, { "song_alone", &g_set.song_alone, 0, 1 }, { "car_position", &g_set.car_position, 0, 1 }, { "hud_queue", &g_set.hud_guidance, 0, 1 }, { "hud_lanes", &g_set.hud_lanes, 0, 1 }, { "hud_band", &g_set.hud_band, 0, BAND_TURN }, { "hud_seconds", &g_set.hud_seconds, 0, 120 }, { "usb_quick", &g_set.usb_quick, 0, 1 }, { "keep_radio", &g_set.keep_radio, 0, 1 }, { "map_smooth", &g_set.map_smooth, 0, 1 }, { "resolution_30", &g_set.lines_30, 720, 1080 }, { "live_map_fps", &g_set.map_fps, 0, 60 }, { "live_map_touch", &g_set.live_touch, 0, 1 },
   { "resolution", &g_set.resolution, 480, 1080 }, { "fps", &g_set.fps, 30, 60 }, { "size", &g_set.size, 60, 180 }, { "microphone", &g_set.mic, 0, 1 },
   { "night", &g_set.night, 0, 2 }, { "hide_clock", &g_set.hide_clock, 0, 1 }, { "pictures_ahead", &g_set.unacked, 1, 12 }, { "right_hand_drive", &g_set.right_hand_drive, 0, 1 },
   { "take_over", &g_set.take_over, 0, 2 }, { "guidance_over_radio", &g_set.radio_guidance, 0, 1 }, { "keep_pictures", &g_set.sample, 0, 1 }, { "protocol", &g_set.protocol, 1, 7 },
-  { "wireless", &g_set.wireless, 0, 1 }, { "driver_display", &g_set.display, 0, 2 }, { "driver_display_map", &g_set.map, 0, 3 }, { "map_dpi", &g_set.map_dpi, 120, 480 }, { "full_width", &g_set.full_w, 300, 768 }, { "full_height", &g_set.full_h, 300, 1024 },
+  { "wireless", &g_set.wireless, 0, 1 }, { "wireless_auto", &g_set.wireless_auto, 0, 1 }, { "driver_display", &g_set.display, 0, 2 }, { "driver_display_map", &g_set.map, 0, 3 }, { "map_dpi", &g_set.map_dpi, 120, 480 }, { "full_width", &g_set.full_w, 300, 768 }, { "full_height", &g_set.full_h, 300, 1024 },
   { "portrait", &g_set.portrait, 0, 1 }, { "full_screen", &g_set.full, 0, 1 }, { "small_layout", &g_set.small_layout, 0, 1 }, { "dpi", &g_set.dpi, 0, 400 },
   { "from_car_start", &g_set.from_car_start, 0, 2 }, { "decoder_30", &g_set.decoder_30, 0, 1 }, { "map_card", &g_set.map_card, 0, 1 }, { "wifi_aac", &g_set.wifi_aac, 0, 1 }, { "card_transparency", &g_set.card_transparency, 0, 100 },
   { "live_map_dpi", &g_set.live_dpi, 80, 240 }, { "map_theme", &g_set.map_theme, 0, 2 }, { "touch_micros", &g_set.touch_micros, 0, 1 }, { "defaults", &g_set.defaults, 0, 9 }, { "phone_bars", &g_set.ui_theme, 0, 3 }      /* not "ui_theme" or "bars_theme": 3.4.5 to 3.4.8 saved values under those names that meant something else */,
   { "live_map_area", &g_set.live_area, 0, 3 }, { "live_map_edge_sides", &g_set.live_edge_x, -1, 300 }, { "live_map_edge_top", &g_set.live_edge_top, -1, 400 }, { "live_map_edge_bottom", &g_set.live_edge_y, -1, 400 },
-  { "live_map_width", &g_set.live_w, 0, 3840 }, { "live_map_height", &g_set.live_h, 0, 3840 }, { "live_map_fill", &g_set.live_fill, 0, 1 }, { "guidance_source", &g_set.guidance_source, 0, 1 }, { "voice_volume", &g_set.voice_volume, 50, 300 }, { "turn_pictures", &g_set.turn_pictures, 0, 1 } };
+  { "live_map_width", &g_set.live_w, 0, 3840 }, { "live_map_height", &g_set.live_h, 0, 3840 }, { "live_map_fill", &g_set.live_fill, 0, 1 }, { "guidance_source", &g_set.guidance_source, 0, 1 }, { "mic_claim", &g_set.mic_claim, 0, 1 }, { "voice_volume", &g_set.voice_volume, 50, 300 }, { "turn_pictures", &g_set.turn_pictures, 0, 1 } };
 #define COUNT (int)(sizeof all / sizeof *all)
 
 static lock lk;
@@ -43,6 +44,11 @@ int settings_text(const char *t, u32 n)
     if (!b) continue;
     if (str_eq(name, "bluetooth_address") && b < 20) { memcpy(g_set.bluetooth, value, (size_t)b + 1); known++; continue; }
     if (str_eq(name, "phone_address") && b < 20) { memcpy(g_set.phone_address, value, (size_t)b + 1); known++; continue; }
+    if (str_eq(name, "hotspot_address")) {
+      u8 mac[6];
+      if (mac_read(mac, value, (u32)b)) { mac_text(g_set.hotspot, mac); known++; } else LOGE("[settings] hotspot_address is not an address: twelve digits, 0 to 9 and A to F");
+      continue;
+    }
     for (k = 0; k < COUNT; k++) if (str_eq(name, all[k].name)) {
       int v = str_int(value, -1);
       if (v >= all[k].from && v <= all[k].to) { *all[k].at = v; known++; } else LOGE("[settings] %s = %s is not possible (%d to %d)", name, value, all[k].from, all[k].to);
@@ -51,6 +57,7 @@ int settings_text(const char *t, u32 n)
     if (k == COUNT) LOGE("[settings] %s is not known", name);
   }
   if (g_set.resolution != 480 && g_set.resolution != 1080) g_set.resolution = 720;
+  if (g_set.lines_30 != 720) g_set.lines_30 = 1080;
   if (g_set.fps != 60) g_set.fps = 30;
   if (g_set.dpi && g_set.dpi < 60) { LOGE("[settings] dpi = %d is not possible (60 to 400, or 0)", g_set.dpi); g_set.dpi = 0; }
   lock_out(&lk);
@@ -84,11 +91,28 @@ void settings_load(void)
     LOG("[settings] turn by turn and roundabouts are the navigation app's own from now on, the live map standard: set once, and to be changed on the Advanced screen");
     if (had) settings_save();
   }
+  if (g_set.defaults < 2) {                            /* once more: who still has the picture as it came, 720p lying, gets the upright one, of which more fits this screen. Any other choice is the user's
+                                                          and stays. Not on an IHU 3.0, which has a choice of its own, resolution_30. A phone that sends no upright picture gets the lying one again, see session_smaller */
+    if (g_set.resolution == 720 && !g_set.portrait && !ihu30()) { g_set.portrait = 1; LOG("[settings] the picture is upright from now on, 720x1280: set once, and to be changed under Resolution"); }
+    g_set.defaults = 2;
+    if (had) settings_save();
+  }
+  if (g_set.defaults < 3) {                            /* and once more: "Turn by turn" is not on the page any more: the turn is on the map in the navigation app's own card. And 3.8.16 and 3.8.17
+                                                          claimed the car's microphone as they came, and the car may refuse a call its sound for that */
+    g_set.map_card = 1;
+    if (g_set.mic_claim) { g_set.mic_claim = 0; LOG("[settings] the microphone is shared again, for the sake of calls: set once, and to be changed under Mic channel"); }
+    g_set.defaults = 3;
+    if (had) settings_save();
+  }
 }
 
+static volatile u32 unsaved;                           /* since when a change waits to be written; 0: none does */
+static int unsaved_told;
+int settings_frozen;                                   /* the stand-in (behind/): what it changes for itself is never written down */
 void settings_save(void)
 {
-  char t[1400];                                        /* not static: more than one thread saves */
+  if (settings_frozen) return;
+  char t[1600];                                        /* not static: more than one thread saves */
   wchar_t w[320];
   int o = 0;
   DWORD put;
@@ -96,14 +120,26 @@ void settings_save(void)
   for (int k = 0; k < COUNT; k++) o += fmt(t + o, (int)sizeof t - o, "%s = %d\r\n", all[k].name, *all[k].at);
   if (g_set.bluetooth[0]) o += fmt(t + o, (int)sizeof t - o, "bluetooth_address = %s\r\n", g_set.bluetooth);
   if (g_set.phone_address[0]) o += fmt(t + o, (int)sizeof t - o, "phone_address = %s\r\n", g_set.phone_address);
+  if (g_set.hotspot[0]) o += fmt(t + o, (int)sizeof t - o, "hotspot_address = %s\r\n", g_set.hotspot);
   if (o < 0) o = 0;
   if (o > (int)sizeof t) o = (int)sizeof t;
   path_of(w);
+  /* Another program may have it open: the service reads it now and then, and nobody can write it meanwhile (error 32, seen in a car, where three choices were not written). settings_again()
+   * writes it once it is free: this may be the thread of the window, which does not wait */
   HANDLE h = CreateFileW(w, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
-  if (h == INVALID_HANDLE_VALUE) { DWORD err = GetLastError(); lock_out(&lk); LOGE("[settings] cannot be saved, error %u", err); return; }
+  if (h == INVALID_HANDLE_VALUE) {
+    DWORD err = GetLastError();
+    int first = !unsaved_told++;
+    unsaved = GetTickCount() | 1;
+    lock_out(&lk);
+    if (first) LOGE("[settings] cannot be saved, error %u: again soon", err);
+    return;
+  }
+  unsaved = 0; unsaved_told = 0;
   WriteFile(h, t, (DWORD)o, &put, 0);
   FlushFileBuffers(h);                                 /* the car may cut the power at any moment */
   CloseHandle(h);
   lock_out(&lk);
   LOG("[settings] picture %d at %d, size %d%%, dpi %d, microphone %d, night %d, wireless %d", g_set.resolution, g_set.fps, g_set.size, g_set.dpi, g_set.mic, g_set.night, g_set.wireless);
 }
+void settings_again(void) { u32 at = unsaved; if (at && (int)(GetTickCount() - at) >= 500) settings_save(); }      /* the log's thread asks now and then: what could not be written is, once it can */

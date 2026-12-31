@@ -44,8 +44,8 @@ static void mark(int on)
   marker(w);
   if (!on) { DeleteFileW(w); return; }
   log_flush();
-  HANDLE f = CreateFileW(w, 0x40000000, 0, 0, 2, 0x80, 0);
-  if (f != (HANDLE)-1) CloseHandle(f);
+  HANDLE f = CreateFileW(w, 0x40000000, 0, 0, 2, 0x80 | 0x80000000u, 0);      /* written through: the mark must be there if the unit dies in the next moment */
+  if (f != (HANDLE)-1) { FlushFileBuffers(f); CloseHandle(f); }
 }
 void guide_check(void)                                 /* at the start, as plane_check */
 {
@@ -62,6 +62,7 @@ int guide_held(void) { return hold; }
 static void on_sound_out(void *self, const u8 *event)
 {
   (void)self;
+  if (!event) return;
   u32 stat = event[28], kind = (u32)event[36] | (u32)event[37] << 8;
   LOGD("[guide] the car: source %u is %s (%u)", kind, stat ? "refused" : "ours", stat);
   if (kind == KIND_GUIDANCE) __atomic_store_n(&reply, stat ? 2 : 1, __ATOMIC_RELEASE);
@@ -77,6 +78,10 @@ static DWORD events(void *unused)                      /* the event handler is m
   if (state != 4) __atomic_store_n(&state, 3, __ATOMIC_RELEASE);
   return 0;
 }
+/* what comes to this program from the car's others, all of it, before the library makes an event of it: calls.c looks for its answer */
+static u32 iface_calls[64];
+static void (*parse)(void *, u32, const u8 *, u32);
+static void on_message(void *self, u32 id, const u8 *b, u32 n) { if (b && n <= 8192) calls_hear(b, n); parse(self, id, b, n); }
 static DWORD receive(void *unused) { (void)unused; loop(iface); if (state != 4) __atomic_store_n(&state, 3, __ATOMIC_RELEASE); return 0; }
 
 static int begin(void)
@@ -118,6 +123,10 @@ static int begin(void)
   int r = connect(nav), is = connected(nav);
   LOG("[guide] connected to the car's programs: %d, %d", r, is);
   if (is != 1) return 0;
+  memcpy(iface_calls, (void *)(size_t)iface[0], sizeof iface_calls);
+  parse = (void (*)(void *, u32, const u8 *, u32))(size_t)iface_calls[15];     /* its ParseMsg */
+  iface_calls[15] = (u32)(size_t)on_message;
+  if (parse) iface[0] = (u32)(size_t)iface_calls;
   if (!(rx = thread_start("guide answers", receive, 0, 65536, 251))) return 0;
   receiver_ctor(receiver);
   memcpy(receiver_calls, (void *)(size_t)receiver[0], sizeof receiver_calls);
@@ -137,14 +146,18 @@ static DWORD starting(void *unused)
   return 0;
 }
 
+static int late;                                       /* calls.c has the program's end in the car's library; at a start this goes first */
 void guide_start(void)                                 /* once, and only if the setting asks for it */
 {
   int none = 0;
   if (!g_set.guidance_source || hold || old_unit()) return;
+  if (calls_line()) { if (!late) LOG("[guide] chosen while the app runs: the car's own source for directions begins with its next start"); late = 1; return; }
   if (!__atomic_compare_exchange_n(&state, &none, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
   if (!thread_start("guide start", starting, 0, 65536, 251)) __atomic_store_n(&state, 3, __ATOMIC_RELEASE);
 }
 
+int guide_begins(void) { return __atomic_load_n(&state, __ATOMIC_ACQUIRE) == 1; }
+int guide_later(void) { return g_set.guidance_source && late; }
 int guide_ready(void) { return g_set.guidance_source && __atomic_load_n(&state, __ATOMIC_ACQUIRE) == 2 && owner() == (void *)iface && connected(nav) == 1; }
 
 /* 1: asked, the answer comes to guide_reply. After a refusal (a call has the sound, say) it is not asked again for half a minute: asking,
@@ -152,7 +165,7 @@ int guide_ready(void) { return g_set.guidance_source && __atomic_load_n(&state, 
 int guide_ask(void)
 {
   if (!guide_ready()) return 0;
-  if (refused_at && GetTickCount() - refused_at < REFUSED_FOR) return 0;
+  if (refused_at && (int)(GetTickCount() - refused_at) < (int)REFUSED_FOR) return 0;      /* signed: the time is made odd, so it can lie a millisecond ahead */
   refused_at = 0;
   __atomic_store_n(&reply, 0, __ATOMIC_RELEASE);
   int r = with_mute(APP_ANDROID_AUTO, 1, 0, KIND_GUIDANCE, 0);
