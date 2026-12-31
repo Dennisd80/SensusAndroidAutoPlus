@@ -263,6 +263,7 @@ Item {
             property bool song: live && plane.songTitle !== "" && plane.videoBad === 0
             property int steps: live ? 7 : plane.connected ? Math.max(plane.got, 1) : 0
             property bool under: plane.connected > 0 && plane.stage < 6
+            property bool back: live && (plane.projecting === 0 || plane.pages === 1) && plane.videoBad === 0      // there is a picture to go back to
             Item {
                 visible: !plane.lacking
                 anchors.fill: parent
@@ -279,6 +280,9 @@ Item {
                         anchors.horizontalCenter: parent.horizontalCenter
                         reached: status.steps; going: status.under; failed: plane.stage === 8
                         Behavior on k { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+                        scale: ringArea.pressed ? 0.96 : 1
+                        Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+                        MouseArea { id: ringArea; objectName: "ringBack"; anchors.fill: parent; enabled: status.back; onClicked: plane.openPhone() }
                     }
                     Item { width: 1; height: status.live ? 10 : 20 }
                     Text {
@@ -338,7 +342,19 @@ Item {
                         anchors.horizontalCenter: parent.horizontalCenter
                         spacing: 16
                         Press { visible: plane.videoBad === 2; width: 280; strong: true; label: "Try anyway"; onHit: plane.command(9, 0) }
-                        Press { visible: status.live && (plane.projecting === 0 || plane.pages === 1) && plane.videoBad === 0; width: 360; strong: true; label: "Back to Android Auto"; onHit: plane.openPhone() }
+                        Rectangle {                    // back to the phone's picture: quiet, in the colour of the ring it belongs to. The ring itself does the same
+                            id: back
+                            objectName: "homeBack"
+                            visible: status.back
+                            width: 380; height: 76; radius: 38; color: "transparent"; border.width: 2; border.color: "#806dd58c"
+                            Rectangle { anchors.fill: parent; radius: parent.radius; color: plane.good; opacity: backArea.pressed ? 0.22 : 0.08; Behavior on opacity { NumberAnimation { duration: 140 } } }
+                            Row {
+                                anchors.centerIn: parent; spacing: 10
+                                Text { text: plane.tr("Back to Android Auto"); textFormat: Text.PlainText; color: plane.good; font.pixelSize: 26 }
+                                Image { y: 4; width: 28; height: 28; smooth: true; source: "icons/go.png" }
+                            }
+                            MouseArea { id: backArea; anchors.fill: parent; onClicked: plane.openPhone() }
+                        }
                         Press { width: 240; strong: plane.stage > 6; label: "Try again"; onHit: plane.command(1, 0) }
                         Press { visible: plane.wireless && (plane.byItself || plane.air) && !plane.connected; width: 240; label: "Force Wi-Fi"; onHit: plane.command(34, 0) }     // for tests: without a cable, at once
                     }
