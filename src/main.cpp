@@ -78,6 +78,7 @@ extern "C" int ihu_main(void)
   sound_start();
   guide_check();
   guide_start();
+  calls_start();
   hud_check();
   hud_start();
   mic_start();
@@ -88,11 +89,13 @@ extern "C" int ihu_main(void)
   LOG("[view] entering the event loop");
   int rc = QGuiApplication::exec();
   LOG("[view] exit %d", rc);
+  sound_end();
   permit_stop();
   usb_end();
   session_bye();
   sound_quiet();
   mic_open(0);
+  calls_end();
   guide_end();
   hud_end();
   map_end();

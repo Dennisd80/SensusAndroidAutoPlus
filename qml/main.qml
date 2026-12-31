@@ -121,14 +121,16 @@ Item {
     property int micClaim: 1                        // 1: the car is asked for its microphone, and for its noise canceler; 0: it is only opened
     property int carAudio: 0                        // whose sound plays: 0 not known, or not ours to change; 1 the phone's; 2 the car's, the radio say
     property int voiceSource: 0                     // 1: directions and the assistant on the car's own source for them, with its own volume
+    property int voiceLater: 0                      // 1: that was chosen while the app ran, and begins with its next start
+    property int mapSmooth: 1                       // an IHU 3.0's live map: 1 the smoother one, 0 as before
     property int oldUnit30: 0                       // an IHU 3.0, which has none of that
-    property int fixedPicture: 0                    // 1: the picture is on an IHU 3.0's video plane, always 1280x720 at 30
+    property int fixedPicture: 0                    // 1: the picture is on an IHU 3.0's video plane, 1280x720 or 1920x1080, always at 30
     property int mapArea: 0                         // how much of the live map the driver display's theme leaves free: 0 as the car's own, 1 larger, 2 all of it
     property int picturesAhead: 4                   // how many pictures the phone sends over a cable before an answer; fewer is quicker to the touch
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
 
     signal fullScreenAsked()
-    signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution (1280: upright, 720 x 1280), 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key, 11 the driver display, 12 its map, 13 the pages instead of the phone's picture, 14 full screen by itself, 15 the size in dpi, 16 how transparent the turn card on the live map is, 26 the song below that map, 32 and 33 the hotspot's address in two halves
+    signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution (1280: upright, 720 x 1280), 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key, 11 the driver display, 12 its map, 13 the pages instead of the phone's picture, 14 full screen by itself, 15 the size in dpi, 16 how transparent the turn card on the live map is, 26 the song below that map, 32 an IHU 3.0's smoother map, 38 and 33 the hotspot's address in two halves
     signal finger(int kind, int id, int x, int y)  // 0 down, 1 up, 2 moved, 3 that was all of a move; 1/10000 of the picture
 
     property bool full: layoutState === 4
@@ -376,7 +378,7 @@ Item {
                         y: 4; width: parent.width
                         Choice { width: parent.width; height: rows.lineHeight; name: "Theme"; values: [0, 1, 2]; texts: ["Auto", "Light", "Dark"]; now: plane.night0; onPicked: plane.command(6, value) }
                         Choice { width: parent.width; height: rows.lineHeight; name: "Size"; values: [80, 100, 125, 0]; texts: ["Small", "Normal", "Large", plane.dpi > 0 ? plane.dpi + " dpi" : "DPI"]; now: plane.dpi > 0 ? 0 : plane.size; onPicked: plane.pickSize(value) }
-                        Choice { visible: plane.fixedPicture === 0; width: parent.width; height: rows.lineHeight; name: "Resolution"; values: plane.oldUnit ? [480, 720, 1080] : [480, 720, 1080, 1280]; texts: ["480p", "720p", "1080p", "Portrait"]; now: plane.resolution; onPicked: { if (value !== now) { plane.command(3, value); plane.askAnew(); } } }
+                        Choice { width: parent.width; height: rows.lineHeight; name: "Resolution"; values: plane.fixedPicture !== 0 ? [720, 1080] : plane.oldUnit ? [480, 720, 1080] : [480, 720, 1080, 1280]; texts: plane.fixedPicture !== 0 ? ["720p", "1080p"] : ["480p", "720p", "1080p", "Portrait"]; now: plane.resolution; onPicked: { if (value !== now) { plane.command(3, value); plane.askAnew(); } } }
                         Choice { visible: plane.fixedPicture === 0; width: parent.width; height: rows.lineHeight; name: "FPS"; values: [30, 60]; texts: ["30", "60"]; now: plane.fps; onPicked: { if (value !== now) { plane.command(4, value); plane.askAnew(); } } }
                     }
                 }
@@ -525,7 +527,7 @@ Item {
                     id: three
                     width: parent.width
                     Choice { objectName: "keepRadio"; visible: plane.oldUnit30 === 0; width: parent.width; height: 72; name: "Car audio"; values: [0, 1]; texts: ["Stops", "Stays on"]; now: plane.keepRadio; onPicked: plane.command(35, value) }
-                    Choice { objectName: "voiceSource"; visible: plane.oldUnit30 === 0; width: parent.width; height: 72; name: "Voice channel"; values: [0, 1]; texts: ["With music", "Car's own"]; now: plane.voiceSource; onPicked: plane.command(22, value) }
+                    Choice { objectName: "voiceSource"; visible: plane.oldUnit30 === 0; width: parent.width; height: 72; name: "Voice channel"; values: [0, 1]; texts: ["With music", plane.voiceLater && plane.voiceSource ? "At next start" : "Car's own"]; now: plane.voiceSource; onPicked: plane.command(22, value) }
                     Choice { objectName: "micClaim"; visible: plane.oldUnit30 === 0; width: parent.width; height: 72; name: "Mic channel"; values: [0, 1]; texts: ["Shared", "Car's own"]; now: plane.micClaim; onPicked: plane.command(37, value) }
                     Choice { objectName: "carPosition"; visible: plane.oldUnit30 === 0; width: parent.width; height: 72; name: "Position"; values: [0, 1]; texts: ["Phone", "Car"]; now: plane.carPosition; onPicked: { if (value !== now) { plane.command(28, value); plane.askAnew(); } } }
                 }
@@ -534,6 +536,11 @@ Item {
             Card {
                 objectName: "turnPictures"; width: parent.width; height: 72
                 Choice { width: parent.width; height: 72; name: "Roundabouts"; values: [0, 1]; texts: ["Drawn here", "App's picture"]; now: plane.turnPictures; onPicked: plane.command(24, value) }
+            }
+            Card {
+                objectName: "mapSmooth"; visible: plane.oldUnit30 === 1 && rows.mapped
+                width: parent.width; height: 88
+                Choice { width: parent.width; height: 88; name: "Map motion"; values: [0, 1]; texts: ["Off", "Smooth"]; now: plane.mapSmooth; onPicked: { if (value !== now) { plane.command(32, value); plane.askAnew(); } } }
             }
             Card {                                 // the live map: as the car has it, all of what the unit sends, or a picture of one's own size
                 objectName: "liveMap"; visible: rows.mapped
@@ -557,5 +564,5 @@ Item {
 
     // ---- the keys for the live map's size, over all of it ----
     NumberKeys { id: sizeKeys; objectName: "sizeKeys"; x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight; onAccepted: { plane.command(19, w); plane.command(20, h) } }
-    AddressKeys { id: addressKeys; objectName: "addressKeys"; x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight; onAccepted: { plane.command(32, first); plane.command(33, last) } }
+    AddressKeys { id: addressKeys; objectName: "addressKeys"; x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight; onAccepted: { plane.command(38, first); plane.command(33, last) } }
 }

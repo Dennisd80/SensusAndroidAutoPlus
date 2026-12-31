@@ -84,6 +84,8 @@ typedef struct {
   int hud_guidance;                                    /* 1: the next turn on the head-up display and in the driver display's own place for it (hud.c), in a car that has a head-up display. Off as it comes */
   int car_position;                                    /* 1: the phone is offered the position from the car's own GPS (an IHU 3.2). 0, as it comes: the phone uses its own */
   char hotspot[20];                                    /* the address of the car's hotspot (its BSSID), typed in once; "": not known, see docs/WIRELESS.md */
+  int map_smooth;                                      /* an IHU 3.0. "Map motion" on the Advanced screen. 1, as it comes: the smoother live map, see cluster.c. 0: drawn as before */
+  int lines_30;                                        /* an IHU 3.0: the main picture has 1080 lines, as it comes, or 720. Back to 720 by itself if the unit's filters do not do it, see session_720 */
   int live_touch;                                      /* 1: a test. The phone is told that the driver display takes fingers, and Map zoom on the settings page sends a pinch. settings.txt only */
   int hud_band;                                        /* with hud_guidance and a live map: what the car's own line below that map has, see BAND_NOTHING */
   int map_fps;                                         /* so many pictures of the live map a second are asked of the phone, evenly: it sends 30, and each has to be decoded and painted. 0: all of them. settings.txt only */
@@ -150,7 +152,7 @@ enum { AIR_NONE, AIR_RUNS, AIR_STARTS, AIR_FAILED };
 int net_air(void);                                     /* that service: not in this package, runs, is being started, does not start */
 int net_waits(void);                                   /* 1: that service runs: a phone needs nothing but the car's Bluetooth */
 void net_hotspot(aa_config *c);                        /* a phone on the cable is given the car's hotspot to keep, if all of it is known */
-void net_calls(aa_config *c);                          /* the phone is told the car's address in Bluetooth, if the service knows it: see aa_config */
+void net_calls(aa_config *c);                          /* the phone is told the car's address in Bluetooth, if calls.c or the service knows it: see aa_config */
 int net_met(void);                                     /* 1: a phone has been in the car's Bluetooth */
 void net_session(int with);                            /* the service is told: WITH_... of together.h */
 int net_with(void);                                    /* what it was told last of a phone that was there */
@@ -163,6 +165,7 @@ int session_ready(void);                               /* 1: they are there and 
 int session_crossed(void);                             /* 1: before the session was up, bytes came that were not meant for it, or some were missing */
 int session_silent(void);                              /* 1: over Wi-Fi it took the connection and never answered */
 int session_built_in(void);                            /* 1: the built-in certificate is in use, 0: your own from a stick */
+int  session_720(const char *why);                      /* an IHU 3.0 that was at 1080 lines: 720 from now on. 0: it was not */
 void session_smaller(void);                            /* the decoder cannot do it at this size: 480p from now on, and once more */
 int session_dpi_normal(void);                         /* what size 100 % is in dpi, with the picture that is set */
 void session_open(int wireless);                             /* a phone is at the other end */
@@ -261,6 +264,7 @@ void sound_way(int wireless);                          /* a new session. How muc
 void sound_stream(int stream, int on);
 void sound_focus(int wish);                            /* the phone's: AA_EV_AUDIO_FOCUS */
 void sound_quiet(void);                                /* the session is over */
+void sound_end(void);                                  /* the app closes */
 void sound_user(void);                                 /* the user has just done something in the car that may start music: see keep_radio */
 void sound_runs(void);                                 /* the phone is connected */
 void sound_playing(int on);                            /* the phone says whether it plays */
@@ -334,7 +338,7 @@ int plane_busy(void);                                  /* 1: it has not been giv
 int plane_draw(const cluster_picture *p, int turn);   /* turn: with strip.c's card over it. 0: it does not work */
 void plane_close(void);
 void plane_forget(void);
-enum { WAY_PLAIN, WAY_ONE, WAY_SMOOTH };                /* how the live map is painted. WAY_PLAIN: not on an IHU 3.0. WAY_SMOOTH: an IHU 3.0. WAY_ONE: one too, without the memory or the thread for that */
+enum { WAY_PLAIN, WAY_ONE, WAY_SMOOTH };                /* how the live map is painted. WAY_PLAIN: not on an IHU 3.0, or map_smooth = 0. WAY_SMOOTH: an IHU 3.0. WAY_ONE: one too, without the memory or the thread for that */
 void plane_way(int way);                               /* for the next time it opens; cluster.c's */
 u32 plane_wrote(void);                                 /* how much of the picture was written since the last question, in percent */
 u32 worked_ms(void);                                   /* how long this thread has had a processor */
@@ -345,12 +349,24 @@ int guide_held(void);
 void guide_start(void);                                /* if the setting asks for it; once */
 void guide_end(void);
 int guide_ready(void);                                 /* 1: it can be asked for */
+int guide_begins(void);                                /* 1: it is starting, and may get the program's end in the car's library */
+int guide_later(void);                                 /* 1: chosen, but calls.c has that end: with the next start of the app */
 int guide_ask(void);                                   /* 1: asked; guide_reply says 1 when it is ours, 2 when refused */
 int guide_reply(void);
 void guide_refused(void);                              /* not asked again for half a minute */
 void guide_give_back(void);
 
 /* ---- hud.c: the head-up display ---- */
+/* ---- calls.c ---- */
+void calls_kept(void);
+void calls_start(void);                                /* the car is asked for its address in Bluetooth; after guide_start */
+void calls_end(void);
+const char *calls_car(void);                           /* that address, 0: not known */
+int calls_met(void);                                   /* 1: a phone has been in the car's Bluetooth since the app began */
+void calls_look(void);                                 /* a session would like to know that: it is looked at more often */
+int calls_line(void);                                  /* 1: the program's end in the car's library is its own */
+void calls_hear(const u8 *message, u32 n);             /* handed on by guide.c, if that has it */
+
 void hud_check(void);                                  /* at the start, as guide_check */
 void hud_dare(void);
 void hud_start(void);                                  /* if the setting asks for it; once */

@@ -35,6 +35,8 @@ void dim_turn_picture(const u8 *p, u32 n) { (void)p; (void)n; }
 void dim_cover(const u8 *p, u32 n) { (void)p; (void)n; }
 u32 dim_art(u32 *to, u32 have) { (void)to; (void)have; return 0; }
 void dim_again(void) {}
+int guide_ready(void) { return 0; }
+int guide_begins(void) { return 0; }
 int permit_ask(const char *host) { (void)host; return 0; }      /* asked for only if the unit refuses a phone on Wi-Fi; the registration needs a window */
 
 /* ---- */
@@ -128,6 +130,7 @@ int ihu_main(void)
     if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
   }
   if (a->with == WITH_CABLE) net_session(WITH_CABLE);  /* before the service sees that the app has gone: it would call the phone, and open the app */
+  if (!old_unit() && !str_eq(g_set.bluetooth, "off")) calls_kept();      /* the phone is told the same as by the app */
   radio_start();                                       /* what the car plays is kept, for when the app is opened again. It is not asked for anything here */
   plane_check();
   log_run();

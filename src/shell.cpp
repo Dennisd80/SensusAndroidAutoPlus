@@ -178,6 +178,7 @@ public:
     case 34: net_force(); return;
     case 3:                                            /* 1280: upright, 720 x 1280 */
       if (v == 1280 && ihu30()) return;
+      if (video_plane()) { g_set.lines_30 = v == 1080 ? 1080 : 720; break; }
       g_set.portrait = v == 1280;
       g_set.resolution = v == 1280 ? 720 : v;
       break;
@@ -203,7 +204,7 @@ public:
     case 42: hud_test(v != 0); return;
     case 43: if (v < BAND_NOTHING || v > BAND_TURN) return; g_set.hud_band = v; break;      /* what the car's own line below the map has; at once */
     case 44: if (v < 0 || v > 120) return; g_set.hud_seconds = v; break;      /* how long before a turn it is there; at once */
-    case 32: if (v < 0 || v > 0xFFFFFF) return; address_high = v; return;      /* the address of the car's hotspot in two halves: 32, then 33 */
+    case 38: if (v < 0 || v > 0xFFFFFF) return; address_high = v; return;      /* the address of the car's hotspot in two halves: 38, then 33 */
     case 33: {
       u8 mac[6] = { (u8)(address_high >> 16), (u8)(address_high >> 8), (u8)address_high, (u8)(v >> 16), (u8)(v >> 8), (u8)v };
       if (v < 0 || v > 0xFFFFFF) return;
@@ -212,6 +213,7 @@ public:
       LOG("[view] the hotspot's address is %s", g_set.hotspot[0] ? "typed in" : "taken away");
       break;
     }
+    case 32: g_set.map_smooth = v != 0; break;         /* an IHU 3.0's live map; when it is opened next */
     case 31: session_map_pinch(v > 0); return;         /* the test with live_map_touch */
     case 35: g_set.keep_radio = v != 0; if (v) { radio_dare(); radio_start(); } break;      /* at once: the next time the phone wants the sound */
     case 37: g_set.mic_claim = v != 0; break;           /* the next time the phone listens */
@@ -490,14 +492,14 @@ private:
     if (shown != 1 && logs_seen != log_count) { logs_seen = log_count; log_tail(lines, sizeof lines, 14); set("lines", lines); }
   }
 
-  static int resolution() { return g_set.portrait && g_set.resolution != 480 && !ihu30() ? 1280 : g_set.resolution; }     /* as the page has it, see command 3 */
+  static int resolution() { return video_plane() ? g_set.lines_30 : g_set.portrait && g_set.resolution != 480 && !ihu30() ? 1280 : g_set.resolution; }     /* as the page has it, see command 3 */
 
   void showSettings()
   {
     told_size = resolution(); told_taken = settings_taken;
     set("resolution", resolution()); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", plane_held() || (old_unit() && clusterout_held())); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full); set("transparency", g_set.card_transparency); set("picturesAhead", g_set.unacked); set("mapArea", g_set.live_area); set("voiceSource", g_set.guidance_source); set("voiceVolume", g_set.voice_volume); set("turnPictures", g_set.turn_pictures); set("carPosition", g_set.car_position); set("hudGuidance", g_set.hud_guidance); set("hudBand", g_set.hud_band); set("hudSeconds", g_set.hud_seconds); set("keepRadio", g_set.keep_radio); set("turnCard", g_set.map_card); set("oldUnit30", old_unit()); set("fixedPicture", video_plane()); set("mapWidth", g_set.live_w); set("mapHeight", g_set.live_h);
     set("version", APP_VERSION);
-    set("mapSong", g_set.map_song); set("songAlone", g_set.song_alone); set("mapZoom", (g_set.live_dpi * 100 + 70) / 140); set("mapTouch", g_set.live_touch); set("hotspot", g_set.hotspot); set("wirelessAuto", g_set.wireless_auto); set("micClaim", g_set.mic_claim);
+    set("mapSong", g_set.map_song); set("songAlone", g_set.song_alone); set("mapZoom", (g_set.live_dpi * 100 + 70) / 140); set("mapTouch", g_set.live_touch); set("hotspot", g_set.hotspot); set("wirelessAuto", g_set.wireless_auto); set("voiceLater", guide_later()); set("mapSmooth", g_set.map_smooth); set("micClaim", g_set.mic_claim);
   }
 
   void watch()

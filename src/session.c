@@ -263,7 +263,7 @@ int old_unit(void)
 static void shape(int *pw, int *ph, int *uw, int *uh)
 {
   int h = g_set.resolution, w = h == 480 ? 800 : h == 1080 ? 1920 : 1280, used_w, used_h, plane = video_plane();
-  if (plane) w = 1280, h = 720;                        /* an IHU 3.0: the one size, and the part of it, seen on its video plane in a car */
+  if (plane) h = g_set.lines_30, w = h * 16 / 9;       /* an IHU 3.0: 1280x720 or 1920x1080, and the middle 640 or 960 columns of it, both seen on its video plane in a car */
   if (g_set.portrait && h != 480 && !plane) {          /* 480 lines are what is left when nothing else works: always lying */
     w = 720; h = 1280;
     used_w = w;
@@ -271,7 +271,7 @@ static void shape(int *pw, int *ph, int *uw, int *uh)
     if (used_h > h) used_h = h;
   } else {
     used_h = h;
-    used_w = plane ? 640 : (h * g_set.full_w / g_set.full_h + 2) & ~3;
+    used_w = plane ? h * 8 / 9 : (h * g_set.full_w / g_set.full_h + 2) & ~3;
     if (used_w > w) used_w = w;
   }
   *pw = w; *ph = h; *uw = used_w; *uh = used_h;
@@ -281,7 +281,7 @@ int session_dpi_normal(void)
 {
   int w, h, uw, uh;
   shape(&w, &h, &uw, &uh);
-  return 160 * uw / g_set.full_w;
+  return 160 * (video_plane() ? uw * 720 / h : uw) / g_set.full_w;      /* on an IHU 3.0 as at 720 lines, whichever is used */
 }
 
 static int of_picture(int rows, int ph, int dh)        /* rows of the plane from its edge on, in rows of a picture of ph that is shown dh high in the middle of it */
@@ -303,7 +303,7 @@ void session_open(int wireless)
   c.width = w; c.height = h; c.fps = video_plane() ? 30 : g_set.fps;
   c.margin_w = w - uw; c.margin_h = h - uh;
   cx = c.margin_w / 2; cy = c.margin_h / 2;
-  c.dpi = g_set.dpi ? g_set.dpi : 160 * uw * g_set.size / (g_set.full_w * 100);
+  c.dpi = g_set.dpi ? video_plane() ? g_set.dpi * h / 720 : g_set.dpi : 160 * uw * g_set.size / (g_set.full_w * 100);
   c.touch_w = uw; c.touch_h = uh;
   c.unacked = wireless && g_set.unacked < 8 ? 8 : g_set.unacked;      /* an answer takes longer through the air */
   c.touch_micros = g_set.touch_micros; c.ui_theme = g_set.ui_theme;
@@ -314,7 +314,7 @@ void session_open(int wireless)
   c.map_dpi = g_set.map && g_set.display && !car_small_display() ? g_set.map_dpi : 0;
   wide = g_set.map == MAP_LIVE;
   c.map_w = wide ? AA_MAP_LIVE_W : AA_MAP_H;
-  c.map_theme = g_set.map_theme ? g_set.map_theme : (at_night ? 2 : 1);     /* 0: follow the app's Theme (day or night as the car, unless set by hand), like the big picture; 1/2 force it */
+  c.map_theme = g_set.map_theme;     /* 0: the phone switches this map between day and night, like the main screen. 1: always light, 2: always dark. A theme sent here can't change until the phone reconnects */
   wide = wide && c.map_dpi;
   edges e[2] = { { 0 } }, told = { 0 };
   ours_map = wide && old_unit();                       /* a 3.2 has the same map, and shows it with map.c and plane.c */
@@ -452,7 +452,7 @@ int session_live_map(int *night)
   lock_out(&lk);
   return r;
 }
-void session_night(int n) { lock_in(&lk); at_night = n; if (core) aa_night(core, n); lock_out(&lk); }      /* the live map keeps the theme that its phone was told at the connection, see map_theme there */
+void session_night(int n) { lock_in(&lk); at_night = n; if (core) aa_night(core, n); lock_out(&lk); }
 void session_location(int lat, int lon) { lock_in(&lk); placed = 1; place_lat = lat; place_lon = lon; if (core) aa_location(core, lat, lon); lock_out(&lk); }
 void session_key(int code) { if (!core) return; sound_user(); lock_in(&lk); aa_key(core, code, 1); aa_key(core, code, 0); lock_out(&lk); }
 int session_talking(void) { if (!core) return 0; lock_in(&lk); int r = aa_talking(core); lock_out(&lk); return r; }
@@ -482,6 +482,15 @@ void session_video_again(void)                         /* a decoder that starts 
   lock_in(&lk);
   if (on_screen) { aa_video_focus(core, 0); aa_video_focus(core, 1); }
   lock_out(&lk);
+}
+
+int session_720(const char *why)
+{
+  if (g_set.lines_30 == 720 || !ihu30()) return 0;
+  LOGE("[session] 1080 lines: %s. 720 from now on, until 1080p is chosen again", why);
+  g_set.lines_30 = 720;
+  settings_save();
+  return 1;
 }
 
 void session_smaller(void)

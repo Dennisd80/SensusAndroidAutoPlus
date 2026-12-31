@@ -299,7 +299,30 @@ static int info_kept;
 /* While the second output is ours the car keeps the radio silent. A phone asks for it before it speaks and gives it back afterwards, and over a slow connection both come late: in a car the
  * radio was silent for 66, 22 and 187 s, for 4 s of speech in all. So a wish to speak over other sound is granted at once, and the car is asked when the speech is there */
 static int over, over_refused; static u32 over_end;    /* the phone may speak; the car did not give the output for it: from then on it is asked for first, as before; when the phone gave that back */
-static void second_output(void) { int r = ask_info(resources) & 0xFF; for (int i = 0; i < 12 && !info_ours; i++) Sleep(25); LOG("[sound] asked the car for its second output: %d, it is %s", r, info_ours ? "ours" : "not ours"); }
+/* What was asked for is given back in any case, also when the car has taken it away itself or did not give it: in a car an app that was closed while it had this output left it taken. The radio
+ * stayed silent after that, and the next run was refused it three times */
+static volatile int info_held, closes;
+static void second_back(void)
+{
+  if (!info_held) return;
+  int had = info_ours;
+  info_held = 0;
+  if (!had && info_kept) over = 1;                     /* the phone may still speak: when it does, the car is asked again */
+  LOG("[sound] the second output is given back: %d%s", give_info ? give_info(resources) & 0xFF : -1, had ? "" : ", though it is not ours any more");
+  info_ours = info_kept = 0;
+}
+static void second_output(void)
+{
+  for (int again = 0; again < 2 && !closes; again++) {
+    info_held = 1;
+    int r = ask_info(resources) & 0xFF;
+    for (int i = 0; i < 12 && !info_ours; i++) Sleep(25);
+    LOG("[sound] asked the car for its second output: %d, it is %s", r, info_ours ? "ours" : again ? "not ours again" : "not ours");
+    if (info_ours) { over_refused = 0; return; }
+    second_back();                                     /* a run before this one may have left it taken */
+    if (!again) Sleep(100);
+  }
+}
 static int speech_open, speech_held;                   /* the output is open for speech alone, without a wish for music; the phone has not given that sound back yet */
 
 /* The radio before the phone: when another source had the car's sound last, a phone that has only just connected does not get it. Many phones
@@ -442,8 +465,9 @@ static int play_on(int music)
   int e = 0, result = 1, k;
   u32 written = 0, asked = GetTickCount(), idle = asked, short_of = 0;
   if (music && info_ours && !info_guide) {                            /* what is spoken is mixed into the music from here on: the second output is not held beside it */
-    LOG("[sound] the second output is given back, the music has the sound: %d", give_info ? give_info(resources) & 0xFF : -1);
-    info_ours = info_kept = 0;
+    LOG("[sound] the music has the sound");
+    info_held = 1;
+    second_back();
   }
   DWORD device = sound_device(music ? 4 : 3, music ? "music" : "the second output");
   for (k = 0; k < 2; k++) {
@@ -506,6 +530,7 @@ static DWORD sound_thread(void *unused)
   w_write = dll_function(dll, "waveOutWrite"); w_reset = dll_function(dll, "waveOutReset");
   int asks = find_owner();
   { wchar_t w[320]; radio_file(w); radio_first = ihu_file_exists(w); }
+  if (asks && ask_info && give_info && g_set.radio_guidance && !old_unit()) LOGD("[sound] should the last run have left the second output taken, it is given back: %d", give_info(resources) & 0xFF);
   __atomic_store_n(&owner_ready, 1, __ATOMIC_RELEASE);
   if (!asks) LOGE("[sound] nobody to ask for the car's sound: there will be none");
   else for (int i = 0; i < 6; i++) sound_device(i, "type");
@@ -526,12 +551,13 @@ static DWORD sound_thread(void *unused)
       if (!sound_ours) LOG("[sound] stopped, the car is told: %d", stopped(resources) & 0xFF);
     } else if (second) {
       failed = play_on(0) ? 0 : failed + 1;
-      if (info_ours && !info_kept) { LOG("[sound] the second output is given back: %d", give_info ? give_info(resources) & 0xFF : -1); info_ours = 0; }
+      if (!info_ours || !info_kept) second_back();
     } else for (int i = 0; i < AA_STREAMS; i++) if (waiting(i) && (i == AA_MEDIA || __atomic_load_n(&voice_way, __ATOMIC_ACQUIRE) == V_MIX)) {      /* nowhere to play it */
       static u32 told;
       if (GetTickCount() - told > 5000) { told = GetTickCount(); LOG("[sound] %s from the phone is not played: the car's sound is another's", names[i]); }
       ring_set_out(&rings[i], ring_in(&rings[i])); rings[i].playing = 0;
     }
+    if (!info_ours && !info_guide) second_back();      /* the car has taken it away between two sentences */
     if (failed == 5) { failed++; LOGE("[sound] given up until the app is started again"); }
     if (failed) Sleep(500);
   }
@@ -650,6 +676,13 @@ static DWORD voice_thread(void *unused)
 }
 
 void sound_focus(int w) { __atomic_store_n(&wish, w, __ATOMIC_RELAXED); __atomic_store_n(&wish_new, 1, __ATOMIC_RELEASE); if (wake) SetEvent(wake); }
+void sound_end(void)                                    /* the app closes. The sound's thread may be in the middle of a sentence, and the car keeps the radio silent for as long as it is not told */
+{
+  closes = 1;
+  if (!info_ours && !info_held && !info_guide) return;
+  info_held = 0;
+  LOG("[sound] the app closes: the second output is given back: %d", give_info ? give_info(resources) & 0xFF : -1);
+}
 void sound_quiet(void) { __atomic_store_n(&quiet, 1, __ATOMIC_RELEASE); if (wake) SetEvent(wake); }
 void sound_start(void)
 {
