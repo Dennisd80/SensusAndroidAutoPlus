@@ -237,6 +237,7 @@ static DWORD log_thread(void *unused)
   touch_stack(6);
   for (u32 looked = GetTickCount() - 3000; ; ) {
     to_disk();
+    settings_again();
     if (GetTickCount() - looked >= 5000) { looked = GetTickCount(); sticks(); }
     WaitForSingleObject(wake, 200);
   }

@@ -256,6 +256,9 @@ missing = set()                                        # functions that a GetPro
 gl_calls = {}
 
 
+held_files = {}                                         # by name: another program has it open, so it cannot be written; how often that was tried
+
+
 class Car:
     tongue = "en"                                      # the language the unit reports
     sound_free, second_free, mic_free, mic_works, mic_flows, listener, hu, night = True, False, True, True, True, 0, 0, 0
@@ -616,7 +619,10 @@ def on_call(_uc, at, _size, _):
             r = handle("dum") if there else handle("beside") if name == "DUM3:" and Usb.beside else 0xFFFFFFFF; last_error = 0 if r != 0xFFFFFFFF else 55
         else:
             p = real(name)
-            try: r = handle(open(p, "rb" if not w else "r+b" if how == 4 and os.path.exists(p) else "w+b"))
+            try:
+                if w and os.path.basename(p) in held_files: held_files[os.path.basename(p)] += 1; raise PermissionError
+                r = handle(open(p, "rb" if not w else "r+b" if how == 4 and os.path.exists(p) else "w+b"))
+            except PermissionError: r, last_error = 0xFFFFFFFF, 32
             except OSError: r, last_error = 0xFFFFFFFF, 2
     elif n == "ReadFile":
         f = files[arg(0)]
@@ -4825,6 +4831,16 @@ def story_262():
     check("an exit whose number is not in its place stays English", last()[0] == ("Kreis = rund" if there else "Roundabout") + ", exit 2" and props["distance"] == "Exit 2", (last(), props["distance"]))
     if there: check("the log names what was left out, and settings.txt keeps the choice", the_log().count("[lang] left out") == 2 and "[lang] xx, by settings.txt: there, 256 texts" in the_log(), the_log()[-900:]); emit("command(int,int)", 11, 2); check("  after a change of another", "language = xx-Yy" in open(os.path.join(DATA, "settings.txt")).read())
     else: check("the log says that there is none", "[lang] sv, by the unit: English, 0 texts" in the_log())
+
+
+def story_263():
+    """settings.txt is open in another program just when something is changed"""
+    path = os.path.join(DATA, "settings.txt"); text = lambda: open(path).read() if os.path.exists(path) else ""
+    start(); place(4); advance(2000)
+    held_files["settings.txt"] = 0; emit("command(int,int)", 3, 480); advance(3000); tries = held_files.pop("settings.txt")
+    check("the file is held: tried again, and said once", "resolution = 480" not in text() and 3 <= tries <= 12 and the_log().count("cannot be saved, error 32") == 1, (tries, the_log().count("cannot be saved")))
+    advance(1200); check("free again: written by itself", "resolution = 480" in text(), text()[-300:])
+    n = os.stat(path).st_mtime_ns; advance(3000); check("once", os.stat(path).st_mtime_ns == n)
 
 
 try:

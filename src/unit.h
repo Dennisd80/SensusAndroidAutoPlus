@@ -93,6 +93,7 @@ typedef struct {
 extern settings g_set;
 void settings_load(void);
 void settings_save(void);
+void settings_again(void);                              /* what could not be written is tried again */
 extern volatile u32 settings_taken;                    /* how often settings came from a stick */
 int settings_text(const char *text, u32 n);            /* takes over what is in it; how many lines were understood */
 

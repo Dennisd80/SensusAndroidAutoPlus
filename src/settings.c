@@ -105,6 +105,8 @@ void settings_load(void)
   }
 }
 
+static volatile u32 unsaved;                           /* since when a change waits to be written; 0: none does */
+static int unsaved_told;
 void settings_save(void)
 {
   char t[1600];                                        /* not static: more than one thread saves */
@@ -120,11 +122,22 @@ void settings_save(void)
   if (o < 0) o = 0;
   if (o > (int)sizeof t) o = (int)sizeof t;
   path_of(w);
+  /* Another program may have it open: a service reads it now and then, and nobody can write it meanwhile (error 32, seen in a car, where three choices were not written). settings_again()
+   * writes it once it is free: this may be the thread of the window, which does not wait */
   HANDLE h = CreateFileW(w, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
-  if (h == INVALID_HANDLE_VALUE) { DWORD err = GetLastError(); lock_out(&lk); LOGE("[settings] cannot be saved, error %u", err); return; }
+  if (h == INVALID_HANDLE_VALUE) {
+    DWORD err = GetLastError();
+    int first = !unsaved_told++;
+    unsaved = GetTickCount() | 1;
+    lock_out(&lk);
+    if (first) LOGE("[settings] cannot be saved, error %u: again soon", err);
+    return;
+  }
+  unsaved = 0; unsaved_told = 0;
   WriteFile(h, t, (DWORD)o, &put, 0);
   FlushFileBuffers(h);                                 /* the car may cut the power at any moment */
   CloseHandle(h);
   lock_out(&lk);
   LOG("[settings] picture %d at %d, size %d%%, dpi %d, microphone %d, night %d, wireless %d", g_set.resolution, g_set.fps, g_set.size, g_set.dpi, g_set.mic, g_set.night, g_set.wireless);
 }
+void settings_again(void) { u32 at = unsaved; if (at && (int)(GetTickCount() - at) >= 500) settings_save(); }      /* the log's thread asks now and then */
