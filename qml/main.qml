@@ -150,19 +150,21 @@ Item {
 
     // ---- the colours, by the role they play: Material Design 3, dark, as SPAppstore ----
     property color back: "#131314"
-    property color card: "#1e1f20"
-    property color raised: "#2b2c2e"               // what can be pressed, and is not the main thing
-    property color line: "#444746"
+    property color card: "#1e1e21"
+    property color raised: "#2c2b30"               // what can be pressed, and is not the main thing
+    property color line: "#47464b"
     property color ink: "#e3e3e3"
     property color soft: "#c4c7c5"
-    property color primary: "#a8c7fa"              // the main thing to do
-    property color overPrimary: "#062e6f"
-    property color tonal: "#364050"
-    property color overTonal: "#d7e3f8"
-    property color chosen: "#004a77"               // the one that is used, and signs
-    property color overChosen: "#c2e7ff"
+    property color primary: "#d8b9ff"              // the main thing to do
+    property color overPrimary: "#3a1268"
+    property color tonal: "#3a3642"
+    property color overTonal: "#ece4f7"
+    property color chosen: "#5b3390"               // the one that is used, and signs
+    property color overChosen: "#f0e2ff"
     property color wrong: "#f2b8b5"
     property color good: "#6dd58c"                 // all is connected
+    property color accent: "#c9a4ff"               // the logo's colour, light enough for small letters
+    property color faint: "#9a9da0"                // what need not be read every time
 
     Rectangle {                                    // everything outside of the app's place stays see-through
         x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight
@@ -264,60 +266,82 @@ Item {
             Item {
                 visible: !plane.lacking
                 anchors.fill: parent
-                Ring {
-                    id: ring
-                    objectName: "ring"
-                    k: status.turn && status.song ? 0.36 : status.turn || status.song ? 0.5 : status.live ? 0.66 : !plane.connected ? (plane.wireless ? 0.5 : 0.6) : 0.72
-                    anchors.horizontalCenter: parent.horizontalCenter; y: status.turn || status.song || (plane.wireless && !plane.connected) ? 0 : 28
-                    reached: status.steps; going: status.under; failed: plane.stage === 8
-                    Behavior on k { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
-                }
-                Column {
-                    id: says
-                    anchors { top: ring.bottom; topMargin: status.live ? 6 : 12; horizontalCenter: parent.horizontalCenter }
-                    width: 640; spacing: 6
+                property real room: height - (way.visible ? way.height + 12 : 0) - (tune.visible ? tune.height + 12 : 0)
+                Column {                           // all of it in the middle of the room there is
+                    id: group
+                    width: parent.width; spacing: 0
+                    y: Math.max(0, (parent.room - height) / 2 - (status.turn || status.song ? 0 : 12))
+                    Behavior on y { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+                    Ring {
+                        id: ring
+                        objectName: "ring"
+                        k: status.turn && status.song ? 0.36 : status.turn || status.song ? 0.5 : status.live ? 0.7 : !plane.connected ? (plane.wireless ? 0.52 : 0.72) : 0.82
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        reached: status.steps; going: status.under; failed: plane.stage === 8
+                        Behavior on k { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+                    }
+                    Item { width: 1; height: status.live ? 10 : 20 }
                     Text {
                         objectName: "homeStep"; visible: status.under
-                        width: parent.width; horizontalAlignment: Text.AlignHCenter; color: plane.primary; font.pixelSize: 22
+                        width: parent.width; height: 34; horizontalAlignment: Text.AlignHCenter; color: plane.accent; font.pixelSize: 22
                         property variant model: ["Hello", "Secure", "Consent", "Setup", "Open", "Run"]      // the step that is under way; the first, the link, is done as soon as there is a phone
                         text: plane.tr(model[Math.max(0, Math.min(5, status.steps - 1))])
                     }
                     Text {
+                        id: headline
                         objectName: "homeHead"
-                        width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight; textFormat: Text.PlainText
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: 640; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight; textFormat: Text.PlainText
                         text: plane.videoBad ? plane.tr("Connected, but there is no picture") : status.live ? plane.tr("Android Auto is connected") : plane.head
-                        color: status.bad ? plane.wrong : status.live ? plane.good : plane.ink; font.pixelSize: 36
+                        color: status.bad ? plane.wrong : status.live ? plane.good : plane.ink; font.pixelSize: 38
+                        onTextChanged: turned.restart()      // what is new is seen to be new
+                        NumberAnimation { id: turned; target: headline; property: "opacity"; from: 0.25; to: 1; duration: 260; easing.type: Easing.OutCubic }
                     }
+                    Item { width: 1; height: 8 }
                     Text {
                         objectName: "homeDetail"
-                        width: parent.width; horizontalAlignment: Text.AlignHCenter; visible: text !== ""; wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight; textFormat: Text.PlainText
-                        color: plane.soft; font.pixelSize: 24; lineHeight: 1.12
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: 580; horizontalAlignment: Text.AlignHCenter; visible: text !== ""; wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight; textFormat: Text.PlainText
+                        color: plane.soft; font.pixelSize: 24; lineHeight: 1.15
                         text: plane.videoBad === 2 ? plane.tr("The last run ended while the car's video decoder was starting, so it is left alone. Try it only when parked.")
                             : plane.videoBad === 3 ? plane.tr("The car's video decoder does not start. Unplug the phone, wait ten seconds and plug it in again.")
                             : plane.videoBad ? plane.tr("The car's video decoder could not be used. The log says at which step.") : status.live ? plane.phone : plane.detail
                     }
-                    Text { objectName: "homeWays"; visible: !plane.connected; width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; maximumLineCount: 10; elide: Text.ElideRight; textFormat: Text.PlainText; color: plane.soft; font.pixelSize: text.length > 300 ? 19 : 21; lineHeight: 1.1; text: (plane.wireless && plane.byItself ? "By cable: plug the phone in and unlock it." : plane.tr("By cable: plug the phone in and unlock it. It does not matter if it is plugged in already. While this app is open, the car's own Android Auto leaves the phone alone."))
+                    Item { width: 1; height: 10; visible: ways.visible }
+                    Text { id: ways; objectName: "homeWays"; anchors.horizontalCenter: parent.horizontalCenter; visible: !plane.connected; width: 600; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; maximumLineCount: 10; elide: Text.ElideRight; textFormat: Text.PlainText; color: plane.faint; font.pixelSize: text.length > 300 ? 19 : 21; lineHeight: 1.1; text: (plane.wireless && plane.byItself ? "By cable: plug the phone in and unlock it." : plane.tr("By cable: plug the phone in and unlock it. It does not matter if it is plugged in already. While this app is open, the car's own Android Auto leaves the phone alone."))
                            + (!plane.wireless ? "" : plane.byItself ? "\n\nWithout a cable: pair the phone with the car's Bluetooth, leave its Wi-Fi on and turn on its Bluetooth tethering. The car's internet connection must be Bluetooth." : plane.air === 3 ? "\n\nWithout a cable: that part of the app does not start. In Homebrew, remove Android Auto+, restart the car's screen and install it again." : plane.air ? "\n\nWithout a cable: that part of the app does not run yet. It is being started, which can take half a minute." : "\n\n" + plane.tr("By Wi-Fi: join the car to the phone's hotspot. In Android Auto's settings on the phone, tap Version ten times for the developer mode, then menu: Start head unit server.")) }
-                }
-                Card {                             // whose sound: the car's own, or Android Auto's
-                    id: sound
-                    visible: plane.carAudio > 0 && !plane.videoBad
-                    anchors { top: says.bottom; topMargin: 12; horizontalCenter: parent.horizontalCenter }
-                    width: 620; height: 80
-                    Choice {
+                    Item { width: 1; height: 22; visible: sound.visible }
+                    Row {                          // whose sound: the car's own, or Android Auto's
+                        id: sound
                         objectName: "carAudio"
-                        x: 4; width: parent.width - 8; height: parent.height; name: "Sound"; values: [2, 1]; texts: ["Car audio", "AA"]; now: plane.carAudio
-                        onPicked: { if (value !== now) plane.command(36, value); }
+                        visible: plane.carAudio > 0 && !plane.videoBad
+                        anchors.horizontalCenter: parent.horizontalCenter; spacing: 18
+                        Text { height: 64; verticalAlignment: Text.AlignVCenter; text: plane.tr("Sound"); color: plane.soft; font.pixelSize: 24 }
+                        Rectangle {
+                            width: 484; height: 64; radius: 32; color: plane.card
+                            Rectangle { x: plane.carAudio === 1 ? 244 : 4; y: 4; width: 236; height: 56; radius: 28; color: plane.chosen; Behavior on x { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } } }
+                            Repeater {
+                                model: ["Car audio", "AA"]
+                                Item {
+                                    x: 4 + index * 240; y: 4; width: 236; height: 56
+                                    property bool mine: (plane.carAudio === 1) === (index === 1)
+                                    Rectangle { anchors.fill: parent; radius: 28; color: plane.overTonal; opacity: side.pressed ? 0.12 : 0 }
+                                    Text { anchors.centerIn: parent; text: plane.tr(modelData); color: parent.mine ? plane.overChosen : plane.soft; font.pixelSize: 24 }
+                                    MouseArea { id: side; anchors.fill: parent; anchors.topMargin: -12; anchors.bottomMargin: -12; onClicked: { if (!parent.mine) plane.command(36, index === 1 ? 1 : 2); } }
+                                }
+                            }
+                        }
                     }
-                }
-                Row {
-                    objectName: "homeButtons"
-                    anchors { top: sound.visible ? sound.bottom : says.bottom; topMargin: 14; horizontalCenter: parent.horizontalCenter }
-                    spacing: 16
-                    Press { visible: plane.videoBad === 2; width: 280; strong: true; label: "Try anyway"; onHit: plane.command(9, 0) }
-                    Press { visible: status.live && (plane.projecting === 0 || plane.pages === 1) && plane.videoBad === 0; width: 360; strong: true; label: "Back to Android Auto"; onHit: plane.openPhone() }
-                    Press { width: 240; strong: plane.stage > 6; label: "Try again"; onHit: plane.command(1, 0) }
-                    Press { visible: plane.wireless && (plane.byItself || plane.air) && !plane.connected; width: 240; label: "Force Wi-Fi"; onHit: plane.command(34, 0) }     // for tests: without a cable, at once
+                    Item { width: 1; height: 22 }
+                    Row {
+                        objectName: "homeButtons"
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 16
+                        Press { visible: plane.videoBad === 2; width: 280; strong: true; label: "Try anyway"; onHit: plane.command(9, 0) }
+                        Press { visible: status.live && (plane.projecting === 0 || plane.pages === 1) && plane.videoBad === 0; width: 360; strong: true; label: "Back to Android Auto"; onHit: plane.openPhone() }
+                        Press { width: 240; strong: plane.stage > 6; label: "Try again"; onHit: plane.command(1, 0) }
+                        Press { visible: plane.wireless && (plane.byItself || plane.air) && !plane.connected; width: 240; label: "Force Wi-Fi"; onHit: plane.command(34, 0) }     // for tests: without a cable, at once
+                    }
                 }
                 Card {
                     id: way
