@@ -131,6 +131,7 @@ void aa_map_done(aa *s, int frames);
 void aa_audio_focus(aa *s, int state, int by_itself);  /* AA_FOCUS_..., by_itself: not the answer to a wish of the phone */
 void aa_driving(aa *s, int bits);
 void aa_night(aa *s, int night);
+void aa_phone_bluetooth(aa *s, char out[18]);          /* the phone's address in Bluetooth, "": it has not asked for the car's. Not for a log */
 void aa_calls(aa *s);                                  /* with bluetooth_waits: a phone has been in the car's Bluetooth, so this one need not wait any more */
 void aa_location(aa *s, int lat_e7, int lon_e7);       /* where the car is, in degrees x 10^7 */
 void aa_mic(aa *s, const short *pcm, int samples);

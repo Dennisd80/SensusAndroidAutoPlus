@@ -48,6 +48,7 @@ struct aa {
   identity id;
   tls tls;
   int stage, tls_on, plain_done, greeted_again, talking, voice_try, bluetooth_asked;
+  char phone_bt[18];                                   /* the phone's own address in Bluetooth, as it told it with its question; never in a log */
   u8 flight[8192];                                     /* what TLS says in one go, see push_tls */
   u32 flight_n;
   u32 voice_at;
@@ -697,12 +698,15 @@ static void bluetooth_answer(aa *s)
 }
 static void on_bluetooth(aa *s, int id, const u8 *p, u32 n)
 {
-  (void)p; (void)n;                                    /* its own address, and how it would pair */
+  pbr r;                                               /* its own address, and how it would pair */
   if (id != 0x8001) return;
+  pb_read(&r, p, n);
+  while (pb_next(&r)) if (r.field == 1 && r.type == 2 && r.len == 17) { memcpy(s->phone_bt, r.data, 17); s->phone_bt[17] = 0; }
   say(s, AA_INFO, "[aa] the phone asks for the car's Bluetooth, for calls: %s", s->conf.bluetooth_waits ? "it is to wait until the car has one there" : "it may connect");
   s->bluetooth_asked = 1;
   bluetooth_answer(s);
 }
+void aa_phone_bluetooth(aa *s, char out[18]) { memcpy(out, s->phone_bt, 18); out[17] = 0; }
 void aa_calls(aa *s)
 {
   if (!s->conf.bluetooth_waits) return;
@@ -1019,7 +1023,7 @@ void aa_start(aa *s, const aa_config *c)
 {
   u32 now = s->host.ms(s->host.ctx);
   s->conf = *c;
-  s->have = 0; s->tls_on = 0; s->plain_done = 0; s->greeted_again = 0; s->talking = 0; s->voice_try = 0; s->bluetooth_asked = 0; s->ping_open = 0; s->first = s->last = 0;
+  s->have = 0; s->tls_on = 0; s->plain_done = 0; s->greeted_again = 0; s->talking = 0; s->voice_try = 0; s->bluetooth_asked = 0; s->phone_bt[0] = 0; s->ping_open = 0; s->first = s->last = 0;
   s->kinds = 0;
   s->map_on = 1; s->map_set = 0; s->map_told = -1;
   s->below = s->below_told = 0; s->layout_at = 0; s->theme_at = s->sent_at = s->video_at = 0;

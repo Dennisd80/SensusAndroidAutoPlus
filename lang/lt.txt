@@ -196,3 +196,10 @@ At next start = Kitą kartą
 The phone or its adapter is not ready. It is asked again by itself, or at once with Try again. = Telefonas arba jo adapteris nepasiruošęs. Bus bandoma vėl savaime arba iškart paspaudus „Bandyti vėl“.
 The phone or its adapter is not ready. Press Try again, or plug it in again. = Telefonas arba jo adapteris nepasiruošęs. Spauskite „Bandyti vėl“ arba prijunkite jį iš naujo.
 The phone or adapter refused the connection. It may not accept the certificate. Check the log. = Telefonas arba adapteris atmetė ryšį. Galbūt jis nepriima sertifikato. Žiūrėkite žurnalą.
+
+; Newer ones: the warning about calls, the button on the full picture
+The phone is not connected to the car's Bluetooth: calls will not go through the car. = Telefonas neprijungtas prie automobilio „Bluetooth“: skambučiai neis per automobilį.
+Don't show again = Daugiau nerodyti
+OK = Gerai
+Call warning = Įspėjimas dėl skambučių
+On = Įjungta
