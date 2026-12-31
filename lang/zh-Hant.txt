@@ -95,7 +95,7 @@ Voice volume = 語音音量
 Directions, assistant = 導航與語音助理
 Voice channel = 語音聲道
 With music = 與音樂共用
-Car's own = 原廠語音聲道
+Car's own = 原廠聲道
 Position = 定位來源
 Phone = 手機
 Car = 車機
@@ -178,3 +178,18 @@ the Wi-Fi connection has broken = Wi-Fi 連線已中斷。
 the Wi-Fi connection has ended = Wi-Fi 連線已結束。
 the car's own Android Auto was reading from the phone as well = 原廠 Android Auto 也在讀取手機資料。
 the USB driver gives nothing but errors = USB 驅動程式持續回報錯誤。
+
+; Newer ones: the sound of the car or the phone, the microphone, wireless adapters
+Sound = 聲音
+Car audio = 車輛音訊
+Stops = 停止
+Stays on = 繼續播放
+Mic channel = 麥克風聲道
+Shared = 共用
+At next start = 下次啟動時
+The phone or its adapter is not ready. It is asked again by itself, or at once with Try again. = 手機或其轉接器尚未就緒。系統會自動重試，也可以按「重試」立即重試。
+The phone or its adapter is not ready. Press Try again, or plug it in again. = 手機或其轉接器尚未就緒。請按「重試」，或重新插上。
+The phone or adapter refused the connection. It may not accept the certificate. Check the log. = 手機或轉接器拒絕連線，可能是不接受憑證。請查看記錄。
+Map motion = 地圖動態
+Off = 一般
+Smooth = 流暢
