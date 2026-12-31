@@ -190,6 +190,7 @@ static DWORD radio_thread(void *unused)
         __atomic_store_n(&playing, now, __ATOMIC_RELEASE);
         if (now == OURS) { given(); __atomic_store_n(&pending, 0, __ATOMIC_RELEASE); }
         else if (now != CARPLAY && now != ANDROID_AUTO && now != g_set.last_source) { g_set.last_source = now; settings_save(); }      /* what a phone played cannot go on without it */
+        __atomic_store_n(&took_at, 0, __ATOMIC_RELEASE);      /* what was asked for has come, or something else: the next wish is a new request, not one that is "on its way" */
       }
     }
     u32 t = __atomic_load_n(&took_at, __ATOMIC_ACQUIRE);

@@ -9,6 +9,8 @@ static int rows;
 static void (*work)(int who, int from, int to);
 static HANDLE go, done, second;
 static int tried;
+static u32 (*meanwhile)(void);                         /* what the one who asks does while it waits for the helper: it says in how many ms anew, 0 to 100 */
+void bands_meanwhile(u32 (*fn)(void)) { meanwhile = fn; }
 
 static u32 stripes(int who)
 {
@@ -51,7 +53,7 @@ u32 bands_paint(void (*fn)(int who, int from, int to), int n)      /* one asks a
   if (go) { offer = OFFERED; __sync_synchronize(); SetEvent(go); }
   mine = stripes(0);
   if (go && !__sync_bool_compare_and_swap(&offer, OFFERED, NONE)) {
-    while (WaitForSingleObject(done, 100)) {           /* it is at its last rows, which must not be let go under it: no way out before. Only if it has died: it touches nothing any more */
+    while (WaitForSingleObject(done, meanwhile ? meanwhile() : 100)) {           /* it is at its last rows, which must not be let go under it: no way out before. Only if it has died: it touches nothing any more */
       if (WaitForSingleObject(second, 0)) continue;
       LOGE("[bands] the second painter has died: one paints all of it from now on");
       go = 0;

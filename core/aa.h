@@ -22,8 +22,8 @@ enum aa_event {
   AA_EV_MIC,                                           /* a: 1 open, 0 close */
   AA_EV_TURN,                                          /* a: aa_sign, b: 1 the phone guides, 0 it does not, text: what to do, or the street */
   AA_EV_DISTANCE,                                      /* text: how far it is to there, "350 m" */
-  AA_EV_SONG,                                          /* a: 0 the title, 1 who plays it, 2 the album, text */
-  AA_EV_PLAYING,                                       /* a: 1 it plays, 0 it does not */
+  AA_EV_SONG,                                          /* a: 0 the title, 1 who plays it, 2 the album, text; 3 how long it is, b: in s, 0: not said. That one comes first */
+  AA_EV_PLAYING,                                       /* a: 1 it plays, 0 it does not, b: how far into the song it is, in s. Each second while it plays */
   AA_EV_MAP,                                           /* a: 1 the small map starts, 0 it stops */
   AA_EV_LANES,                                         /* text: the lanes before the next turn, from the left, a space between them. Of a lane each arrow, 1 to 9 (LaneShape:
                                                           straight, then left and right of slight, normal, sharp, U-turn; 0 unknown), and 'A' + this if it is one to take: "4 B1 B".
