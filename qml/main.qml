@@ -249,7 +249,7 @@ Item {
                        color: plane.stage === 8 ? plane.wrong : tile.live ? plane.good : plane.ink
                        text: tile.live ? "Android Auto" : plane.lacking ? plane.tr("One thing is missing") : plane.head }
                 Text { width: parent.width - (tileSound.visible ? 104 : 0); visible: text !== ""; wrapMode: Text.WordWrap; maximumLineCount: tileSound.visible ? 2 : 5; elide: Text.ElideRight; font.pixelSize: text.length > 90 ? 22 : 24; color: plane.soft; textFormat: Text.PlainText
-                       text: tile.live ? plane.tr("Tap to open it") + (plane.phone !== "" ? ". " + plane.phone : "") : plane.lacking ? plane.tr("Tap to see what") : plane.detail }
+                       text: tile.live ? plane.tr("Tap to open it") : plane.lacking ? plane.tr("Tap to see what") : plane.detail }
                 Item { width: 1; height: 8; visible: tileSound.visible }
                 Rectangle {                        // as on the full page, without its name: there is no room for it
                     id: tileSound

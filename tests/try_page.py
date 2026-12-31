@@ -31,7 +31,7 @@ def put(**k):
 
 def waiting(): put(stage=0, connected=0, got=0, projecting=0, head="Connect your phone", detail="Plug the phone in and unlock it.", phone="", guiding=0, songTitle="")
 def step(n):                                           # so many of the seven are done
-    if n >= 7: put(stage=6, connected=1, got=6, head="Android Auto", detail="", phone="A phone", projecting=1); return
+    if n >= 7: put(stage=6, connected=1, got=6, head="Android Auto", detail="", phone="Pixel 8", projecting=1); return
     put(stage=min(5, max(1, n)), connected=1, got=n, projecting=0, head=HEADS[max(0, min(5, n - 1))], detail="This takes a few seconds.")
 
 
