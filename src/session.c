@@ -123,7 +123,7 @@ out:
   lock_in(&ui_lk);
   ui.stage = stage;
   if (stage != AA_RUNNING) ui.projecting = ui.guiding = ui.playing = ui.exit = ui.exit_angle = ui.lanes[0] = 0;
-  if (stage == AA_VERSION) ui.title[0] = ui.artist[0] = ui.album[0] = 0;
+  if (stage == AA_VERSION) ui.title[0] = ui.artist[0] = ui.album[0] = 0, ui.at = ui.lasts = 0;
   lock_out(&ui_lk);
 }
 
@@ -139,7 +139,7 @@ static void on_map(void *c, const u8 *p, u32 n, u32 ts, int config)
   (void)c;
   if (!map_ours) map_push(p, n, config);
   else if (map_over) aa_map_done(core, 1);
-  else cluster_push(p, n, ts, config);
+  else if (cluster_push(p, n, ts, config)) aa_map_done(core, 1);
 }
 static void on_cover(void *c, const u8 *p, u32 n) { (void)c; dim_cover(p, n); }
 static void on_turn_picture(void *c, const u8 *p, u32 n) { (void)c; dim_turn_picture(p, n); }
@@ -150,13 +150,14 @@ static void on_aac(void *c, const u8 *p, u32 n) { (void)c; sound_aac(p, n); }
 static int turn_ours, turn_refused, turn_proven;                    /* the next turn on the driver display's map is ours to show; the phone would not have it */
 int session_turn_ours(void) { return turn_ours; }
 static volatile int map_low;                           /* 1: this phone keeps its map above the song's place; -1: there is no room for the song at all; 0: it was not asked to */
-int session_map_low(void) { return map_low > 0 && !map_over; }
+int session_map_low(void) { return map_over ? 0 : map_low; }
 int session_song_fits(void) { return map_low >= 0 && !map_over; }      /* Music switched on in a session that began without it: the song is there at once, over the map's lower edge, and from the next connection on the map is above it */
 int session_map_light(void) { return g_set.map_theme ? g_set.map_theme == 1 : !at_night; }
 
 static void on_event(void *c, int e, int a, int b, const char *t)
 {
-  static int other_exit;
+  static int other_exit, last_song;                    /* last_song: how far the one before this was, */
+  static u32 last_song_at;                             /* when the next one came */
   (void)c;
   switch (e) {
   case AA_EV_STAGE:
@@ -195,9 +196,17 @@ static void on_event(void *c, int e, int a, int b, const char *t)
     lock_out(&ui_lk);
     break;
   case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); far_at = GetTickCount(); lock_out(&ui_lk); break;
-  case AA_EV_SONG: lock_in(&ui_lk); if (a == 2) put(ui.album, sizeof ui.album, t); else if (a) put(ui.artist, sizeof ui.artist, t); else put(ui.title, sizeof ui.title, t); lock_out(&ui_lk); break;
+  case AA_EV_SONG:
+    lock_in(&ui_lk);
+    if (!a && ui.title[0] && !str_eq(ui.title, t)) { if (ui.at) last_song = ui.at, last_song_at = GetTickCount(); ui.at = 0; }      /* the next song: how far it is comes a second later, and until then the last one's stood there */
+    if (a == 3) ui.lasts = b; else if (a == 2) put(ui.album, sizeof ui.album, t); else if (a) put(ui.artist, sizeof ui.artist, t); else put(ui.title, sizeof ui.title, t); lock_out(&ui_lk); break;
   case AA_EV_LANES: lock_in(&ui_lk); put(ui.lanes, sizeof ui.lanes, t); lock_out(&ui_lk); break;
-  case AA_EV_PLAYING: sound_playing(a); lock_in(&ui_lk); ui.playing = a; lock_out(&ui_lk); break;
+  case AA_EV_PLAYING:
+    sound_playing(a);
+    lock_in(&ui_lk); ui.playing = a;
+    if (last_song && b >= last_song && b <= last_song + 2 && GetTickCount() - last_song_at < 1500) last_song = 0;      /* once more the last one's, after the next one's title: the phone does so, and 0:00 0:06 0:01 was seen */
+    else ui.at = b, last_song = 0;
+    lock_out(&ui_lk); break;
   }
 }
 
@@ -410,7 +419,7 @@ void session_open(int wireless)
   LOG("[session] a new one, %s: %dx%d at %d, of which %dx%d from %d,%d is shown on %dx%d, %d dpi", wireless ? "over Wi-Fi" : "on the cable", w, h, c.fps, uw, uh, cx, cy, g_set.full_w, g_set.full_h, c.dpi);
   LOG("[session] with: driver display %d, its map %d (%s), protocol %d, small layout %d, microphone %d, wireless %d, take over %d, %d pictures ahead, music %s, IHU 3.0 %d, OpenMAX %s", g_set.display, g_set.map,
       !c.map_dpi ? "not offered" : ours_map ? "in the car's own way" : wide ? "live" : "still", c.protocol, g_set.small_layout, g_set.mic, g_set.wireless, g_set.take_over, c.unacked, c.aac ? "as AAC" : "plain", ihu30(), old_unit() ? "no" : "yes");
-  lock_in(&ui_lk); ui.phone[0] = ui.turn[0] = ui.distance[0] = ui.title[0] = ui.artist[0] = 0; ui.projecting = ui.guiding = ui.playing = ui.sign = ui.exit = ui.exit_angle = 0; lock_out(&ui_lk);
+  lock_in(&ui_lk); ui.phone[0] = ui.turn[0] = ui.distance[0] = ui.title[0] = ui.artist[0] = 0; ui.projecting = ui.guiding = ui.playing = ui.sign = ui.exit = ui.exit_angle = ui.at = ui.lasts = 0; lock_out(&ui_lk);
   video_start(w, h, cx, cy, uw, uh);
   lock_in(&lk);
   by_air = wireless;
@@ -614,6 +623,7 @@ void session_touch(int kind, int id, int x, int y)
   int n = 0, at = -1;
   if (session_stage() != AA_RUNNING) return;
   if (kind == 0) { video_touched(); sound_user(); }
+  if (video_plane()) graph30_finger();
   lock_in(&lk);
   for (int i = 0; i < FINGERS; i++) if (finger[i].used && finger[i].id == id) at = i;
   if (kind == 0 && at < 0) for (int i = 0; i < FINGERS && at < 0; i++) if (!finger[i].used) { at = i; finger[i].used = 1; finger[i].id = id; }

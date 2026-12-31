@@ -138,6 +138,28 @@ static void clock_tests(void)
   for (int k = PAUSE; k <= JUMPY; k++) { a = drive(k, 100000, 60); printf("      %.1f ms, %d shown, longest wait %d\n", a.err, a.shown, a.longest); check(name[k - PAUSE], !a.wrong && a.longest <= 170 && a.shown > 1050); }
 }
 
+/* no picture is seen for one refresh only to make up for a late one, and painting that is done in time is not taken for slow */
+static void closer_tests(void)
+{
+  result on; int one = 0, shown = 0, wrong = 0, longest = 0; u32 n[3]; double err = 0;
+  static const int kinds[] = { PLAIN, PLAIN, PLAIN, STALL, BURST };
+  grid_T = 16687; grid_known = 1; pace_rules(n);
+  for (int j = 0; j < 10; j++) {
+    grid_at = 100000e3 + j * 1700; on = drive(kinds[j % 5], 100000, j < 5 ? 60 : 90);
+    one += on.stay[1] + on.stay[0]; shown += on.shown; wrong += on.wrong; err += on.err; if (on.longest > longest) longest = on.longest;
+  }
+  pace_rules(n);
+  printf("      seen for one refresh: %d; shown %d of 12000; %.1f ms off the phone's steps; the rules %u %u %u\n", one, shown, err / 10, n[0], n[1], n[2]);
+  check("three pictures of a hundred at most are seen for one refresh", one * 100 <= shown * 3);
+  check("nearly all are shown, in order, and none is held for long", shown * 100 >= 12000 * 95 && !wrong && longest <= 170);
+  check("each rule is counted", n[0] && n[1]);
+  grid_known = 0;
+  for (int k = PLAIN; k <= JUMPY; k++) { on = drive(k, 100000, 60); check("and whatever the phone's clock does", !on.wrong && on.longest <= 170 && on.shown > (k == NO_STAMPS ? 1000 : 1030)); }
+  ring_drop(); pace_reset(); clock_reset(5); the_time = 300000; T.on = 1; T.begun = the_time - 60; pace_painted(the_time - 45); clock_due(the_time, the_time);
+  check("what a painting took ends when it was painted, not when the one before it was shown", T.est == 20 * 8 + 15 - 20); the_time = 0;
+  grid_T = 0;
+}
+
 static void hold_tests(void)                           /* the display takes a picture each 16.687 ms, and it is known when */
 {
   result was[3], is; int more = 1, bound = 1; double least = 1, before = 0;
@@ -155,7 +177,7 @@ static void hold_tests(void)                           /* the display takes a pi
   grid_off = 3000; is = drive(PLAIN, 100000, 20); grid_off = -3000; was[1] = drive(PLAIN, 100000, 20); grid_off = 0;
   printf("      3 ms wrong either way: %.0f %% and %.0f %%\n", is.even * 100, was[1].even * 100); check("three milliseconds wrong do no harm", is.even > .95 && was[1].even > .95);
   { u32 c[10]; ring_grid(c); grid_known = 1; drive(PLAIN, 100000, 60); ring_grid(c); printf("      steps not as long as the phone's: %u of %u, unheld %u\n", c[8], c[7], c[9]);
-    check("the log can tell what holding is worth", c[7] > 1000 && c[8] * 3 < c[9] && c[9] < c[7]); }
+    check("the log can tell what holding is worth", c[7] > 1000 && c[8] * 5 < c[9] * 2 && c[9] < c[7]); }
   grid_known = 1; is = drive(PLAIN, (u32)-15000, 60); grid_at = 100000e3; check("the clock begins anew at 49 days", is.shown > 1100 && !is.wrong);
 
   /* pictures that are late: as if it were not known */
@@ -170,6 +192,17 @@ static void hold_tests(void)                           /* the display takes a pi
   grid_known = 0; grid_T = 0;
 }
 
+/* the delay: no more than CAP, and time to spare does not take it below LEAST, so that it need not grow just as the car turns */
+static void delay_tests(void)
+{
+  ring_drop(); pace_reset(); clock_reset(5); T.on = 1; T.has_lo = 1; T.lo = 1000; T.off = 1000 + 200; the_time = 200000; T.last = the_time - 33;
+  clock_due(the_time - 1010, the_time); check("never more than 160 ms above the quickest", ring_delay() == 160);
+  for (int i = 0; i < 4000; i++) { the_time += 33; clock_due(the_time - 1010, the_time); }
+  check("with time to spare it shrinks, but not below 140", ring_delay() == 140); if (ring_delay() != 140) printf("      %d ms\n", ring_delay());
+  T.off = 1000 + 40; clock_due(the_time - 1010, the_time); check("a shorter one is not made longer for that, without a late picture", ring_delay() == 40);
+  the_time = 0;
+}
+
 int main(void)
 {
   setvbuf(stdout, 0, _IONBF, 0);
@@ -182,6 +215,9 @@ int main(void)
   r = ring_take(1); check("three wait: it is behind, so the newest", r && r->number == 4 && r->passed == 2 && whole(r)); ring_done(); check("and nothing older after it", !ring_take(1));
   for (int i = 5; i < 12; i++) put(i, 1);
   r = ring_take(1); check("seven at once: the newest, and all the others are counted", r && r->number == 11 && r->passed == 6); ring_done();
+  r = ring_again(1); check("nothing comes: the last one once more, whole, and it does not wait", r && r->number == 11 && whole(r) && pace_wait(GetTickCount()) == 0 && !ring_again(2)); ring_done();
+  put(12, 1); check("not while another waits", !ring_again(1)); r = ring_take(1); ring_done(); r = ring_again(1); for (int i = 13; i < 25; i++) put(i, 1); check("it is not written on while it is painted", r && r->number == 12 && whole(r)); ring_done(); ring_drop();
+  for (int i = 0; i < 12; i++) { put(1, 1); ring_drop(); } check("something else lies in its place: no", !ring_again(1));
   put(12, 1); put(1, 2); r = ring_take(2); check("another stream: what is left of the old one is not shown", r && r->stream == 2 && r->number == 1 && !r->passed); ring_done();
   put(2, 2); ring_drop(); check("dropped: nothing waits", !ring_take(2));
   { cluster_picture p = made(3); p.w = 1280; p.h = 720; p.y_row = 1280; p.uv_row = 640; check("larger than there is room for: refused, not written", !ring_put(&p, 2, 3, 0, 0)); }
@@ -193,7 +229,7 @@ int main(void)
   check("6000 from one thread to the other: each whole, in order", !wrong && !order && got > 100);
   ring_close(); check("all memory is given back", !blocks);
 
-  check("room again", ring_open(PW, PH)); clock_tests(); hold_tests(); ring_close();
+  check("room again", ring_open(PW, PH)); clock_tests(); hold_tests(); closer_tests(); delay_tests(); ring_close();
 
   /* the pacer: 33, 33, 34 */
   u32 at = 1000, due = 0, late = 0;

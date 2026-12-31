@@ -36,7 +36,7 @@ STORY = sys.argv[1] if len(sys.argv) > 1 else "1"
 VERBOSE = "-v" in sys.argv
 PKG = os.path.join(HERE, "build", "pkg")
 COMES = ("160", "170", "179", "217", "218", "219", "235", "121", "122", "123", "124", "125", "126", "127", "128", "129", "130", "131", "161", "162", "163", "164", "165", "166", "167", "168", "169", "171", "172", "173", "174", "175", "176", "177", "178")      # a phone without a cable: 160 the app's side (and 170, 179), the others the service's
-TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135", "139", "140", "141", "149", "157", "159", "220", "222", "223", "224", "225", "226", "227", "228", "229", "230", "231", "232", "233", "234", "237") else None      # python build.py test: with stand-ins for the map's decoder and surface
+TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135", "139", "140", "141", "149", "157", "159", "220", "222", "223", "224", "225", "226", "227", "228", "229", "230", "231", "232", "233", "234", "237", "300", "301", "302", "303", "304") else None      # python build.py test: with stand-ins for the map's decoder and surface
 CPU = os.environ.get("CPU", "A9")                        # A9: the processor of an IHU 3.0; A15: of a 3.2
 OUT = os.path.join(HERE, "build", "emulate", CPU + "-" + STORY + os.environ.get("PLACE", ""))
 CERTS = os.path.join(HERE, "build", "host", "certs")
@@ -448,7 +448,7 @@ VIDEO, unit30 = 0x40000000, None                       # an IHU 3.0: its video m
 def make_30(plane=False, **k):
     """plane: as the unit comes, with its own filters and video plane (graph30.c); otherwise the setting that asks for vdp.c"""
     global unit30
-    if STORY not in ("139", "140", "141", "142", "157", "159", "220", "221", "222", "223", "224", "225", "226", "227", "228", "229", "230", "231", "232", "233", "234", "237"): Plane.fails = "DTD1:"      # a unit without that driver: the map goes into the car's own two buffers
+    if STORY not in ("139", "140", "141", "142", "157", "159", "220", "221", "222", "223", "224", "225", "226", "227", "228", "229", "230", "231", "232", "233", "234", "237", "300", "301", "302", "303", "304"): Plane.fails = "DTD1:"      # a unit without that driver: the map goes into the car's own two buffers
     missing.add("libomxr_core.dll"); uc.mem_map(VIDEO, second.SIZE)
     if not plane: os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("decoder_30 = 1\r\n")
     unit30 = second.Second(uc.mem_read, uc.mem_write, VIDEO, lambda name: events.__setitem__(Usb.events[name], True), picture, **k)
@@ -706,7 +706,7 @@ def on_call(_uc, at, _size, _):
         else:
             assert code == 0x80000008 and arg(3) == 4 + 12 * u32(a) and arg(5) == 16, hex(code)
             Plane.painter = current; old, r = Plane.shown(), int("write" not in Plane.fails)
-            if old in Plane.pieces.values() and Plane.frames and STORY in ("22", "25"): assert Plane.picture() == Plane.frames[-1][1], "painted while it was on show"
+            if old in Plane.pieces.values() and Plane.frames and (len(Plane.pieces) == 3 or STORY in ("22", "25")): assert Plane.picture() == Plane.frames[-1][1], "painted while it was on show"
             for i in range(u32(a) if r else 0): assert u32(a + 12 + 12 * i) == 0xFFFFFFFF; Plane.write(u32(a + 4 + 12 * i), u32(a + 8 + 12 * i))
             if r and Plane.shown() not in Plane.cars:
                 assert current is not gui and Plane.shown() != old, "the same buffer again"; Plane.frames.append((now, Plane.picture()))
@@ -3928,6 +3928,104 @@ def story_237():
     unplug(); advance(2500); check("all is given back", all_back(), (Plane.regs, Plane.pieces)); check("closed", close())
 
 
+def aheads(): return [l for l in the_log().splitlines() if "[plane] ahead: " in l]
+def story_300():
+    """an IHU 3.0 with Smooth: the next picture is painted while one waits for its time, all are right, and the phone gets two answers ahead"""
+    p = own_memory("11.207", 0x1A2); Plane.map(); a = p.acks[11]; Plane.looks.clear(); k = len(Plane.frames); uneven(p, 120)
+    check("each picture is right, answered for once, and none of the car's comes in between", right(Plane.frames[-40:]) and p.acks[11] == a + 120 and set(Plane.looks) == {"ours"}, (len(Plane.frames) - k, p.acks[11] - a, set(Plane.looks)))
+    s = steps(Plane.frames[k + 6:]); check("the steps are as even", min(s) >= 31 and sum(x > 36 for x in s) <= len(s) // 8 and len(s) > 100, (min(s), sum(x > 36 for x in s), len(s)))
+    b = aheads(); print("\n".join(b)); check("some were painted while another waited, and that one came on time", b and int(b[-1].split("ahead: ")[1].split()[0]) >= 10 and int(b[-1].split(" on average, ")[1].split()[0]) <= 2, b)
+    advance(600); n = p.acks[11]; k = len(Plane.frames); map_part(p, 7); advance(400); check("one alone is shown too, though no other comes after it", len(Plane.frames) == k + 1 and p.acks[11] == n + 1, len(Plane.frames) - k)
+    # the decoder gets no processor for a while
+    def stall():
+        n = p.acks[11]; Map.takes = 200; map_part(p, 1); advance(10); Map.takes = 5; map_part(p, 2); map_part(p, 3); map_part(p, 4); advance(40); now_ = p.acks[11] - n; advance(500); return now_, p.acks[11] - n
+    r = stall(); check("the decoder stands: two answers all the same, and each part has one in the end", r == (2, 4), r); r = stall(); check("and the next time again", r == (2, 4), r)
+    for i in range(12): uneven(p, 6 + i % 3 * 2); advance(i * 3)
+    advance(300); uneven(p, 60); check("with pauses of every length: the pictures are right", right(Plane.frames[-40:]) and set(Plane.looks) == {"ours"})
+    for i in range(6): Plane.regs.update({0x1B6: Plane.cars[0], 0x1B7: Plane.cars[1]}) if i == 2 else None; uneven(p, 6)
+    check("the car sets its own addresses meanwhile: ours once more", "ours once more" in the_log() and Plane.whose() == "ours")
+    check("closed with it on the display", close()); check("the car's map is back before the program ends", all_back() and not Map.dec, (Plane.regs, Plane.pieces))
+
+
+def story_301():
+    """an IHU 3.0 with Smooth: the cable is pulled, the display's driver fails and the program crashes, each while a painted picture waits for its time"""
+    p = own_memory("11.207", 0x1A2); Plane.map(); uneven(p, 60)
+    for i in range(10):
+        map_part(p, i); map_part(p, i + 1); advance(i * 4); unplug(); check("out, %d ms after two came at once: all is given back" % (i * 4), until(all_back, 2500) and not Map.dec, (Plane.pieces, Plane.regs))
+        p = new_phone(); plug(p); check("in", session(p)); with_map(p); advance(300); uneven(p, 20); check("there again, with three", len(Plane.pieces) == 3 and right(Plane.frames[-10:]), len(Plane.pieces))
+    map_part(p, 1); map_part(p, 2); advance(8); Plane.fails = "write"; advance(100); Plane.fails = ""; pictures(p, 4); check("the change fails: one line in the log, and all of our memory is given back", "the display does not take our address" in the_log() and all_back(), (Plane.regs, Plane.pieces, the_log()[-600:]))
+    unplug(); advance(2500); p = new_phone(); plug(p); check("the next session", session(p)); with_map(p); advance(300); uneven(p, 40)
+    if len(Plane.pieces) == 3:
+        map_part(p, 1); map_part(p, 2); advance(8); n = len(Plane.frames)
+        rec, ctx, info = alloc(80), alloc(80), alloc(8); w32(rec, 0xC0000005, 0, 0, 0x12345, 0); w32(ctx, *range(1, 14), 7, SCRATCH, 0x777, 0x888, 0x1F); w32(info, rec, ctx)
+        call(Car.crash, info); check("the program crashes: the car's addresses are put back by the handler", Plane.whose() == "car" and [Plane.regs[0x1B6], Plane.regs[0x1B7]] == Plane.cars, Plane.regs)
+        advance(300); check("and the picture that waited does not come on the display any more", len(Plane.frames) == n and Plane.whose() == "car", len(Plane.frames) - n)
+    else: check("a map in memory of its own again", False, Plane.pieces)
+
+
+def story_304():
+    """an IHU 3.0 with the song alone: its ground is changed on the settings page while all stands, and the map's pace does not suffer"""
+    p = own_memory("11.207", 0x1A2, more="map_song = 1\r\nsong_alone = 1"); Plane.map(); emit("command(int,int)", 6, 2)
+    at = lambda n: p.message(10, 0x8001, pb((1, 2), (2, "App"), (3, n)))
+    def art(c): b = io.BytesIO(); Image.new("RGB", (300, 300), c).save(b, "PNG"); return b.getvalue()
+    def spot(x=20, y=60): f = Plane.frames[-1][1]; i = (y * 640 + x) * 4; return (f[i + 2], f[i + 1], f[i])
+    p.message(10, 0x8003, pb((1, "One"), (2, "Band"), (4, art((20, 60, 220))), (6, 220))); at(10); pictures(p, 60); advance(1500); plain = spot(); check("plain as it comes, the cover sharp on it", max(plain) < 30 and spot(150, 230) == (20, 60, 220), (plain, spot(150, 230)))
+    k = len(Plane.frames); emit("command(int,int)", 41, 1); advance(700); kept = open(os.path.join(DATA, "settings.txt")).read(); check("kept, and the settings beside it are what they are as they come", all(re.search(r"(?m)^%s = %d\s*$" % q, kept) for q in (("song_cover", 1), ("resolution_30", 1080), ("car_position", 0), ("map_smooth", 1), ("hud_guidance", 0))), kept); check("switched while all stands: blue over all of it, painted once", all(spot(*q)[2] > 90 and spot(*q)[0] < 30 for q in ((20, 60), (620, 60), (320, 300), (20, 400))) and len(Plane.frames) - k <= 2, (spot(), len(Plane.frames) - k))
+    k = len(Plane.frames); advance(3000); check("and no more", len(Plane.frames) == k, len(Plane.frames) - k)
+    for i in range(11, 16): at(i); advance(1000)
+    check("each second is there on it, once", len(Plane.frames) - k == 5 and spot()[2] > 90, len(Plane.frames) - k)
+    p.message(10, 0x8003, pb((1, "Two"), (2, "Band"), (4, art((230, 40, 20))), (6, 110))); advance(1500); check("the next song: its own cover, in every place", all(spot(*q)[0] > 60 and spot(*q)[2] < 30 for q in ((20, 60), (620, 60), (320, 300), (20, 400))), spot())
+    a, k = p.acks[11], len(Plane.frames); w = Plane.wrote
+    for i in range(6): at(20 + i); pictures(p, 25)
+    check("the phone draws: each picture is shown and answered for, and little is written", p.acks[11] == a + 150 and len(Plane.frames) - k >= 145 and (Plane.wrote - w) / (len(Plane.frames) - k) < 60 * 1024, (p.acks[11] - a, len(Plane.frames) - k, (Plane.wrote - w) // max(1, len(Plane.frames) - k)))
+    at(33); advance(1000); k = len(Plane.frames); song = lambda n, *c: p.message(10, 0x8003, pb((1, n), (2, "Band"), *c, (6, 110)))
+    reds = lambda f: [y for y in range(480) if f[(y * 640 + 20) * 4 + 2] > 60]; bar = lambda f: sum(max(f[(307 * 640 + x) * 4:(307 * 640 + x) * 4 + 3]) > 235 for x in range(100, 540))
+    song("Three"); advance(200); at(34); advance(800); f = Plane.frames[-1][1]; check("the next song: the last one's time, which the phone sends once more, is left out", bar(f) == 0, bar(f))
+    at(1); advance(1000); at(2); advance(1000); check("its cover is not there yet: the last one's ground stays, no black in between", len(Plane.frames) > k and all(len(reds(f[1])) == 480 for f in Plane.frames[k:]), [len(reds(f[1])) for f in Plane.frames[k:]]); check("and its time goes on", bar(Plane.frames[-1][1]) == 8, bar(Plane.frames[-1][1]))
+    k = len(Plane.frames); song("Three", (4, art((20, 200, 40)))); advance(700)
+    for i in range(3, 9): at(i); advance(1000)
+    check("then its own, in every row of every buffer, those under the car's frame too", spot()[1] > 60 and len(Plane.frames) - k >= 7 and not any(reds(f[1]) for f in Plane.frames[k:]), [reds(f[1])[:3] + reds(f[1])[-1:] for f in Plane.frames[k:]])
+    pictures(p, 10); k = len(Plane.frames); song("Four", (4, art((20, 60, 220)))); pictures(p, 40); mixed = [i for i, f in enumerate(Plane.frames[k:]) if len({max(range(3), key=lambda c: f[1][(y * 640 + 20) * 4 + c]) for y in range(480)}) > 1]
+    check("changed while the phone draws, thirty a second: no picture has rows of the last one, those under the car's frame neither", len(Plane.frames) - k > 30 and spot()[2] > 90 and not mixed, mixed)
+    song("Again", (4, art((20, 200, 40)))); pictures(p, 30); advance(1500)
+    song("Five"); advance(1000); check("a song that has none: the ground stays for a while", spot()[1] > 60, spot())
+    k = len(Plane.frames)
+    for i in range(1, 9): at(i); advance(1000)
+    greens = [sum(f[1][(y * 640 + 20) * 4 + 1] > 60 for y in range(480)) for f in Plane.frames[k:]]; check("and then it is plain, all of it at once", spot() == plain and set(greens) == {0, 480} and greens == sorted(greens, reverse=True), greens)
+    p.message(10, 0x8003, pb((1, "Four"), (2, "Band"), (4, art((230, 40, 20))), (6, 110))); advance(1500); emit("command(int,int)", 41, 0); advance(700); check("switched off: plain at once", spot() == plain, spot())
+    emit("command(int,int)", 41, 1); advance(700); was = spot(); unplug(); advance(3000); p = new_phone(); plug(p); check("the phone again", session(p)); p.message(10, 0x8003, pb((1, "Seven"), (2, "Band"), (6, 110))); with_map(p); advance(300); k = len(Plane.frames); pictures(p, 30); shown = {f[1][(60 * 640 + 20) * 4 + 2] for f in Plane.frames[k:]}
+    check("another session begins on plain ground, not on the last one's", was[0] > 60 and len(Plane.frames) - k > 20 and max(shown) < 60, (was, shown)); check("closed", close())
+
+
+def story_302(more=""):
+    """an IHU 3.0 that shows the song alone: how far it is goes on while the phone, standing still, sends no picture; and the map's pace is as before"""
+    p = own_memory("11.207", 0x1A2, more="map_song = 1\r\nsong_alone = 1" + more); Plane.map()
+    at = lambda n, s=2: p.message(10, 0x8001, pb((1, s), (2, "App"), (3, n)))
+    def bar(f): return sum(max(f[(307 * 640 + x) * 4:(307 * 640 + x) * 4 + 3]) < 60 for x in range(640))      # by day it is dark on light
+    p.message(10, 0x8003, pb((1, "One"), (2, "Band"), (6, 220))); at(10); pictures(p, 60); check("it is there: 10 of 220 s are 20 of 440 points", bar(Plane.frames[-1][1]) == 20, bar(Plane.frames[-1][1]))
+    advance(1500); n, k = p.acks[11], len(Plane.frames); advance(3000); check("nothing new: nothing is painted", len(Plane.frames) == k, len(Plane.frames) - k)
+    seen_ = []
+    for i in range(11, 41): at(i); advance(1000); seen_.append(bar(Plane.frames[-1][1]))
+    check("no picture for 30 s, and each second is there, painted once", seen_ == [2 * i for i in range(11, 41)] and len(Plane.frames) - k == 30 and p.acks[11] == n and Plane.whose() == "ours", (seen_, len(Plane.frames) - k))
+    at(40, 3); k = len(Plane.frames); advance(5000); check("paused: it stands", len(Plane.frames) == k and bar(Plane.frames[-1][1]) == 80)
+    k = len(Plane.frames); p.message(10, 0x8003, pb((1, "\uc11c\uc6b8"), (2, "Band"), (6, 110))); advance(2500); f = Plane.frames[-1][1]
+    check("a title that the unit has to draw, while all stands: it comes, and then nothing is painted any more", [t for t, h in Ink.drawn] == ["\uc11c\uc6b8"] and sum(max(f[(y * 640 + x) * 4:(y * 640 + x) * 4 + 3]) < 60 for y in range(180, 240) for x in range(100, 200)) > 200 and len(Plane.frames) - k <= 4, (Ink.drawn, len(Plane.frames) - k))
+    k = len(Plane.frames); advance(1500); check("no more", len(Plane.frames) == k)
+    p.message(10, 0x8003, pb((1, "Two"), (2, "Band"), (6, 110))); advance(900); check("the next song: from the beginning, not from where the last one was", bar(Plane.frames[-1][1]) == 0, bar(Plane.frames[-1][1]))
+    at(55); advance(900); check("and on", bar(Plane.frames[-1][1]) == 220, bar(Plane.frames[-1][1]))
+    a, k = p.acks[11], len(Plane.frames); w = Plane.wrote
+    for i in range(6): at(56 + i); pictures(p, 25)
+    check("the phone draws again: each picture is shown and answered for, with the time, and little is written", p.acks[11] == a + 150 and len(Plane.frames) - k >= 145 and bar(Plane.frames[-1][1]) == 244 and (Plane.wrote - w) / (len(Plane.frames) - k) < 60 * 1024, (p.acks[11] - a, len(Plane.frames) - k, bar(Plane.frames[-1][1]), (Plane.wrote - w) // max(1, len(Plane.frames) - k)))
+    check("the clock of the map has not lost its way", "the phone's clock jumps" not in the_log() and "no sense" not in the_log())
+    emit("command(int,int)", 27, 0); pictures(p, 40); check("the map with the song below it: no time there, the map is whole", bar(Plane.frames[-1][1]) == 0 and Plane.frames[-1][1][(100 * 640 + 300) * 4:][:3] != Plane.frames[-1][1][(290 * 640 + 20) * 4:][:3], bar(Plane.frames[-1][1]))
+    advance(1500); k = len(Plane.frames); at(70); advance(1500); check("there a new second paints nothing", len(Plane.frames) == k, len(Plane.frames) - k)
+    p.message(10, 0x8003, pb((1, "Three"), (2, "Band"), (6, 110))); advance(1000); check("but another song does, once", len(Plane.frames) == k + 1, len(Plane.frames) - k)
+    at(55); advance(400); emit("command(int,int)", 27, 1); advance(700); check("the map switched off while all stands: the song alone at once, with its time", bar(Plane.frames[-1][1]) == 220, bar(Plane.frames[-1][1])); pictures(p, 10); at(80); advance(700); unplug(); advance(2500); check("out while it is there alone: all is given back", all_back() and not Map.dec, (Plane.regs, Plane.pieces)); check("closed", close())
+def story_303():
+    """the same with "Map motion" off, where one thread decodes and paints"""
+    story_302("\r\nmap_smooth = 0")
+
+
 def story_220():
     """a smoother map, a crash with the third buffer on the display"""
     p = own_memory("11.207", 0x1A2); pictures(p, 5); third = struct.unpack("<3I", open(os.path.join(DATA, "plane.own3"), "rb").read())[2]
@@ -4340,6 +4438,22 @@ def story_268():
     os.makedirs(DATA, exist_ok=True); f = os.path.join(DATA, "settings.txt"); open(f, "w", newline="").write("defaults = 4\r\nmap_card = 1\r\nkeep_radio = 2\r\nguidance_source = 1\r\n")
     Guide.there = True; start(); place(4); advance(3000); t = open(f).read(); check("set back, said and saved; the car's sound stays as chosen", props["voiceSource"] == 0 and props["keepRadio"] == 2 and "guidance_source = 0" in t and "defaults = 5" in t and "with the music again" in the_log(), t)
     emit("command(int,int)", 22, 1); advance(500); check("who wants the car's own channel can choose it, and it is kept", props["voiceSource"] == 1 and "guidance_source = 1" in open(f).read())
+
+
+def story_269():
+    """Car audio: Car's own, and a car that changes its source without telling the app that the sound is its own now: it is asked until it is; and speech gives the sound back"""
+    u = Unit(0x11, "keep_radio = 2\r\ndefaults = 5\r\n"); start(); place(4); advance(300); u.plays(0x92); u.follow(1); r = Radio.__new__(Radio); r.connect(); every.append(r.flow)
+    def quietly(n):                                    # the car does what the n-th message asks for, and says nothing
+        ok = until(lambda: len(Dipo.sent) >= n, 8000); advance(300); Dipo.source, Car.sound_free = Dipo.sent[-1], Dipo.sent[-1] == 0x92; return ok
+    r.p.message(0, 18, pb((1, 1))); a = quietly(2); advance(900); b = r.p.last(0, 19); check("the phone wants to play: the car is asked for our source, and the phone is heard though the car did not say that it followed", a and Dipo.sent[-1] == 0x92 and b == GAIN and r.heard(500) > 400, (Dipo.sent, b))
+    u.plays(0x11); advance(500); check("the radio is chosen: the phone is told", r.p.last(0, 19) == LOSS_ITSELF); r.wants(4); n = len(Dipo.sent)
+    r.p.message(5, 0x8001, pb((1, 1), (2, 0))); r.p.message(0, 18, pb((1, 3))); a = quietly(n + 1); advance(900); b = r.p.last(0, 19); check("a direction while the radio plays: the car is asked for our source, and it may be said", a and Dipo.sent[-1] == 0x92 and b[0][1] in (2, 7), (Dipo.sent, b))
+    r.p.message(0, 18, pb((1, 4))); a = quietly(n + 2); advance(900); check("said: the radio is asked for again, by itself", a and Dipo.sent[-1] == 0x11 and "goes back to what played before" in the_log(), Dipo.sent)
+    u.plays(0x11); advance(3000); n = len(Dipo.sent); a = r.wants(1); check("the phone wants its music back by itself, seconds after the radio was chosen: the radio stays", a == LOSS and len(Dipo.sent) == n, (a, Dipo.sent))
+    r.p.message(5, 0x8001, pb((1, 2), (2, 0))); a = quietly(n + 1); advance(1500); check("it speaks without having asked: the car is asked for our source", a and Dipo.sent[-1] == 0x92 and "speaks without having asked" in the_log(), Dipo.sent)
+    r.p.message(5, 0x8002, b""); a = quietly(n + 2); advance(4000); check("and when that is said, the radio is asked for again", a and Dipo.sent[-1] == 0x11, Dipo.sent)
+    touch(); r.p.message(0, 18, pb((1, 1))); a = quietly(len(Dipo.sent) + 1); advance(900); check("a finger on the picture, and the phone has the sound again", Dipo.sent[-1] == 0x92 and r.p.last(0, 19) == GAIN, (Dipo.sent, r.p.last(0, 19)))
+    check("closed", close())
 
 
 def story_267():
@@ -4894,7 +5008,7 @@ def story_262():
     else: check("the log says that there is none", "[lang] sv, by the unit: English, 0 texts" in the_log())
 
 
-def story_270():
+def story_282():
     """settings.txt is open in another program just when something is changed"""
     path = os.path.join(DATA, "settings.txt"); text = lambda: open(path).read() if os.path.exists(path) else ""
     start(); place(4); advance(2000)
