@@ -2686,6 +2686,7 @@ def steady_picture(p, again):
     for _ in range(6): again()
     usual, n = Plane.frames[-1][1], len(Plane.frames)
     check("a picture that is not black", max(usual[0::4]) > 100 or max(usual[1::4]) > 100)
+    check("the live map is sent no fixed theme, so the phone can switch it between day and night", 4 not in dict(unpb(dict(unpb(one(p.services[11][1], 4)))[11])))
     for signal in (2, 1):
         Car.signal = signal
         for _ in range(60): again()
