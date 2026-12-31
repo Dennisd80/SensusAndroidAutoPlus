@@ -3135,6 +3135,19 @@ def story_218():
     check("ended on the phone: it is left in peace", Usb.accessory_resets == n and props["stage"] == 7, (Usb.accessory_resets - n, props["stage"]))
 
 
+def story_219():
+    """Wi-Fi: a phone that falls silent now and then on a long drive. After more than a minute that went well it is a first failure again, as on the cable"""
+    Air.gateway, Air.server = "192.168.43.1", True; start(); place(4); ok = until(lambda: Air.open, 20000); p = Air.phone; check("up", ok and session(p))
+    for k in range(3):
+        for i in range(14): video(p, i); advance(5000)
+        check("a drive of more than a minute", props["stage"] == 6 and Air.phone is p, props["stage"])
+        p.silent = True; check("silent: given up after ten seconds", until(lambda: props["stage"] == 8, 20000), props["stage"]); Air.open = False
+        ok = until(lambda: Air.open and Air.phone is not p, 15000); p = Air.phone
+        check("time %d: connected again by itself" % (k + 1), ok and session(p), (props["stage"], props["head"], the_log()[-300:]))
+    advance(300); p.silent = True; until(lambda: props["stage"] == 8, 20000); Air.open = False; n = Air.tried; advance(30000)
+    check("silent again right after that: twice in a row, and it is left in peace", Air.tried == n and "[net] waiting for the button" in the_log(), Air.tried - n)
+
+
 def story_221():
     """the car is started with an adapter in its socket, whose phone comes a while later (#57). One that never has a phone is not asked for ever"""
     globals()["new_phone"] = lambda: Box(os.path.join(CERTS, "phone.pem"), os.path.join(CERTS, "phone.key"))

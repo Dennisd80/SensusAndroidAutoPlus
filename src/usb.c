@@ -673,10 +673,12 @@ static DWORD reader(void *unused)
       if (net_find(air, sizeof air)) {
         __atomic_store_n(&by_air, 1, __ATOMIC_RELEASE);
         ui_link(1, "Phone connected over Wi-Fi", "");
+        u32 began = GetTickCount();
         int broke = talk();
         net_close();
         __atomic_store_n(&by_air, 0, __ATOMIC_RELEASE);
         int stage = session_stage();
+        if (GetTickCount() - began > 60000) failed = 0;      /* as on the cable: a phone that was silent for a moment twice on a long drive is not given up */
         failed = stage == AA_FAILED ? failed + 1 : 0; refusing = 0;
         if (failed >= 2 || session_silent() || (stage == AA_ENDED && !broke)) { held = 1; failed = 0; LOG("[net] waiting for the button"); }
         air_at = GetTickCount();
