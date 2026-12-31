@@ -35,7 +35,7 @@ STORY = sys.argv[1] if len(sys.argv) > 1 else "1"
 VERBOSE = "-v" in sys.argv
 PKG = os.path.join(HERE, "build", "pkg")
 COMES = ("160", "170", "179", "217", "218", "219", "235", "121", "122", "123", "124", "125", "126", "127", "128", "129", "130", "131", "161", "162", "163", "164", "165", "166", "167", "168", "169", "171", "172", "173", "174", "175", "176", "177", "178")      # a phone without a cable: 160 the app's side (and 170, 179), the others the service's
-TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135", "139", "140", "141", "149", "157", "159", "220", "222", "223", "224", "225", "226", "227", "228", "229", "230", "231", "232", "233", "234") else None      # python build.py test: with stand-ins for the map's decoder and surface
+TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135", "139", "140", "141", "149", "157", "159", "220", "222", "223", "224", "225", "226", "227", "228", "229", "230", "231", "232", "233", "234", "237") else None      # python build.py test: with stand-ins for the map's decoder and surface
 CPU = os.environ.get("CPU", "A9")                        # A9: the processor of an IHU 3.0; A15: of a 3.2
 OUT = os.path.join(HERE, "build", "emulate", CPU + "-" + STORY + os.environ.get("PLACE", ""))
 CERTS = os.path.join(HERE, "build", "host", "certs")
@@ -402,7 +402,7 @@ VIDEO, unit30 = 0x40000000, None                       # an IHU 3.0: its video m
 def make_30(plane=False, **k):
     """plane: as the unit comes, with its own filters and video plane (graph30.c); otherwise the setting that asks for vdp.c"""
     global unit30
-    if STORY not in ("139", "140", "141", "142", "157", "159", "220", "221", "222", "223", "224", "225", "226", "227", "228", "229", "230", "231", "232", "233", "234"): Plane.fails = "DTD1:"      # a unit without that driver: the map goes into the car's own two buffers
+    if STORY not in ("139", "140", "141", "142", "157", "159", "220", "221", "222", "223", "224", "225", "226", "227", "228", "229", "230", "231", "232", "233", "234", "237"): Plane.fails = "DTD1:"      # a unit without that driver: the map goes into the car's own two buffers
     missing.add("libomxr_core.dll"); uc.mem_map(VIDEO, second.SIZE)
     if not plane: os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("decoder_30 = 1\r\n")
     unit30 = second.Second(uc.mem_read, uc.mem_write, VIDEO, lambda name: events.__setitem__(Usb.events[name], True), picture, **k)
@@ -3093,10 +3093,31 @@ def story_118():
     live_map(8)
 
 
+def story_236():
+    """1080 lines on an IHU 3.0, as it comes: filters that do not do it twice, or a run that ended while they were starting, and it is 720 again"""
+    make_30(plane=True); start(); place(4); advance(1500); check("1080 as it comes", props["resolution"] == 1080)
+    emit("command(int,int)", 3, 720); advance(300); check("720p on the page", props["resolution"] == 720)
+    emit("command(int,int)", 3, 1080); advance(300); file = lambda: open(os.path.join(DATA, "settings.txt")).read(); check("1080p again, and kept", props["resolution"] == 1080 and "resolution_30 = 1080" in file())
+    p = new_phone(); plug(p); check("up", session(p)); v = dict(unpb(one(p.services[1][1], 4))); check("the phone is asked for 1920x1080 with the middle 960 columns used, at 30", (v[1], v[2], v[3], v[5]) == (3, 2, 960, 205), v)
+    video(p, 1, config=True); advance(3000); video(p, 2, config=True)
+    ok = until(lambda: Usb.phone is not p and Usb.connected, 30000); t = the_log(); check("it fails twice: 720 from now on, kept, and the phone is asked once more", ok and t.count("[graph] no filter graph can be made") == 2 and props["resolution"] == 720 and "resolution_30 = 720" in file(), t[-900:])
+    p = Usb.phone; check("up again", session(p)); v = dict(unpb(one(p.services[1][1], 4))); check("now 1280x720 with the middle 640", (v[1], v[3], v[5]) == (2, 640, 136), v); check("the size of things on the page is that of 720 in both", props["dpiNormal"] == 136, props["dpiNormal"])
+    unplug(); advance(3000)
+
+
+def story_238():
+    """an IHU 3.0 at 1080 lines whose last run ended while the decoder was starting: 720, and nothing is opened by itself"""
+    make_30(plane=True); os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "decoder.try"), "w").write("1"); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("resolution_30 = 1080\r\n"); start(); place(4); advance(1500)
+    check("720 from now on", props["resolution"] == 720 and "resolution_30 = 720" in open(os.path.join(DATA, "settings.txt")).read(), props["resolution"])
+    p = new_phone(); plug(p); check("up", session(p)); v = dict(unpb(one(p.services[1][1], 4))); check("the phone is asked for 1280x720", (v[1], v[3]) == (2, 640), v)
+    [(video(p, i, config=True), advance(500)) for i in range(4)]; check("the filters are left alone until the user wants them", props["videoBad"] == 2 and "CoCreateInstance" not in called, props["videoBad"])
+    unplug(); advance(3000)
+
+
 def story_110():
     """an IHU 3.0 as it comes: the unit's own filters and its video plane. Never beside a picture of the car's, never the test decoder
     by itself; filters that do not join (here they are not there at all) are let go, tried three times more, and then it is said"""
-    s = make_30(plane=True); Car.mode = 12; start(); place(4); advance(1500)
+    s = make_30(plane=True); os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("resolution_30 = 720\r\n"); Car.mode = 12; start(); place(4); advance(1500)
     p = new_phone(); plug(p); check("up", session(p)); [(video(p, i, config=True), advance(1000)) for i in range(5)]
     v = dict(unpb(one(p.services[1][1], 4)))
     check("the phone is asked for 1280x720 with the middle 640 columns used, at 30", (v[1], v[2], v[3]) == (2, 2, 640), v)
@@ -3111,9 +3132,10 @@ def story_110():
     unplug(); advance(3000)
 
 
-def own_memory(version="11.103", at=0x1B6, lost=False, fails="", crystal=0):
+def own_memory(version="11.103", at=0x1B6, lost=False, fails="", crystal=0, more=""):
     """an IHU 3.0 with the display's driver as we expect it: the live map in memory of its own"""
     want_map(); s = make_30(); Plane.fails = fails
+    if more: os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write(more + "\r\n")
     if crystal: os.makedirs(DATA, exist_ok=True); v = round(crystal * 65536000); open(os.path.join(DATA, "refresh.known"), "wb").write(struct.pack("<2I", v, v ^ 0xFFFFFFFF))
     Plane.old, Plane.version, Plane.at, Plane.goes, Plane.lost = True, version, at, True, lost
     uc.mem_write(STUBS + 0x10000, "\0WAV1:\0011.x\0".encode("utf-16le") + "\00011.207\0".encode("utf-16le"))
@@ -3774,7 +3796,7 @@ def story_170():
     every.append(beat); uc.mem_write(a + 72, b"00:10:02:1A:2B:01"); uc.mem_write(a + 92, W.name); uc.mem_write(a + 128, W.key); w32(a + 64, 1)
     start(); place(4); advance(4000); f = os.path.join(DATA, "settings.txt")
     p = new_phone(); plug(p); check("no address typed in: nothing is offered", session(p) and 14 not in p.services and 8 not in p.services, sorted(p.services)); unplug(); advance(3000)
-    emit("command(int,int)", 32, 0x001002); emit("command(int,int)", 33, 0x1A2B40); advance(500)
+    emit("command(int,int)", 38, 0x001002); emit("command(int,int)", 33, 0x1A2B40); advance(500)
     check("typed in: shown, and kept", props["hotspot"] == "00:10:02:1A:2B:40" and "hotspot_address = 00:10:02:1A:2B:40" in open(f).read(), props["hotspot"]); advance(1000); check("the page says that it connects by itself now", "by itself once the car has it in Bluetooth" in props["detail"], props["detail"])
     p = new_phone(); plug(p); ok = session(p); advance(500)
     check("the phone on the cable is told the hotspot's address and the car's", ok and p.services[14] == (14, [(1, b"00:10:02:1A:2B:40")]) and p.services[8][1][0] == (1, b"00:10:02:1A:2B:01"), (p.services.get(14), p.services.get(8)))
@@ -3782,9 +3804,9 @@ def story_170():
     check("and gets its name and password as it opens that channel", got() == [want], got()); p.message(14, 0x8001, b""); advance(500); check("and once more when it asks", got() == [want] * 2, got())
     [(video(p, i), advance(33)) for i in range(1, 40)]; check("pictures run as ever", p.acks.get(1, 0) > 35, p.acks)
     t = the_log(); check("none of it is in the log", not [x for x in (W.name.decode(), W.key.decode(), W.radio, W.radio.lower(), "00:10:02", "0010021a") if x in t], t[-600:])
-    unplug(); advance(3000); emit("command(int,int)", 32, 0x01FFFF); emit("command(int,int)", 33, 5); advance(300); check("an address of many is none", props["hotspot"] == "" and "hotspot_address" not in open(f).read(), props["hotspot"])
-    emit("command(int,int)", 32, 0x001002); emit("command(int,int)", 33, 0x1A2B40); w32(a + 64, 0); p = new_phone(); plug(p); check("the service does not know the rest yet: nothing is offered", session(p) and 14 not in p.services); unplug(); advance(3000)
-    emit("command(int,int)", 32, 0); emit("command(int,int)", 33, 0); advance(300); check("taken away again", props["hotspot"] == "" and "hotspot_address" not in open(f).read())
+    unplug(); advance(3000); emit("command(int,int)", 38, 0x01FFFF); emit("command(int,int)", 33, 5); advance(300); check("an address of many is none", props["hotspot"] == "" and "hotspot_address" not in open(f).read(), props["hotspot"])
+    emit("command(int,int)", 38, 0x001002); emit("command(int,int)", 33, 0x1A2B40); w32(a + 64, 0); p = new_phone(); plug(p); check("the service does not know the rest yet: nothing is offered", session(p) and 14 not in p.services); unplug(); advance(3000)
+    emit("command(int,int)", 38, 0); emit("command(int,int)", 33, 0); advance(300); check("taken away again", props["hotspot"] == "" and "hotspot_address" not in open(f).read())
     every.remove(beat)
 
 
@@ -3811,6 +3833,17 @@ def story_228():
     check("the rows under the car's frame are painted now and then only, all of them, and those that are seen each time", all(0 < same(r) < 21 for r in (0, 9, 31, 416, 440, 479)) and same(100) == 0, [(r, same(r)) for r in (0, 9, 31, 100, 416, 440, 479)])
     check("nothing of the car's is kept beside the log", not [x for x in os.listdir(os.path.join(DATA, "logs")) if not x.endswith(".log")] and not os.path.exists(os.path.join(DATA, "gpu.try")), os.listdir(os.path.join(DATA, "logs")))
     check("closed with it on the display", close()); check("the car's map is back before the program ends", all_back() and not Map.dec, (Plane.regs, Plane.pieces))
+
+
+def story_237():
+    """an IHU 3.0 with "Map motion" off: the live map is drawn as before, by one thread in two buffers"""
+    p = own_memory("11.207", 0x1A2, more="map_smooth = 0"); Plane.map()
+    for i in range(45): map_part(p, 59); advance(40)
+    check("a map that stands is painted as before too, not in the new, exact way", "in 0 pictures of a map that stood" in the_log(), [l for l in the_log().splitlines() if "map that stood" in l])
+    a = p.acks[11]; Plane.looks.clear(); k = len(Plane.frames); pictures(p, 60); t = the_log()
+    check("two buffers, no smoother map", len(Plane.pieces) == 2 and "smoother map: smooth" not in t and "[refresh]" not in t, len(Plane.pieces))
+    check("each picture is right, shown and answered for", right(Plane.frames[-40:]) and len(Plane.frames) - k >= 56 and p.acks[11] == a + 60 and set(Plane.looks) == {"ours"}, (len(Plane.frames) - k, p.acks[11] - a, set(Plane.looks)))
+    unplug(); advance(2500); check("all is given back", all_back(), (Plane.regs, Plane.pieces)); check("closed", close())
 
 
 def story_220():

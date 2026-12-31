@@ -3,14 +3,14 @@
 ## The IHU 3.0 and 3.1
 The 3.2 decodes the phone's video with `libomxr_core.dll` and the app draws the pictures itself. The 3.0 does not have that library. There the app joins two parts
 of the unit itself, its H.264 decoder filter and its video renderer, and the renderer draws on the unit's video plane, under the app's window, which is left
-see-through there (`src/graph30.c`). The phone is asked for 1280x720 at 30 and uses the middle 640 columns, shown as 748x840.
+see-through there (`src/graph30.c`). The phone is asked for 1920x1080 at 30 and uses the middle 960 columns, or for 1280x720 and the middle 640, shown as 748x840.
 
 **Seen in a car (one S90 of 2018 with an IHU 3.0, by cable, December 2026), with this code on top of 1.2.1-beta:** the picture sharp and in full screen, the
 finger where the picture is, music, back to the tile and to full screen again, a phone that was plugged in before the app was there, and
 the [live map](#the-driver-display) on the driver display at the same time, also with the app closed to its tile. The app was a media app there (`Category = 1`, as in every build from 2.4.0-beta on but the tests 3.8.9 and 3.8.10), and so
-in the car's media place. The longest look at the log was three minutes with a phone: 4849 pictures came and 4848 were drawn. **Not seen in a car:** the same code on top of 1.12.0, a long drive, the reversing camera with this app, a call, and Wi-Fi.
+in the car's media place. The longest look at the log was three minutes with a phone: 4849 pictures came and 4848 were drawn.
 The small view does not show Android Auto on a 3.0 yet, but the page: the unit's video plane has only been tried in full screen. `portrait`, `fps` and `resolution` do
-nothing there, so Resolution and FPS are not on its settings page. How even the pictures are, and how long a finger waits for its answer, is in the log under `[pace]`. While a car was driven, five to seven pictures stood inside the decoder all the time, 200 to 330 ms, as the renderer takes one in the same 33 ms in which the phone makes one. So a decoded picture is passed over now and then, one in eight at most and never the newest, until no more than one waits. What a 3.1 has inside is not known.
+nothing there. Its settings page offers 1080p, as it comes, and 720p (`resolution_30`). If the unit's filters fail twice, or a run ended while they were starting, it goes back to 720 by itself. 1080p was seen in one car, for 19 minutes. How even the pictures are, and how long a finger waits for its answer, is in the log under `[pace]`. While a car was driven, five to seven pictures stood inside the decoder all the time, 200 to 330 ms, as the renderer takes one in the same 33 ms in which the phone makes one. So a decoded picture is passed over now and then, one in eight at most and never the newest, until no more than one waits. What a 3.1 has inside is not known.
 
 The app does without the leave that the car's own program asks the car for before it decodes. Instead it opens nothing while the display says that a picture of the
 car's is up, while the car's decoder is at work, or after a program has ended with the decoder open. If the filters do not join, everything is let go, it is tried
@@ -29,7 +29,7 @@ is used only with `decoder_30 = 1` in the [settings](#settings-from-a-stick), ne
 
 Only one program at a time can use the 3.0's decoder. While Android Auto+ shows the phone, the car cannot play a film from a stick, and the other way round.
 
-**If you try it:** in Homebrew, add the repository `aaayd/SPAppstore-Repo@beta`; the main one offers the app for the 3.2 only. Parked, with the engine on. Send the [log](#logs) in an [issue](https://github.com/aaayd/SensusAndroidAutoPlus/issues), whether it works or not: the
+**If you try it:** Homebrew offers the app for the 3.0, 3.1 and 3.2. Parked, with the engine on. Send the [log](#logs) in an [issue](https://github.com/aaayd/SensusAndroidAutoPlus/issues), whether it works or not: the
 lines with `[graph]` and `[video]` tell what the unit's filters and its display said. If the unit restarts while the decoder starts, the app leaves it alone the next time and says so.
 
 ## Wi-Fi: once, on the phone
@@ -41,7 +41,7 @@ If the phone takes the connection but does not answer, stop its head unit server
 
 **The sound.** Over Wi-Fi the phone is asked for its music as AAC instead of plain samples, which is much smaller, and the app keeps 0.6 s of it in hand (0.2 s of speech), so that a short hold-up
 makes no hole. The app decodes it itself (`core/aac.c`). A phone that does not send usable AAC is asked once more, for plain samples, and `wifi_aac` goes to 0 by itself. On the cable nothing has
-changed. In the log, `[sound]` lines count the holes and say how long the decoding took. **Not tried in a car yet.**
+changed. In the log, `[sound]` lines count the holes and say how long the decoding took.
 
 ## How the phone is found on the cable
 On an IHU 3.1 or 3.2 the app looks for the phone while its page is still loading, and has it switch to Android Auto as soon as the page is there. Up to 3.8.3 it gave the car's own Android Auto four seconds to do that first; in the logs of
@@ -117,7 +117,7 @@ answered as soon as it is decoded, and if several wait, only the newest is drawn
 instead, when no route runs. If the app ends while the live map is starting, it is left alone until the switch is turned off and on. What to know:
 - The map has two buffers of its own, and while it is live the display reads those instead of the navigation's (two addresses in the display's registers). The navigation goes on drawing into its own, unseen, so the two no longer
   take turns as in 2.0.0. This way has run in a car (2.4.0-beta). It writes only after it has found the car's own addresses in those registers; if the car or another program changes them, it says so in the log (`[plane]`) or gives up. On an IHU 3.0 a map that moves took 40 to 50 ms to paint, nearly all of it in writing to the display's memory. There two threads paint it, points that differ by three steps of 256 or less from what is on the display are left.
-- **A smoother map on an IHU 3.0**, with nothing to set: one thread decodes and two others paint, with six pictures
+- **A smoother map on an IHU 3.0**, as it comes (*Map motion: Off* on the Advanced screen, or `map_smooth = 0`, brings back the drawing as it was before): one thread decodes and two others paint, with six pictures
   between them (`src/ring.c`) and a third buffer, and writes four points at a time where that turns out quicker. Each picture is shown at the phone's own time stamp and a delay that adapts,
   160 ms above the quickest picture at most; one that would come too late is passed over. If the stamps make no sense, a picture is shown no sooner than a thirtieth of a second after the last.
   Rows 0-31 and 416-479, under the car's frame, are painted every eighth time while the map moves much, and always on a calm one. Without memory or a thread for it, the map goes on as before. The third buffer is in `data\plane.own3`. Every five seconds `[map way]` in
@@ -189,7 +189,7 @@ It is shared, so Google could in principle revoke it one day. To use your own in
 folder named `AAProdigy`; the app takes them over and they override the built-in one.
 
 ## Settings from a stick
-`AAProdigy/settings.txt`, lines `name = value`; what is not in it stays as it is: `resolution` 480/720/1080, `portrait` 0/1 (1: the phone is asked for 720x1280, of which
+`AAProdigy/settings.txt`, lines `name = value`; what is not in it stays as it is: `resolution_30` 720/1080 and `map_smooth` 0/1 (an IHU 3.0 only), `resolution` 480/720/1080, `portrait` 0/1 (1: the phone is asked for 720x1280, of which
 720x824 is shown instead of 628x720; also *Portrait* under Resolution on the settings page; a phone with Android Auto 18.2 does it, no car's decoder has been tried; if it fails the app goes back to 0 by itself), `fps` 30/60, `size` 60-180, `dpi` 60-400 (instead of `size`; 0: by `size`), `wireless` 0/1, `wifi_aac` 0/1 (1: over Wi-Fi the music comes as AAC), `driver_display` 0/1/2, `driver_display_map` 0/1/2/3, `hotspot_address` (the address of the car's own hotspot, for [phones without a cable](WIRELESS.md); on the settings page too), `phone_address` (rarely needed: the phone's address, for a
 phone the app cannot find on its own — not the network's gateway, not a usual Android hotspot one, and not reached by the traceroute), `night` 0 car/1 day/2 night (0: a change of the car's signal is told to the phone once it has lasted 10 s, so a bridge or a short tunnel does not switch the theme), `microphone` 0/1 (0: the phone gets silence; its switch, and that of `wireless`, is on the settings page only while it is off; it does not work with a unit that has none),
 `take_over` 0/1/2 (0: never switch the phone over ourselves, 2: dare it once more after a take-over from the car's own Android Auto went wrong; take the stick out afterwards), `guidance_over_radio` 0/1,

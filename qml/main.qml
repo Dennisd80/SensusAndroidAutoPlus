@@ -115,8 +115,9 @@ Item {
     property int micClaim: 1                        // 1: the car is asked for its microphone, and for its noise canceler; 0: it is only opened
     property int carAudio: 0                        // whose sound plays: 0 not known, or not ours to change; 1 the phone's; 2 the car's, the radio say
     property int voiceSource: 0                     // 1: directions and the assistant on the car's own source for them, with its own volume
+    property int mapSmooth: 1                       // an IHU 3.0's live map: 1 the smoother one, 0 as before
     property int oldUnit30: 0                       // an IHU 3.0, which has none of that
-    property int fixedPicture: 0                    // 1: the picture is on an IHU 3.0's video plane, always 1280x720 at 30
+    property int fixedPicture: 0                    // 1: the picture is on an IHU 3.0's video plane, 1280x720 or 1920x1080, always at 30
     property int mapArea: 0                         // how much of the live map the driver display's theme leaves free: 0 as the car's own, 1 larger, 2 all of it
     property int picturesAhead: 4                   // how many pictures the phone sends over a cable before an answer; fewer is quicker to the touch
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
@@ -368,7 +369,7 @@ Item {
                         y: 4; width: parent.width
                         Choice { width: parent.width; height: rows.lineHeight; name: "Theme"; values: [0, 1, 2]; texts: ["Auto", "Light", "Dark"]; now: plane.night0; onPicked: plane.command(6, value) }
                         Choice { width: parent.width; height: rows.lineHeight; name: "Size"; values: [80, 100, 125, 0]; texts: ["Small", "Normal", "Large", plane.dpi > 0 ? plane.dpi + " dpi" : "DPI"]; now: plane.dpi > 0 ? 0 : plane.size; onPicked: plane.pickSize(value) }
-                        Choice { visible: plane.fixedPicture === 0; width: parent.width; height: rows.lineHeight; name: "Resolution"; values: plane.oldUnit ? [480, 720, 1080] : [480, 720, 1080, 1280]; texts: ["480p", "720p", "1080p", "Portrait"]; now: plane.resolution; onPicked: { if (value !== now) { plane.command(3, value); plane.askAnew(); } } }
+                        Choice { width: parent.width; height: rows.lineHeight; name: "Resolution"; values: plane.fixedPicture !== 0 ? [720, 1080] : plane.oldUnit ? [480, 720, 1080] : [480, 720, 1080, 1280]; texts: plane.fixedPicture !== 0 ? ["720p", "1080p"] : ["480p", "720p", "1080p", "Portrait"]; now: plane.resolution; onPicked: { if (value !== now) { plane.command(3, value); plane.askAnew(); } } }
                         Choice { visible: plane.fixedPicture === 0; width: parent.width; height: rows.lineHeight; name: "FPS"; values: [30, 60]; texts: ["30", "60"]; now: plane.fps; onPicked: { if (value !== now) { plane.command(4, value); plane.askAnew(); } } }
                     }
                 }
@@ -518,6 +519,11 @@ Item {
                 objectName: "turnPictures"; width: parent.width; height: 72
                 Choice { width: parent.width; height: 72; name: "Roundabouts"; values: [0, 1]; texts: ["Drawn here", "App's picture"]; now: plane.turnPictures; onPicked: plane.command(24, value) }
             }
+            Card {
+                objectName: "mapSmooth"; visible: plane.oldUnit30 === 1 && rows.mapped
+                width: parent.width; height: 88
+                Choice { width: parent.width; height: 88; name: "Map motion"; values: [0, 1]; texts: ["Off", "Smooth"]; now: plane.mapSmooth; onPicked: { if (value !== now) { plane.command(32, value); plane.askAnew(); } } }
+            }
             Card {                                 // the live map: as the car has it, all of what the unit sends, or a picture of one's own size
                 objectName: "liveMap"; visible: rows.mapped
                 width: parent.width; height: plane.mapArea === 3 ? 72 + 72 : 72
@@ -540,5 +546,5 @@ Item {
 
     // ---- the keys for the live map's size, over all of it ----
     NumberKeys { id: sizeKeys; objectName: "sizeKeys"; x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight; onAccepted: { plane.command(19, w); plane.command(20, h) } }
-    AddressKeys { id: addressKeys; objectName: "addressKeys"; x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight; onAccepted: { plane.command(32, first); plane.command(33, last) } }
+    AddressKeys { id: addressKeys; objectName: "addressKeys"; x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight; onAccepted: { plane.command(38, first); plane.command(33, last) } }
 }
