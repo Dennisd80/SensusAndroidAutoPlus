@@ -1508,7 +1508,7 @@ def story_4():
     p = Phone(os.path.join(CERTS, "phone.pem"), os.path.join(CERTS, "phone.key"), trusts=os.path.join(CERTS, "authority.pem")); plug(p)
     check("the identity from the stick is shown to the phone, and taken", session(p), (p.stage, props["detail"]))
     v = dict(unpb(one(p.services[1][1], 4)))
-    check("the settings as well", (v[1], v[2], v[3], v[5]) == (3, 1, 976, 252) and one(p.services[8][1], 1) == b"00:11:22:33:44:55" and p.asked == 6, v)
+    check("the settings as well", (v[1], v[2], v[3], v[5]) == (3, 1, 976, 252) and one(p.services[8][1], 1) == b"00:11:22:33:44:55" and p.asked == 43, v)
     advance(300); y, uv = expected(0, 1920, 1080, 1920, 1088, 488, 944)
     check("1080 points: the right part", drawn[11] == (944, 1080, 0x1909, y) and drawn[12] == (472, 540, 0x190A, uv), {k: v[:3] for k, v in drawn.items() if k in (11, 12)})
     p.message(0, 18, pb((1, 1))); advance(1000); check("the radio plays on: no music", p.last(0, 19) == [(1, 3), (2, 0)] and not Car.played, p.last(0, 19))
@@ -2261,7 +2261,7 @@ def live_map(part):
         emit("command(int,int)", 18, 0); unplug(); advance(2500); p = connect(); ours = (p.asked, room())
         emit("command(int,int)", 25, 1); unplug(); advance(2500); p = connect()
         check("turn by turn, ours as it comes: the phone is asked to leave its card out, and room is kept for ours", ours == (43, [{1: 140, 2: 72, 3: 80, 4: 80}]), ours)
-        check("turn by turn, the app's: the phone draws its own card into the map, with no room kept for ours", p.asked == 6 and room() == [{1: 44, 2: 72, 3: 80, 4: 80}] and props["turnCard"] == 1 and "map_card = 1" in open(os.path.join(DATA, "settings.txt")).read(), (p.asked, room()))
+        check("turn by turn, the app's: the phone draws its own card into the map, with no room kept for ours", p.asked == 43 and room() == [{1: 44, 2: 72, 3: 80, 4: 80}] and props["turnCard"] == 1 and "map_card = 1" in open(os.path.join(DATA, "settings.txt")).read(), (p.asked, room()))
         begin(); draw(600); route = lambda: (p.message(9, 0x8003, pb((1, 1))), p.message(9, 0x8006, pb((1, pb((1, pb((1, 7))), (2, pb((1, "Ring Road"))))))), p.message(9, 0x8007, pb((1, pb((1, pb((1, 300), (2, "300"), (3, 1))))))))
         route(); advance(400); draw(400); check("and ours is not drawn over it", "shown by us" not in the_log()[-3000:], the_log()[-800:])
         return
@@ -2598,7 +2598,7 @@ def story_116():
 def story_105():
     """an IHU 3.0 whose user has not asked for the map: the phone is told nothing of it, and the turn is shown as text"""
     make_30(); start(); place(4); advance(1000); p = new_phone(); plug(p); check("up", session(p))
-    check("no second display, and the version as before", 11 not in p.services and p.asked == 1 and p.displays.keys() == {0} and (props["map"], props["oldUnit"]) == (0, 1), (p.services.keys(), p.asked, props["map"]))
+    check("no second display, and 4.3 as for every phone", 11 not in p.services and p.asked == 43 and p.displays.keys() == {0} and (props["map"], props["oldUnit"]) == (0, 1), (p.services.keys(), p.asked, props["map"]))
     p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); advance(1500)
     check("the next turn is shown", Dim.shown and Dim.shown[-1][1][0] == "Left, 350 m", Dim.shown[-1:])
 
@@ -2806,7 +2806,7 @@ def story_145():
     check("a new unit: the app's card, the app's picture of a roundabout, the live map standard", (props["turnCard"], props["turnPictures"], props["mapArea"]) == (1, 1, 0), (props["turnCard"], props["turnPictures"], props["mapArea"]))
     check("and the picture upright, 720x1280", props["resolution"] == 1280 and "the picture is upright from now on" in the_log(), props["resolution"])
     p = new_phone(); plug(p); check("up", session(p)); asked = dict(p.services[9][1])
-    check("the phone is asked for 1.6, where it draws its own card, and for pictures of the turns", p.asked == 6 and asked[2] == 1, (p.asked, asked)); unplug(); advance(2500)
+    check("the phone is asked for 4.3 as every phone, draws its own card, and is asked for pictures of the turns", p.asked == 43 and asked[2] == 1, (p.asked, asked)); unplug(); advance(2500)
 
 
 def story_146():
@@ -2814,9 +2814,9 @@ def story_146():
     os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("map_card = 0\r\nturn_pictures = 0\r\nlive_map_area = 2\r\nvoice_volume = 120\r\nresolution = 1080\r\n")
     start(new=True); place(4); advance(2500); t = open(os.path.join(DATA, "settings.txt")).read()
     check("set once", (props["turnCard"], props["turnPictures"], props["mapArea"]) == (1, 1, 0) and "the navigation app's own from now on" in the_log(), (props["turnCard"], props["turnPictures"], props["mapArea"]))
-    check("saved, with the mark that it is done, and nothing else touched", all(x in t for x in ("map_card = 1", "turn_pictures = 1", "live_map_area = 0", "defaults = 3", "voice_volume = 120")), t)
+    check("saved, with the mark that it is done, and nothing else touched", all(x in t for x in ("map_card = 1", "turn_pictures = 1", "live_map_area = 0", "defaults = 5", "voice_volume = 120")), t)
     check("a resolution the user chose is not made upright", "resolution = 1080" in t and "portrait = 0" in t and props["resolution"] == 1080 and "upright from now on" not in the_log(), props["resolution"])
-    emit("command(int,int)", 25, 0); advance(1700); t = open(os.path.join(DATA, "settings.txt")).read(); check("ours again, if the user wants it: kept with the mark", "map_card = 0" in t and "defaults = 3" in t, t)
+    emit("command(int,int)", 25, 0); advance(1700); t = open(os.path.join(DATA, "settings.txt")).read(); check("ours again, if the user wants it: kept with the mark", "map_card = 0" in t and "defaults = 5" in t, t)
 
 
 def story_144():
@@ -3040,7 +3040,7 @@ def story_132():
     Plane.kind, Car.view, Car.theme = 1, 0, 3; start(); place(4); advance(6000)
     check("the log and the page know it", "of kind 1" in the_log() and "view 0, theme 3" in the_log() and (props["smallDisplay"], props["mapView"]) == (1, 0), (props["smallDisplay"], props["mapView"]))
     emit("command(int,int)", 12, 3); p = new_phone(); plug(p); check("a phone connects", session(p)); advance(1000)
-    check("it is offered no second display, and the version is as without a map", 11 not in p.services and p.asked == 1, (list(p.services), p.asked))
+    check("it is offered no second display, and the version is as without a map", 11 not in p.services and p.asked == 43, (list(p.services), p.asked))
     p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "Main St"), (2, 1), (3, 4))); advance(3000)
     check("the turn is still told in words", any("Main St" in t for t in Dim.shown[-1][1]), Dim.shown[-1])
     check("nothing of the display's driver was touched", not Plane.calls and Plane.whose() == "car")
@@ -4209,8 +4209,8 @@ def story_197():
 
 def story_198():
     """without keep_radio nothing of it is touched; and after a run that ended there it waits for the setting"""
-    Dipo.there = True; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "radio.try"), "w").close()
-    start(); place(4); advance(3000); check("off as it comes: the program is not even looked for", not [x for x in asked if "NProcMsgForwarder" in x[1]] and "[radio]" not in the_log())
+    Dipo.there = True; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "radio.try"), "w").close(); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("defaults = 4\r\n")
+    start(); place(4); advance(3000); check("switched off: the program is not even looked for", not [x for x in asked if "NProcMsgForwarder" in x[1]] and "[radio]" not in the_log())
     emit("command(int,int)", 35, 1); advance(1500); check("the setting is chosen: it is dared anew", "plays its source 11" in the_log() and not os.path.exists(os.path.join(DATA, "radio.try")))
     emit("command(int,int)", 35, 0); advance(1500); n = the_log().count("[radio]"); Dipo.source = 0x12; advance(3000); check("switched off: not looked at any more", the_log().count("[radio]") == n)
 
@@ -4286,11 +4286,66 @@ def story_202():
 
 def story_192():
     """keep_radio as it comes: 0, the phone gets the sound whenever it asks; and switched on on the page"""
-    r = Radio(0); text = lambda: open(os.path.join(DATA, "settings.txt")).read(); check("off as it comes", props["keepRadio"] == 0)
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("defaults = 4\r\n"); r = Radio(0); text = lambda: open(os.path.join(DATA, "settings.txt")).read(); check("off for who has chosen so", props["keepRadio"] == 0)
     a = r.wants(4), r.wants(1); b = r.heard(1000); check("no touch, and it gets the sound and is heard", a == (LOSS, GAIN) and Car.asked > 0 and b > 900, (a, Car.asked, b))
     emit("command(int,int)", 35, 1); advance(300); check("switched on: kept, and the phone plays on", props["keepRadio"] == 1 and "keep_radio = 1" in text() and r.heard(500) > 400, text())
     tell_car(6, 0); advance(300); check("the radio is picked: from now on it is refused", r.wants(1) == LOSS); emit("command(int,int)", 35, 0); advance(300)
     check("switched off: at once as before", r.wants(1) == GAIN and "keep_radio = 0" in text())
+
+def story_263():
+    """Car audio: Car's own, as it comes from 3.8.21 on an IHU 3.1 or 3.2: as the car's own Android Auto has the car's sound"""
+    r = Radio(0); check("as it comes, and said once", props["keepRadio"] == 2 and props["voiceSource"] == 0 and "as with its own Android Auto from now on" in the_log(), (props["keepRadio"], props["voiceSource"]))
+    a = r.wants(4), r.wants(1); b = r.heard(1000); check("a phone that asks for the sound gets it, though nobody touched anything", a == (LOSS, GAIN) and Car.asked > 0 and b > 900, (a, Car.asked, b))
+    k = len(r.p.keys); tell_car(6, 0); advance(300); check("the radio is picked in the car: the phone is told, and no key is pressed", r.p.last(0, 19) == LOSS_ITSELF and len(r.p.keys) == k, (r.p.last(0, 19), r.p.keys[k:]))
+    advance(11000); check("nothing is heard meanwhile", r.heard(500) == 0); tell_car(6, 1); advance(500)
+    check("this app's sound is chosen again: play is pressed on the phone, once, as the car's own Android Auto does", r.p.keys[k:] == [(126, 1), (126, 0)] and "the phone is told to play" in the_log(), r.p.keys[k:])
+    a = r.wants(1); b = r.heard(500); check("and it plays", a == GAIN and b > 400, (a, b)); k = len(r.p.keys); tell_car(6, 0); advance(300); a = r.wants(4); tell_car(6, 1); advance(500); tell_car(6, 0); advance(300); tell_car(6, 1); advance(500)
+    check("each time it was taken while music played, and not a second time", r.p.keys[k:] == [(126, 1), (126, 0)], r.p.keys[k:])
+    emit("command(int,int)", 35, 1); advance(300); t = open(os.path.join(DATA, "settings.txt")).read(); check("Stays on can be chosen, and is kept", props["keepRadio"] == 1 and "keep_radio = 1" in t and "defaults = 5" in t, t)
+    emit("command(int,int)", 35, 2); advance(300); check("and Car's own again", props["keepRadio"] == 2 and "keep_radio = 2" in open(os.path.join(DATA, "settings.txt")).read())
+
+
+def story_264():
+    """an IHU 3.0 keeps the car's sound as it was: nothing of Car's own"""
+    make_30(); start(); place(4); advance(3000); check("as before", props["keepRadio"] == 0 and props["voiceSource"] == 0 and "as with its own Android Auto" not in the_log(), (props["keepRadio"], props["voiceSource"]))
+
+def story_265():
+    """a phone on the cable that the car's Bluetooth does not have for calls: a warning above its picture, in both views, which can be sent away, for good too"""
+    def come(address="5C:F3:70:00:11:22"):
+        p = new_phone(); plug(p); check("a picture", session(p)); [(video(p, i), advance(33)) for i in range(1, 12)]; p.message(8, 0x8001, pb((1, address), (2, 4))); return p
+    text = lambda: open(os.path.join(DATA, "settings.txt")).read()
+    blue(); start(); place(4); advance(4000); p = come(); advance(12000); check("not in the first twenty seconds: a phone that is told the car's address connects by itself", props["warnY"] == -1, props["warnY"])
+    advance(12000); full = (props["warnY"], props["viewY"], props["viewHeight"]); check("then it is shown, above the picture, which is made smaller for it", full == (56, 160, 752) and "is not in the car's Bluetooth is shown" in the_log(), full)
+    m = [unpb(one(unpb(one(x, 1)), 1)) for c, _, k, x in p.got if (c, k) == (1, 0x8009)]; check("and the phone is asked to fit itself into the rest", m and max(v for _, v in m[-1]) > 100, m[-1:])
+    place(3); advance(600); small = (props["warnY"], props["viewY"]); check("in the small view too", small[0] >= 0 and small[1] == small[0] + 104, small); place(4); advance(600)
+    emit("command(int,int)", 39, 1); advance(600); check("OK: it goes, and the picture has its place again", (props["warnY"], props["viewY"], props["viewHeight"]) == (-1, 56, 856), (props["warnY"], props["viewY"])); advance(60000); check("and stays away while this phone is there", props["warnY"] == -1)
+    unplug(); advance(3000); p = come(); advance(26000); check("the next time a phone comes it is said again", props["warnY"] == 56, props["warnY"])
+    Blue.phone = 0x1F; advance(35000); check("the phone gets into the car's Bluetooth: it goes by itself", props["warnY"] == -1 and "a phone is connected to the car for calls: yes" in the_log(), props["warnY"])
+    unplug(); advance(3000); p = come("AA:BB:CC:00:11:22"); advance(40000); check("another phone is in the car's Bluetooth, not the one on the cable: said", props["warnY"] == 56, props["warnY"])
+    emit("command(int,int)", 39, 2); advance(600); check("not again: remembered", props["warnY"] == -1 and props["callsQuiet"] == 1 and "calls_quiet = 1" in text(), text())
+    unplug(); advance(3000); Blue.phone = 0; p = come(); advance(40000); check("and kept to", props["warnY"] == -1)
+    emit("command(int,int)", 40, 0); advance(1500); check("switched on again in the settings: there it is", props["callsQuiet"] == 0 and "calls_quiet = 0" in text() and props["warnY"] == 56, (props["callsQuiet"], props["warnY"]))
+    emit("command(int,int)", 40, 1); advance(600); check("and off there", props["warnY"] == -1 and "calls_quiet = 1" in text())
+    unplug(); advance(2000); t = the_log(); check("no address is in the log", not private(t) and not [x for x in ("5C:F3", "5CF370", "AA:BB", "AABBCC", "Somebody") if x in t], private(t)); check("closed", close())
+
+
+def story_266():
+    """the phone's own button for leaving Android Auto, the arrow on its bar: it is there for a head unit of 4.3 that names no way out of its own. Said to every phone again"""
+    start(); place(4); advance(4000); p = new_phone(); plug(p); check("a picture", session(p)); check("4.3 is said, as it comes", p.asked == 43 and "protocol 43" in the_log(), p.asked)
+    [(video(p, i), advance(33)) for i in range(1, 12)]; p.message(1, 0x8007, pb((1, 0), (2, 2), (3, 1))); advance(400); check("the phone's button is pressed: the app's pages, as ever", props["projecting"] == 0 and "the user leaves Android Auto" in the_log(), props["projecting"]); check("closed", close())
+
+
+def story_268():
+    """3.8.21 to 3.8.23 set the voice channel to the car's own, and speech was not heard in a car: with the music again, once"""
+    os.makedirs(DATA, exist_ok=True); f = os.path.join(DATA, "settings.txt"); open(f, "w", newline="").write("defaults = 4\r\nmap_card = 1\r\nkeep_radio = 2\r\nguidance_source = 1\r\n")
+    Guide.there = True; start(); place(4); advance(3000); t = open(f).read(); check("set back, said and saved; the car's sound stays as chosen", props["voiceSource"] == 0 and props["keepRadio"] == 2 and "guidance_source = 0" in t and "defaults = 5" in t and "with the music again" in the_log(), t)
+    emit("command(int,int)", 22, 1); advance(500); check("who wants the car's own channel can choose it, and it is kept", props["voiceSource"] == 1 and "guidance_source = 1" in open(f).read())
+
+
+def story_267():
+    """protocol_plain = 1: 1.x is said, as from 3.5.0 to 3.8.22"""
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("defaults = 4\r\nmap_card = 1\r\nprotocol_plain = 1\r\n")
+    start(); place(4); advance(4000); p = new_phone(); plug(p); check("a picture", session(p)); check("1.x", p.asked < 10, p.asked)
 
 
 # ---- from 171 on: what happens on any day ----
@@ -4352,7 +4407,7 @@ def story_217():
     def beat():
         if now - alive[0] > 250: alive[0] = now; w32(a + 32, u32(a + 32) + 1)
     every.append(beat); start(); place(4); advance(4000); t = open(f).read()
-    check("the microphone of 3.8.17 is shared again, once", props["micClaim"] == 0 and "mic_claim = 0" in t and "defaults = 3" in t, t)
+    check("the microphone of 3.8.17 is shared again, once", props["micClaim"] == 0 and "mic_claim = 0" in t and "defaults = 5" in t, t)
     def connects(what, offered):
         p = new_phone(); plug(p); check(what, session(p) and (8 in p.services) == offered and 14 not in p.services, sorted(p.services)); advance(500); return p
     asks = lambda p: p.message(8, 0x8001, pb((1, "5C:F3:70:00:11:22"), (2, 4))); told = lambda p: [m for c, _, i, m in p.got if (c, i) == (8, 0x8002)]
@@ -4505,7 +4560,7 @@ def story_239():
     p = new_phone(); plug(p); check("offered", session(p) and p.services[8][1][0] == (1, b"00:10:02:AA:2B:01") and 14 not in p.services, sorted(p.services))
     p.message(8, 0x8001, pb((1, "5C:F3:70:00:11:22"), (2, 4))); advance(500); check("no phone is in the car's Bluetooth: it is to wait", telling(p) == [[(1, (1 << 64) - 10), (2, 0)]], telling(p))
     Blue.phone = 0; advance(8000); check("none is connected for anything: it waits on", len(telling(p)) == 1); Blue.phone = 0x1F; advance(9000); check("one comes: it may connect", telling(p)[1:] == [[(1, 0), (2, 1)]], telling(p))
-    k = Blue.looks; advance(70000); check("and that is not looked at any more", Blue.looks == k and not Blue.on, (k, Blue.looks)); check("signed on for two seconds at most each time", 1000 < Blue.longest < 2000, Blue.longest)
+    k = Blue.looks; advance(70000); check("and that is looked at only now and then, while a phone is plugged in, for the warning", Blue.looks - k <= 3 and not Blue.on, (k, Blue.looks)); check("signed on for two seconds at most each time", 1000 < Blue.longest < 2000, Blue.longest)
     [(video(p, i), advance(33)) for i in range(1, 40)]; check("pictures run as ever", p.acks.get(1, 0) > 35, p.acks)
     emit("command(int,int)", 22, 1); advance(500); check("the car's own source for directions, chosen now: with the next start, and the page says so", props["voiceSource"] == 1 and props["voiceLater"] == 1 and "begins with its next start" in the_log()); emit("command(int,int)", 22, 0); advance(300); check("taken back", props["voiceLater"] == 0)
     unplug(); advance(2000); t = the_log(); check("no address and no name is in the log", not private(t) and not [x for x in ("AA:2B", "AA2B", "5C:F3", "5CF370", "My car", "Somebody") if x in t], private(t)); check("no hotspot, no program started, nothing of Bluetooth's own library", no_hotspot(), called)
@@ -4527,15 +4582,21 @@ def story_241():
 
 def story_242():
     """the car's own source for directions was chosen before: guide.c has the program's end in the car's library, and hands on what the car says of its Bluetooth"""
-    blue("guidance_source = 1\r\n", phone=0x1F); Guide.there = True; start(); place(4); advance(6000); t = the_log()
+    blue("defaults = 5\r\nkeep_radio = 2\r\nguidance_source = 1\r\n", phone=0x1F); Guide.there = True; start(); place(4); advance(6000); t = the_log()
     check("directions can have their own source", "can be asked for" in t and props["voiceLater"] == 0, t[-600:]); check("no second end is made", not Blue.queue and not [n for n in called if "NProcMsgReceiver" in n])
     p = new_phone(); plug(p); check("the address has come all the same", session(p) and p.services[8][1][0] == (1, b"00:10:02:AA:2B:01"), sorted(p.services)); p.message(8, 0x8001, pb((1, "5C:F3:70:00:11:22"), (2, 4))); advance(500); check("and that a phone is there", telling(p) == [[(1, 0), (2, 1)]], telling(p))
     check("the library gets each message after us", len([n for n in called if n == "the library's own ParseMsg"]) >= 2 if isinstance(called, list) else "the library's own ParseMsg" in called); unplug(); advance(1000); check("closed", close())
 
 
 def story_243():
-    """an IHU 3.0 is not asked"""
-    blue(); make_30(); start(); place(4); advance(9000); check("nothing is asked", not Blue.asked and not Blue.looks and not Blue.queue and "an IHU 3.0 is not asked" in the_log())
+    """an IHU 3.0 is asked as a 3.2 is, from 3.8.20: its own Android Auto asks the same way, with the same library"""
+    blue(phone=0x1F); make_30(); start(); place(4); advance(9000)
+    check("the car is asked, at an end of the program's own", len(Blue.asked) >= 1 and Blue.queue == "ipi_server_ABC" and "an IHU 3.0 is not asked" not in the_log(), (len(Blue.asked), Blue.queue))
+    check("its address is kept for the next start", open(os.path.join(DATA, "calls.car")).read() == "00:10:02:AA:2B:01")
+    p = new_phone(); plug(p); check("a phone is offered it", session(p) and 8 in p.services and p.services[8][1][0] == (1, b"00:10:02:AA:2B:01"), sorted(p.services))
+    p.message(8, 0x8001, pb((1, "5C:F3:70:00:11:22"), (2, 4))); advance(500); check("one is in the car's Bluetooth: it may connect", telling(p) == [[(1, 0), (2, 1)]], telling(p))
+    unplug(); advance(2000); t = the_log(); check("no address and no name is in the log", not private(t) and not [x for x in ("AA:2B", "AA2B", "5C:F3", "5CF370") if x in t], private(t)); check("no hotspot, no program started", no_hotspot())
+    check("closed", close())
 
 
 def story_244():
@@ -4833,7 +4894,7 @@ def story_262():
     else: check("the log says that there is none", "[lang] sv, by the unit: English, 0 texts" in the_log())
 
 
-def story_263():
+def story_270():
     """settings.txt is open in another program just when something is changed"""
     path = os.path.join(DATA, "settings.txt"); text = lambda: open(path).read() if os.path.exists(path) else ""
     start(); place(4); advance(2000)
