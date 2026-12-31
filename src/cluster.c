@@ -104,7 +104,9 @@ int cluster_push(const u8 *p, u32 n, u32 ts, int is_config)      /* 1: the calle
 static ui_state u;                                     /* what was laid over the map last, */
 static u32 number;                                     /* the cover, */
 static int looks;                                      /* and how: song_looks. The thread's that draws */
-static int song_looks(void) { return !g_set.map_song ? 0 : g_set.song_alone ? 2 + session_map_light() : session_song_fits() ? 4 + session_map_light() : 0; }      /* 0: no song */
+static int song_looks(void) { return !g_set.map_song ? 0 : g_set.song_alone ? 2 + session_map_light() + (g_set.song_cover ? 4 : 0) : session_song_fits() ? 4 + session_map_light() : 0; }      /* 0: no song */
+enum { COVER_COMES = 5000 };
+static u32 bare_at; static int kept;                   /* the song has no cover yet, since then; the ground of the last one is kept for it */
 int cluster_turn(void)                                 /* our own sign, when the phone has been told to leave its card out */
 {
   static int told, played;
@@ -120,6 +122,12 @@ int cluster_turn(void)                                 /* our own sign, when the
   int song = g_set.map_song && (alone || session_song_fits());
   strip_light(session_map_light());
   if (song) number = dim_art(art, number);
+  /* the phone sends the cover a third of a second to five seconds after the title (an owner's car): no black in between */
+  static char bare[sizeof u.title];
+  if (number || !u.title[0]) bare[0] = 0;
+  else if (!str_eq(bare, u.title)) { fmt(bare, sizeof bare, "%s", u.title); bare_at = GetTickCount(); }
+  kept = alone && g_set.song_cover && bare[0] && GetTickCount() - bare_at < COVER_COMES;
+  strip_ground(!g_set.song_cover ? 0 : kept ? 2 : 1);
   int plays = strip_song(song ? u.title : "", song ? u.artist : "", number ? art : 0, number);
   static int timed = -1;
   if (timed < 0) timed = ihu30();
@@ -133,10 +141,11 @@ enum { SILENT = 300 };
 static int song_late(void)
 {
   static ui_state is;
-  int now = song_looks(), alone = now == 2 || now == 3;
+  int now = song_looks(), alone = now & 2;
   if (now != looks) return 1;                          /* switched on or off, or the evening comes */
   if (!now) return 0;
   session_ui(&is);
+  if (kept && GetTickCount() - bare_at >= COVER_COMES) return 1;
   return strip_song_waits() || !str_eq(is.title, u.title) || !str_eq(is.artist, u.artist) || dim_art(0, 0) != number || (alone && (is.at != u.at || is.lasts != u.lasts));
 }
 static volatile int decoding, showing, tried;          /* what is open, set by the thread only. tried: the display was asked for */

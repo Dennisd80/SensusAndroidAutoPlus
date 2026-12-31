@@ -254,6 +254,15 @@ a = alone("alone-end", 500, 234); ok("never past the end", all(min(a(x, 307)) > 
 a = alone("alone-radio", 75, 0); ok("a length that is not known: how far, without a bar", max(a(x, 307)[0] for x in range(W)) < 30 and grey(a, 100, 170) > 60 and not grey(a, 180, 540))
 a = alone("alone-long", 359999, 359999); ok("a hundred hours fit", grey(a, 100, 220) > 120 and grey(a, 420, 540) > 120 and not grey(a, 230, 410))
 a = alone("alone-light", 117, 234, "light=1"); ok("on light it is dark", max(a(200, 307)) < 60 and min(a(400, 307)) > 120 and min(a(50, 307)) > 220)
+# ---- on its own cover, blurred ----
+a = alone("cover-two", 117, 234, "cover=3"); far = lambda p, q: max(abs(u - v) for u, v in zip(p, q))
+ok("the cover lies over all of it: blue at the left, orange at the right, no edge between them", a(20, 60)[2] > 60 > a(20, 60)[0] and a(620, 60)[0] > 60 > a(620, 60)[2] and max(far(a(x, 60), a(x + 1, 60)) for x in range(W - 1)) <= 6 and max(far(a(5, y), a(5, y + 1)) for y in range(479)) <= 6, (a(20, 60), a(620, 60)))
+ok("beside the song, above it and below it are the same ground", all(far(a(x, y), a(x, 60)) <= 4 for x in (20, 99, 541, 620) for y in (150, 165, 200, 292, 300, 330, 347, 349, 470)))
+ok("the cover itself is as sharp as before", a(100, 200) == (0x20, 0x60, 0xF0) and a(199, 200) == (0xF0, 0xA0, 0x20))
+a = alone("cover-white", 117, 234, "cover=2"); b = alone("cover-day", 117, 234, "cover=2", "light=1")
+ok("a white cover is dark enough for white letters", all(max(a(x, y)) < 100 for y in (10, 150, 340, 470) for x in (10, 300, 630)) and white(a, 208, 176, 540, 226) > 200 and [x for x in range(W) if min(a(x, 307)) > 235] == list(range(100, 320)), a(10, 10))
+ok("and it is the same by day", all(a(x, y) == b(x, y) for y in range(0, 480, 3) for x in range(0, W, 3)))
+line("cover-none", "title=Magic Order", "alone=1", "cover=1"); a = shot("cover-none"); ok("a song without a cover: plain", all(max(a(x, y)) < 30 for y in (10, 150, 340, 470) for x in (10, 300, 630)))
 ok("broken text does no harm there either", not line("song-odd", "title=\x01~\x7f" * 40, "artist=\x80")[3])
 ok("broken text does no harm", not line("line-odd", "sign=99", "distance=\x01", "road=~\x7f" * 60)[3])
 

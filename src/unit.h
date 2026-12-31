@@ -82,6 +82,7 @@ typedef struct {
   int map_smooth;                                      /* an IHU 3.0. "Map motion" on the Advanced screen. 1, as it comes: the smoother live map, see cluster.c. 0: drawn as before */
   int lines_30;                                        /* an IHU 3.0: the main picture has 1080 lines, as it comes, or 720. Back to 720 by itself if the unit's filters do not do it, see session_720 */
   int live_touch;                                      /* 1: a test. The phone is told that the driver display takes fingers, and Map zoom on the settings page sends a pinch. settings.txt only */
+  int song_cover;                                      /* what the song alone stands on. 0, as it comes: plain; 1: its own cover, blurred and darkened */
 } settings;
 extern settings g_set;
 void settings_load(void);

@@ -96,6 +96,7 @@ Item {
     property int map: 0                            // a small map on the driver display, 1: when no route runs, 2: always, 3: a live one
     property int mapSong: 0                        // 1: the song is below that live map
     property int songAlone: 0                      // 1: and no map, the song alone
+    property int songCover: 0                      // the song alone: 0 on plain ground, 1 on its own cover, blurred
     property int songRoom: 0                       // 1: the phone that is connected keeps its map above the song's place; -1: there is no room for one, and connecting anew makes none
     property int side: 0                           // the settings' two pages. 0: the center screen, 1: the driver display
     property int transparency: 20                  // of the card with the next turn on that live map, in percent
@@ -373,6 +374,7 @@ Item {
                        hint: plane.smallDisplay ? "Only the turns: a map needs the 12.3-inch display" : now && plane.mapHeld ? "Stopped after a restart. Turn off and on to retry."
                        : now && plane.mapView >= 0 && plane.mapView !== 2 ? "No map there? Set its application to Map in the car" : "Set the driver display application to Map" }
                 Flip { objectName: "song"; visible: !plane.smallDisplay; width: parent.width; height: 96; name: "Music"; hint: rows.mapped ? "The song, below the map" : now && plane.mapHeld ? "Stopped after a restart. Turn off and on to retry." : "The song with its cover"; now: plane.songThere ? 1 : 0; onPicked: plane.pickSong(value) }
+                Choice { objectName: "songCover"; visible: !plane.smallDisplay && plane.oldUnit === 1 && plane.songThere && !plane.mapThere; width: parent.width; height: 88; name: "Background"; values: [0, 1]; texts: ["Plain", "Cover"]; now: plane.songCover; onPicked: { if (value !== now) plane.command(37, value); } }
                 Slide { objectName: "mapZoom"; visible: rows.mapped && plane.mapTouch === 0; width: parent.width; height: 80; name: "Map zoom"; hint: "Lower: more road"; now: plane.mapZoom; lo: 60; hi: 170; by: 5; onPicked: { plane.command(30, value); plane.askAnew(); } }
                 Card {
                     objectName: "mapPinch"; visible: rows.mapped && plane.mapTouch === 1; width: parent.width; height: 80

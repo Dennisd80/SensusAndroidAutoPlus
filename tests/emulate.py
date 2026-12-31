@@ -28,7 +28,7 @@ import second  # noqa: E402
 STORY = sys.argv[1] if len(sys.argv) > 1 else "1"
 VERBOSE = "-v" in sys.argv
 PKG = os.path.join(HERE, "build", "pkg")
-TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135", "139", "140", "141", "149", "157", "159", "200", "202", "203", "204", "205", "206", "207", "208", "209", "210", "211", "212", "213", "214", "216", "240", "241", "242", "243") else None      # python build.py test: with stand-ins for the map's decoder and surface
+TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135", "139", "140", "141", "149", "157", "159", "200", "202", "203", "204", "205", "206", "207", "208", "209", "210", "211", "212", "213", "214", "216", "240", "241", "242", "243", "244") else None      # python build.py test: with stand-ins for the map's decoder and surface
 CPU = os.environ.get("CPU", "A9")                        # A9: the processor of an IHU 3.0; A15: of a 3.2
 OUT = os.path.join(HERE, "build", "emulate", CPU + "-" + STORY)
 CERTS = os.path.join(HERE, "build", "host", "certs")
@@ -307,7 +307,7 @@ VIDEO, unit30 = 0x40000000, None                       # an IHU 3.0: its video m
 def make_30(plane=False, **k):
     """plane: as the unit comes, with its own filters and video plane (graph30.c); otherwise the setting that asks for vdp.c"""
     global unit30
-    if STORY not in ("139", "140", "141", "142", "157", "159", "200", "201", "202", "203", "204", "205", "206", "207", "208", "209", "210", "211", "212", "213", "214", "216", "240", "241", "242", "243"): Plane.fails = "DTD1:"      # a unit without that driver: the map goes into the car's own two buffers
+    if STORY not in ("139", "140", "141", "142", "157", "159", "200", "201", "202", "203", "204", "205", "206", "207", "208", "209", "210", "211", "212", "213", "214", "216", "240", "241", "242", "243", "244"): Plane.fails = "DTD1:"      # a unit without that driver: the map goes into the car's own two buffers
     missing.add("libomxr_core.dll"); uc.mem_map(VIDEO, second.SIZE)
     if not plane: os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("decoder_30 = 1\r\n")
     unit30 = second.Second(uc.mem_read, uc.mem_write, VIDEO, lambda name: events.__setitem__(Usb.events[name], True), picture, **k)
@@ -3186,6 +3186,38 @@ def story_241():
         call(Car.crash, info); check("the program crashes: the car's addresses are put back by the handler", Plane.whose() == "car" and [Plane.regs[0x1B6], Plane.regs[0x1B7]] == Plane.cars, Plane.regs)
         advance(300); check("and the picture that waited does not come on the display any more", len(Plane.frames) == n and Plane.whose() == "car", len(Plane.frames) - n)
     else: check("a map in memory of its own again", False, Plane.pieces)
+
+
+def story_244():
+    """an IHU 3.0 with the song alone: its ground is changed on the settings page while all stands, and the map's pace does not suffer"""
+    p = own_memory("11.207", 0x1A2, more="map_song = 1\r\nsong_alone = 1"); Plane.map(); emit("command(int,int)", 6, 2)
+    at = lambda n: p.message(10, 0x8001, pb((1, 2), (2, "App"), (3, n)))
+    def art(c): b = io.BytesIO(); Image.new("RGB", (300, 300), c).save(b, "PNG"); return b.getvalue()
+    def spot(x=20, y=60): f = Plane.frames[-1][1]; i = (y * 640 + x) * 4; return (f[i + 2], f[i + 1], f[i])
+    p.message(10, 0x8003, pb((1, "One"), (2, "Band"), (4, art((20, 60, 220))), (6, 220))); at(10); pictures(p, 60); advance(1500); plain = spot(); check("plain as it comes, the cover sharp on it", max(plain) < 30 and spot(150, 230) == (20, 60, 220), (plain, spot(150, 230)))
+    k = len(Plane.frames); emit("command(int,int)", 37, 1); advance(700); kept = open(os.path.join(DATA, "settings.txt")).read(); check("kept, and the settings beside it are what they are as they come", all(re.search(r"(?m)^%s = %d\s*$" % q, kept) for q in (("song_cover", 1), ("resolution_30", 1080), ("car_position", 0), ("map_smooth", 1), ("hud_guidance", 0))), kept); check("switched while all stands: blue over all of it, painted once", all(spot(*q)[2] > 90 and spot(*q)[0] < 30 for q in ((20, 60), (620, 60), (320, 300), (20, 400))) and len(Plane.frames) - k <= 2, (spot(), len(Plane.frames) - k))
+    k = len(Plane.frames); advance(3000); check("and no more", len(Plane.frames) == k, len(Plane.frames) - k)
+    for i in range(11, 16): at(i); advance(1000)
+    check("each second is there on it, once", len(Plane.frames) - k == 5 and spot()[2] > 90, len(Plane.frames) - k)
+    p.message(10, 0x8003, pb((1, "Two"), (2, "Band"), (4, art((230, 40, 20))), (6, 110))); advance(1500); check("the next song: its own cover, in every place", all(spot(*q)[0] > 60 and spot(*q)[2] < 30 for q in ((20, 60), (620, 60), (320, 300), (20, 400))), spot())
+    a, k = p.acks[11], len(Plane.frames); w = Plane.wrote
+    for i in range(6): at(20 + i); pictures(p, 25)
+    check("the phone draws: each picture is shown and answered for, and little is written", p.acks[11] == a + 150 and len(Plane.frames) - k >= 145 and (Plane.wrote - w) / (len(Plane.frames) - k) < 60 * 1024, (p.acks[11] - a, len(Plane.frames) - k, (Plane.wrote - w) // max(1, len(Plane.frames) - k)))
+    at(33); advance(1000); k = len(Plane.frames); song = lambda n, *c: p.message(10, 0x8003, pb((1, n), (2, "Band"), *c, (6, 110)))
+    reds = lambda f: [y for y in range(480) if f[(y * 640 + 20) * 4 + 2] > 60]; bar = lambda f: sum(max(f[(307 * 640 + x) * 4:(307 * 640 + x) * 4 + 3]) > 235 for x in range(100, 540))
+    song("Three"); advance(200); at(34); advance(800); f = Plane.frames[-1][1]; check("the next song: the last one's time, which the phone sends once more, is left out", bar(f) == 0, bar(f))
+    at(1); advance(1000); at(2); advance(1000); check("its cover is not there yet: the last one's ground stays, no black in between", len(Plane.frames) > k and all(len(reds(f[1])) == 480 for f in Plane.frames[k:]), [len(reds(f[1])) for f in Plane.frames[k:]]); check("and its time goes on", bar(Plane.frames[-1][1]) == 8, bar(Plane.frames[-1][1]))
+    k = len(Plane.frames); song("Three", (4, art((20, 200, 40)))); advance(700)
+    for i in range(3, 9): at(i); advance(1000)
+    check("then its own, in every row of every buffer, those under the car's frame too", spot()[1] > 60 and len(Plane.frames) - k >= 7 and not any(reds(f[1]) for f in Plane.frames[k:]), [reds(f[1])[:3] + reds(f[1])[-1:] for f in Plane.frames[k:]])
+    pictures(p, 10); k = len(Plane.frames); song("Four", (4, art((20, 60, 220)))); pictures(p, 40); mixed = [i for i, f in enumerate(Plane.frames[k:]) if len({max(range(3), key=lambda c: f[1][(y * 640 + 20) * 4 + c]) for y in range(480)}) > 1]
+    check("changed while the phone draws, thirty a second: no picture has rows of the last one, those under the car's frame neither", len(Plane.frames) - k > 30 and spot()[2] > 90 and not mixed, mixed)
+    song("Again", (4, art((20, 200, 40)))); pictures(p, 30); advance(1500)
+    song("Five"); advance(1000); check("a song that has none: the ground stays for a while", spot()[1] > 60, spot())
+    k = len(Plane.frames)
+    for i in range(1, 9): at(i); advance(1000)
+    greens = [sum(f[1][(y * 640 + 20) * 4 + 1] > 60 for y in range(480)) for f in Plane.frames[k:]]; check("and then it is plain, all of it at once", spot() == plain and set(greens) == {0, 480} and greens == sorted(greens, reverse=True), greens)
+    p.message(10, 0x8003, pb((1, "Four"), (2, "Band"), (4, art((230, 40, 20))), (6, 110))); advance(1500); emit("command(int,int)", 37, 0); advance(700); check("switched off: plain at once", spot() == plain, spot()); check("closed", close())
 
 
 def story_242(more=""):

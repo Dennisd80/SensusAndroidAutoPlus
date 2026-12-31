@@ -116,7 +116,8 @@ int session_map_light(void) { return g_set.map_theme ? g_set.map_theme == 1 : !a
 
 static void on_event(void *c, int e, int a, int b, const char *t)
 {
-  static int other_exit;
+  static int other_exit, last_song;                    /* last_song: how far the one before this was, */
+  static u32 last_song_at;                             /* when the next one came */
   (void)c;
   switch (e) {
   case AA_EV_STAGE:
@@ -157,10 +158,14 @@ static void on_event(void *c, int e, int a, int b, const char *t)
   case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); far_at = GetTickCount(); lock_out(&ui_lk); break;
   case AA_EV_SONG:
     lock_in(&ui_lk);
-    if (!a && ui.title[0] && !str_eq(ui.title, t)) ui.at = 0;      /* the next song: how far it is comes a second later, and until then the last one's stood there */
+    if (!a && ui.title[0] && !str_eq(ui.title, t)) { if (ui.at) last_song = ui.at, last_song_at = GetTickCount(); ui.at = 0; }      /* the next song: how far it is comes a second later, and until then the last one's stood there */
     if (a == 3) ui.lasts = b; else if (a == 2) put(ui.album, sizeof ui.album, t); else if (a) put(ui.artist, sizeof ui.artist, t); else put(ui.title, sizeof ui.title, t); lock_out(&ui_lk); break;
   case AA_EV_LANES: lock_in(&ui_lk); put(ui.lanes, sizeof ui.lanes, t); lock_out(&ui_lk); break;
-  case AA_EV_PLAYING: lock_in(&ui_lk); ui.playing = a; ui.at = b; lock_out(&ui_lk); break;
+  case AA_EV_PLAYING:
+    lock_in(&ui_lk); ui.playing = a;
+    if (last_song && b >= last_song && b <= last_song + 2 && GetTickCount() - last_song_at < 1500) last_song = 0;      /* once more the last one's, after the next one's title: the phone does so, and 0:00 0:06 0:01 was seen */
+    else ui.at = b, last_song = 0;
+    lock_out(&ui_lk); break;
   }
 }
 

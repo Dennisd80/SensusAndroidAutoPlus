@@ -229,6 +229,8 @@ state(3, 0, 0, -1); r = press("song"); check("no room for a song at all: nothing
 state(3, 0, 0, 0); put(mapHeld=1); r = press("song"); check("a map that is left alone: the same", r == ([(26, 1)], 0), r); put(mapHeld=0)
 state(3, 0, 0, 0); put(connected=0); r = press("song"); check("no phone: nothing is asked", r == ([(26, 1)], 0), r)
 state(3, 0, 0, 0); put(oldUnit=0); r = press("song"); check("a 3.2: as before", r == ([(26, 1)], 0), r); put(oldUnit=1)
+state(3, 1, 1); commands.clear(); view.grabWindow(); shot("2-driver-song-background"); there = find("Cover") is not None; tap(*find("Cover")); check("the song alone: what it stands on is a choice, at once", there and commands == [(37, 1)] and ask() == 0, commands)
+state(3, 1, 0); view.grabWindow(); check("not with the map", find("Cover") is None)
 state(3, 1, 0); press("song"); state(3, 0, 0); check("music off, the phone still keeps its place: nothing is asked", ask() == 0, ask()); root.setProperty("asking", 0)
 state(3, 0, 0); put(oldUnit=0, smallDisplay=1); check("no 12.3-inch display: no song on it either", find("Music") is None); put(smallDisplay=0, connected=0); root.setProperty("asking", 0)
 check("turn by turn is the app's as it comes", root.property("turnCard") == 1 and root.property("turnPictures") == 1); commands.clear(); tap(*find("Ours")); check("turn by turn, ours: command 25", commands == [(25, 0)], commands)

@@ -13,6 +13,7 @@ enum { STRIP_X = 100, STRIP_Y = 50, STRIP_W = 440, STRIP_H = 84,
 int  strip_set(int sign, const u8 *picture, int angle, const char *distance, const char *road, const char *lanes, int clear);
 int  strip_song(const char *title, const char *artist, const u32 *art, u32 number);     /* art: SONG_ART x SONG_ART points, or 0; another number for another picture. 1: it is there now */
 int  strip_song_waits(void);                             /* 1: the unit has yet to draw a line of the song: strip_song once more, soon */
+void strip_ground(int cover);                             /* 1: the song alone is on its own cover, blurred and darkened; without a cover on plain ground. 2: without one the ground of the last one stays. Before strip_song */
 void strip_alone(int on);                                /* 1: no map and no turn, the song alone in the middle of what the gauges leave free */
 void strip_time(int at, int lasts);                      /* under the song when it is alone: how far it is and how long, in s, and a bar. lasts 0: not known, and no bar; both 0: nothing. After strip_light */
 int  strip_timed(int y);                                 /* 1: the row is one of those, */

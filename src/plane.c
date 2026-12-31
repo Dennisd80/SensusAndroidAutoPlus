@@ -572,18 +572,20 @@ static void paint(int k, const cluster_picture *p, int turn)       /* the W x H 
     if (n < 16) n = 16;                                /* plane_draw takes nothing narrower than 64 */
   }
   static int framed_in[MOST];                          /* and whether its hidden rows were left out: then what stands in them may be older */
+  static int alone_in[MOST];                           /* and whether the song alone was in it. Its ground is of one colour from edge to edge, and of the hidden rows a bit is seen: an owner saw a line of the last song's below. So none is left out then, nor in the first of the map after it */
   static u32 look_in[MOST];                               /* how our own rows look in each buffer; 0: not known */
   static u32 time_in[MOST];
   u32 look = turn ? strip_look() : 0, time = strip_time_look();
+  int alone = turn && strip_solid(0);
   job.copy = copy[k]; job.p = p; job.to = mem[k]; job.was = filled[k] ? copy[k] : 0; job.turn = turn; job.sized = sized; job.frame = paints;
-  job.exact = way != WAY_PLAIN && on_30() && job.was && steady && !dear;
+  job.exact = way != WAY_PLAIN && on_30() && job.was && ((steady && !dear) || (alone && look_in[k] != look));      /* another ground of the song alone too: its rows are left alone from then on, so they have to be the same in all buffers */
   job.fine = way && (quicker ? quicker == 1 : !(paints >> 3 & 1));      /* in turns until it is known which is quicker */
-  job.framed = lively && way == WAY_SMOOTH && many == 3 && on_30() && !sized && job.was && g_set.live_area <= 0 && (g_set.live_edge_top < 0 || g_set.live_edge_top >= FRAME_TOP) && (g_set.live_edge_y < 0 || g_set.live_edge_y >= H - FRAME_BELOW);
+  job.framed = lively && way == WAY_SMOOTH && many == 3 && on_30() && !sized && job.was && !alone && !alone_in[k] && g_set.live_area <= 0 && (g_set.live_edge_top < 0 || g_set.live_edge_top >= FRAME_TOP) && (g_set.live_edge_y < 0 || g_set.live_edge_y >= H - FRAME_BELOW);
   job.still = look && job.was && look_in[k] == look && framed_in[k] == job.framed; job.timed = time_in[k] == time;      /* timed: how far the song is stands there already as well */
   job.left = left; job.top = top; job.ph = ph; job.ox = ox; job.oy = oy; job.dw = fit_dw; job.dh = fit_dh; job.n = n; job.odd = odd;
   if (on_30()) cost.helped += bands_paint(paint_rows, H); else paint_rows(0, 0, H);
   paints++;
-  filled[k] = copy[k] != 0; look_in[k] = look; time_in[k] = time; framed_in[k] = job.framed;
+  filled[k] = copy[k] != 0; look_in[k] = look; time_in[k] = time; framed_in[k] = job.framed; alone_in[k] = alone;
 }
 
 static int give_up(const char *why, u32 a, u32 b)
