@@ -4336,6 +4336,18 @@ def story_268():
     emit("command(int,int)", 22, 1); advance(500); check("who wants the car's own channel can choose it, and it is kept", props["voiceSource"] == 1 and "guidance_source = 1" in open(f).read())
 
 
+def story_269():
+    """Car audio: Car's own, and a car that changes its source without telling the app that the sound is its own now: it is asked until it is; and speech gives the sound back"""
+    u = Unit(0x11, "keep_radio = 2\r\ndefaults = 5\r\n"); start(); place(4); advance(300); u.plays(0x92); u.follow(1); r = Radio.__new__(Radio); r.connect(); every.append(r.flow)
+    def quietly(n):                                    # the car does what the n-th message asks for, and says nothing
+        ok = until(lambda: len(Dipo.sent) >= n, 8000); advance(300); Dipo.source, Car.sound_free = Dipo.sent[-1], Dipo.sent[-1] == 0x92; return ok
+    r.p.message(0, 18, pb((1, 1))); a = quietly(2); advance(900); b = r.p.last(0, 19); check("the phone wants to play: the car is asked for our source, and the phone is heard though the car did not say that it followed", a and Dipo.sent[-1] == 0x92 and b == GAIN and r.heard(500) > 400, (Dipo.sent, b))
+    u.plays(0x11); advance(500); check("the radio is chosen: the phone is told", r.p.last(0, 19) == LOSS_ITSELF); r.wants(4); n = len(Dipo.sent)
+    r.p.message(5, 0x8001, pb((1, 1), (2, 0))); r.p.message(0, 18, pb((1, 3))); a = quietly(n + 1); advance(900); b = r.p.last(0, 19); check("a direction while the radio plays: the car is asked for our source, and it may be said", a and Dipo.sent[-1] == 0x92 and b[0][1] in (2, 7), (Dipo.sent, b))
+    r.p.message(0, 18, pb((1, 4))); a = quietly(n + 2); advance(900); check("said: the radio is asked for again, by itself", a and Dipo.sent[-1] == 0x11 and "goes back to what played before" in the_log(), Dipo.sent)
+    check("closed", close())
+
+
 def story_267():
     """protocol_plain = 1: 1.x is said, as from 3.5.0 to 3.8.22"""
     os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("defaults = 4\r\nmap_card = 1\r\nprotocol_plain = 1\r\n")
