@@ -107,10 +107,16 @@ void settings_load(void)
                                                           when its sound is chosen again, and speech has the car's own source. Not on an IHU 3.0. Who had chosen "Stays on" keeps it */
     if (!ihu30()) {
       if (!g_set.keep_radio) g_set.keep_radio = 2;
-      g_set.guidance_source = 1;
-      LOG("[settings] the car's sound as with its own Android Auto from now on: set once, and to be changed under Car audio and Voice channel");
+      LOG("[settings] the car's sound as with its own Android Auto from now on: set once, and to be changed under Car audio");
     }
     g_set.defaults = 4;
+    if (had) settings_save();
+  }
+  if (g_set.defaults < 5) {                            /* 3.8.21 to 3.8.23 set the voice channel to the car's own with that, and in a car the assistant and the navigation's
+                                                          alerts were not heard any more: the car took the samples and played nothing one could hear, which nothing here
+                                                          can notice. With the music again, for everybody, once; whoever wants the car's own channel chooses it */
+    if (g_set.guidance_source) { g_set.guidance_source = 0; LOG("[settings] speech is played with the music again: set once, and to be changed under Voice channel"); }
+    g_set.defaults = 5;
     if (had) settings_save();
   }
 }
