@@ -197,7 +197,7 @@ public:
     case 28: g_set.car_position = v != 0; break;       /* where the car is, from the phone's own GPS or from the car's; at the next connection */
     case 29: g_set.hud_guidance = v != 0; hud_dare(); hud_start(); break;      /* the head-up display; chosen anew, a try that ended badly is forgotten */
     case 30: if (v < 60 || v > 170) return; g_set.live_dpi = 140 * v / 100; break;      /* the live map's zoom in percent, 84 to 238 dpi: Google Maps goes by the size in dp; at the next connection */
-    case 32: hud_test(); return;
+    case 32: hud_test(v != 0); return;
     case 35: g_set.keep_radio = v != 0; if (v) { radio_dare(); radio_start(); } break;      /* at once: the next time the phone wants the sound */
     case 34: if (v < 0 || v > 120) return; g_set.hud_seconds = v; break;      /* how long before a turn it is there; at once */
     case 33: if (v < BAND_NOTHING || v > BAND_TURN) return; g_set.hud_band = v; break;      /* what the car's own line below the map has; at once */
@@ -452,6 +452,9 @@ private:
     if (session_map_low() != room_said) { room_said = session_map_low(); set("songRoom", room_said); }
     static int hud_said = 0;
     if (hud_trouble() != hud_said) { hud_said = hud_trouble(); set("hudTrouble", hud_said); }
+    static int test_said = TEST_NONE;
+    int left = hud_test_left();
+    if (left != test_said) { test_said = left; set("hudTestLeft", left); }
     if (car_display_view() != view_said) { view_said = car_display_view(); set("mapView", view_said); }
     if (!same(u.phone, said.phone)) set("phone", u.phone);
     if (u.stage != said.stage) set("stage", u.stage);

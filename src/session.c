@@ -127,7 +127,7 @@ int session_map_light(void) { return g_set.map_theme ? g_set.map_theme == 1 : !a
 
 static void on_event(void *c, int e, int a, int b, const char *t)
 {
-  static int other_exit;
+  static int other_exit, next_exit, next_angle;
   (void)c;
   switch (e) {
   case AA_EV_STAGE:
@@ -156,16 +156,17 @@ static void on_event(void *c, int e, int a, int b, const char *t)
   case AA_EV_AUDIO: sound_stream(a, b); break;
   case AA_EV_AUDIO_FOCUS: sound_focus(a); break;
   case AA_EV_MIC: mic_open(a); break;
-  case AA_EV_EXIT: lock_in(&ui_lk); ui.exit = b >= 1 && b <= 360 ? a : 0; ui.exit_angle = b >= 1 && b <= 360 ? b : 0; other_exit = 1;      /* a number without an angle is not shown, nor an arrow drawn from it: Waze's is not the exit */ lock_out(&ui_lk); break;
+  case AA_EV_EXIT: lock_in(&ui_lk); next_exit = b >= 1 && b <= 360 ? a : 0; next_angle = b >= 1 && b <= 360 ? b : 0; other_exit = 1;      /* a number without an angle is not shown, nor an arrow drawn from it: Waze's is not the exit */ lock_out(&ui_lk); break;
   case AA_EV_TURN:                                     /* how far it was to the last turn is not left standing beside a new one. Some phones say how far first, and then which turn */
     lock_in(&ui_lk);
     if ((a != ui.sign || other_exit || ui.leaving != b >> 1 || !str_eq(ui.turn, t)) && GetTickCount() - far_at > 100) ui.distance[0] = 0, ui.distance_m = -1, ui.seconds = 0;
+    if (other_exit) ui.exit = next_exit, ui.exit_angle = next_angle;      /* together with the turn it belongs to, which is told right after it: nobody sees the last turn with the next one's exit */
     other_exit = 0;
     put(ui.turn, sizeof ui.turn, t); ui.sign = a; ui.guiding = b & 1; ui.leaving = b >> 1;
     if (!b) ui.distance[0] = ui.lanes[0] = ui.arrival[0] = 0, ui.exit = ui.exit_angle = ui.seconds = 0, ui.distance_m = -1;
     lock_out(&ui_lk);
     break;
-  case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); ui.distance_m = a; ui.seconds = b; far_at = GetTickCount(); lock_out(&ui_lk); break;
+  case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); ui.distance_m = a; ui.seconds = a < 0 && b <= 5 ? -1 : b; far_at = GetTickCount(); lock_out(&ui_lk); break;
   case AA_EV_SONG: lock_in(&ui_lk); if (a == 2) put(ui.album, sizeof ui.album, t); else if (a) put(ui.artist, sizeof ui.artist, t); else put(ui.title, sizeof ui.title, t); lock_out(&ui_lk); break;
   case AA_EV_LANES: lock_in(&ui_lk); put(ui.lanes, sizeof ui.lanes, t); lock_out(&ui_lk); break;
   case AA_EV_ARRIVAL: lock_in(&ui_lk); put(ui.arrival, sizeof ui.arrival, t); lock_out(&ui_lk); break;

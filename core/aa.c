@@ -69,6 +69,7 @@ struct aa {
   u32 step; int step_new;                              /* the turn that was told last, and whether nothing is known yet of how far it is */
   int exit;                                            /* the same: of the roundabout ahead, 0: none */
   int exit_angle;                                      /* and the angle that came with it */
+  char exit_road[160];                                 /* and the street */
   u32 pictures;                                        /* of turns, so far: the first are told to the log */
   u32 input_ms; u64 input_now, input_us;               /* the time of touches and keys, see input_time */
   int video_focus, video_started, mic_open, mic_unacked, mic_window, mic_acked;
@@ -773,11 +774,13 @@ static void meters(char *d, int cap, int m)            /* negative: just past it
   if (m >= 1000) fmt(d, cap, "%d.%d km", m / 1000, m % 1000 / 100); else fmt(d, cap, "%d m", m);
 }
 
-static void leave_at(aa *s, int round, int number, int angle)     /* see AA_EV_EXIT */
+static void leave_at(aa *s, int round, int number, int angle, const char *road)     /* see AA_EV_EXIT */
 {
   if (!round || number < 1 || number > 30) number = 0;
   if (!number) angle = 0;
-  if (number == s->exit && (!angle || angle == s->exit_angle)) return;      /* the same exit again without an angle, as inside the ring (kind 43), says nothing new */
+  int same = str_eq(road, s->exit_road);
+  if (!same) fmt(s->exit_road, sizeof s->exit_road, "%s", road);
+  if (number == s->exit && (angle == s->exit_angle || (!angle && same))) return;      /* the same exit again without an angle, as inside the ring (kind 43), says nothing new. With another street it is another roundabout */
   s->exit = number; s->exit_angle = angle;
   if (number) say(s, AA_INFO, "[aa] a roundabout: the phone says exit %d, angle %d%s", number, angle, angle ? "" : " (none: no arrow is drawn from the number, which Waze does not fill with the exit)");      /* 0: the phone gave none, as with most. Seen in a car: 90 and 135 at a first exit */
   event(s, AA_EV_EXIT, number, angle, 0);
@@ -833,7 +836,7 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
     pb_read(&r, p, n);
     while (pb_next(&r)) if (r.field == 1 && r.type == 2) copy_text(t, sizeof t, &r); else if (r.field == 2) side = (int)r.v; else if (r.field == 3) what = (int)r.v;
       else if (r.field == 5) number = (int)r.v; else if (r.field == 6) angle = (int)r.v;
-    leave_at(s, what >= 11 && what <= 13, number, angle);
+    leave_at(s, what >= 11 && what <= 13, number, angle, t);
     turn_picture(s, id, p, n, 0, 0);
     event(s, AA_EV_TURN, old_sign(s, what, side), what == 12 ? 3 : 1, t);
   } else if (id == 0x8005) {
@@ -847,10 +850,11 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
   } else if (id == 0x8006) {                           /* the steps ahead: the first is the next */
     if (!inner(p, n, 1, &r)) return;
     int there = inner(r.data, r.len, 1, &q), what = there ? (int)pb_get(q.data, q.len, 1, 0) : 0;
-    leave_at(s, is_round(what), there ? (int)pb_get(q.data, q.len, 2, 0) : 0, there ? (int)pb_get(q.data, q.len, 3, 0) : 0);
+    pbr y;
+    if (inner(r.data, r.len, 2, &y) && inner(y.data, y.len, 1, &x)) copy_text(t, sizeof t, &x);
+    if (!t[0] && inner(r.data, r.len, 4, &y) && inner(y.data, y.len, 1, &x)) copy_text(t, sizeof t, &x);
+    leave_at(s, is_round(what), there ? (int)pb_get(q.data, q.len, 2, 0) : 0, there ? (int)pb_get(q.data, q.len, 3, 0) : 0, t);
     turn_picture(s, id, r.data, r.len, there ? q.data : 0, there ? q.len : 0);
-    if (inner(r.data, r.len, 2, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
-    if (!t[0] && inner(r.data, r.len, 4, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
     u32 step = (u32)what + 1;
     for (const char *c = t; *c; c++) step = step * 31 + (u8)*c;
     if (step != s->step) {

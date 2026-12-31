@@ -143,7 +143,7 @@ how exact the position is are not told yet. The log says that a position came (`
 **This part is different in this fork:** the original loads a small library into the car's `DIMManager.exe`.
 
 With **Settings → Driver display → Head-up display** (`hud_queue = 1` in this trial build; as it comes it is off, and then nothing below happens) the next turn of the phone's route is shown on the windscreen and in the driver display's own guidance, below the map:
-the sign, the distance, the road and the lanes, drawn by the car. `hud_lanes = 0` leaves the lanes out. Earlier builds were seen in one car, a V60 of 2020 with software 3.2 and head-up display kind 5, with Google Maps and Waze. The present build, hud10, has been tested on a PC only.
+the sign, the distance, the road and the lanes, drawn by the car. `hud_lanes = 0` leaves the lanes out. Earlier builds were seen in one car, a V60 of 2020 with software 3.2 and head-up display kind 5, with Google Maps and Waze. The present build, hud12, has been tested on a PC only.
 
 The app writes messages for the car's `DIMManager.exe` into the queue that the car's own navigation uses; nothing is loaded into that program. That way, its messages and the order in which arrows change were found by Elliot Nash (icanflyit):
 [feat/hud](https://github.com/elliotnash/SensusAndroidAutoPlus/tree/feat/hud), [sensus-hud-research](https://github.com/elliotnash/sensus-hud-research). What was changed after that is told at the top of `src/hud.c`. It is careful all the same:
@@ -157,7 +157,7 @@ Switching it off takes the turn away at once. While the car's own navigation gui
 **Turn appears** (`hud_seconds`, 0-120, 10 as it comes; 0: *Always*). The turn is put on both displays so many seconds before it, by the phone's own reckoning or by the metres of that time at 50 km/h, whichever says so first. Until then the car's line is not on the map and
 the windscreen has the car's own things only, while the arrow is drawn already. It then stays until the turn is much farther away than that, so that two turns soon after each other do not flicker.
 
-**Test 1 to 4** is for a car that is parked, with or without a phone: *Start* shows four arrows of 9 s each, and says at the place of the road which one it is: 1 right with *Empty 1*, 2 left with *Empty 2*, 3 a roundabout with *Arrival*, 4 straight on with *Turn*. The number whose arrow is on
+**Test 1 to 4** is for a car that is parked, with or without a phone. It starts only if the GPS says that the car stands, and ends when it drives off; the button stops it as well. *Start* shows four arrows of 9 s each, and says at the place of the road which one it is: 1 right with *Empty 1*, 2 left with *Empty 2*, 3 a roundabout with *Arrival*, 4 straight on with *Turn*. The number whose arrow is on
 the windscreen while the line below the map is gone is the one to choose at *Volvo's bar*.
 
 **Volvo's bar** (`hud_band`) is the car's own line below the live map, which is there as soon as the car is told of a turn. The navigation app has its own card on the map and its own arrival below it, so the line would say the same twice. It can be changed at once, also while the phone guides, and the phone is told how many rows the line covers, so that it draws its arrival above them:
@@ -167,6 +167,7 @@ the windscreen while the line below the map is gone is the one to choose at *Vol
 
 **Roundabouts.** One has an arrow when the phone gives its exit angle. Waze gives neither exit nor angle, only that it is a roundabout; but its card on the live map has the right sign, so the way out is read from that (`src/round.c`): the ring, and the arrow that leaves it. It is shown when two looks at the card agree; until then, and when it cannot be read, there is the word "Rotonde". The five cards that were kept in a car were all read right, all of them to the right; the other ways were tried with drawn signs only.
 The upper part of the map with that card is kept as a picture beside the log, two for a roundabout and twenty in a run at most, to be able to look into a wrong arrow. **It shows the name of a street**, so look before you give it to anybody.
+In the roundabout itself there is no new arrow, road, distance or lanes on the head-up display and in the car's line: what was there before it stays, without the distance, until the next turn; if nothing was there, nothing comes. The navigation app's own card on the live map goes on as it does.
 
 An arrow takes the car 0.3 to 1.7 s to draw. The car says so in the queue when it is done, and then it is shown; if it does not say so, after 2 s. It has room for twenty, so the ones that are used most are drawn ahead while nothing else is to be done, and one that was drawn before is
 there at once. The log tells how long each took, and at the end of a run how often the car said so.

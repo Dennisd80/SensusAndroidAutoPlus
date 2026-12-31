@@ -317,13 +317,16 @@ void guide_give_back(void);
 void hud_check(void);                                  /* at the start, as guide_check */
 void hud_dare(void);
 void hud_start(void);                                  /* if the setting asks for it; once */
-void hud_test(void);                                   /* four steps of 9 s, for a car that stands: an arrow each, and what the car's own line can have */
+void hud_test(int stop);                               /* four steps of 9 s, only while the car stands: an arrow each, and what the car's own line can have */
+enum { TEST_READY = 0, TEST_DRIVES = -1, TEST_UNKNOWN = -2, TEST_NONE = -3 };
+int  hud_test_left(void);                              /* the seconds that it has left, or TEST_...: whether it can begin, and why not */
 void hud_end(void);
 enum { HUD_FINE, HUD_HELD, HUD_DEAF, HUD_NONE, HUD_ABSENT };
 int  hud_trouble(void);                                /* why there is nothing on the head-up display though the setting asks for it. HELD: a run ended badly with it, DEAF: the car's program does not answer; both until the setting is chosen anew. NONE: the car says it has none, ABSENT: its queue is not there (yet) */
 int  hud_band(void);                                   /* BAND_...: what is in the car's line below the map now, or would be while the phone guides */
 void hud_clear(void);                                  /* for the stand-in: takes away what the app left there */
 int  car_speed_kmh(void);                              /* -1: not known */
+int  car_stands(void);                                 /* 1: it does, 0: it drives, -1: not known */
 
 /* ---- wheel.c: the voice button on the steering wheel ---- */
 void wheel_start(void);

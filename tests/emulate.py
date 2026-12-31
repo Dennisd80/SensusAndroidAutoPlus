@@ -225,6 +225,7 @@ class Car:
     log, played, mic_open, mic_add, ends = [], {}, 0, [], {}
     mode = 2                                           # of the display; 12: a picture is on the unit's video plane
     view, theme = 2, 0                                 # what the car's menu has the driver display show, and its look
+    cms, told_at = None, 0                             # the speed over ground that it tells, see told_speed
     decodes = False                                    # on an IHU 3.0: the car's own decoder is at work, in another program, so its named events exist
 
 
@@ -3305,12 +3306,12 @@ def story_211():
     ring = lambda side, angle, n=2: (p.message(9, 0x8004, pb((1, "R"), (2, side), (3, 13), (5, n), *([(6, angle)] if angle else []))), p.message(9, 0x8005, pb((1, 80))), advance(5500), Turns.arrow())[3]
     check("a roundabout to the right, straight on, to the left", [ring(2, a) for a in (90, 180, 270)] == [(16, 3, 2, 0, 12), (16, 0, 0, 0, 12), (16, 9, 6, 0, 12)] and "exit 2" in Turns.text(), Turns.screen)
     check("without an angle: no arrow on either display, no number, and the word for it", ring(2, 0, 3) is None and Turns.screen[3] is None and Turns.text() == "80m Rotonde, R" and Turns.screen[4:] == ("80 m", "Rotonde, R"), Turns.screen)
-    p.message(9, 0x8004, pb((1, "R"), (2, 2), (3, 12))); p.message(9, 0x8005, pb((1, 20))); advance(700); check("the way out of it, in the older messages: at once its arrow", Turns.arrow() == (1, 4, 2, 0, 1) and Turns.text() == "20m R", Turns.screen)
+    p.message(9, 0x8004, pb((1, "R"), (2, 2), (3, 12))); p.message(9, 0x8005, pb((1, 20))); advance(700); check("the way out of it, in the older messages: what was there stays, without the distance", Turns.arrow() is None and Turns.text() == "Rotonde, R", Turns.screen)
     waze = lambda kind, far, road: (p.message(9, 0x8006, pb((1, pb((1, pb((1, kind))), (2, pb((1, road))), (4, pb((1, road))))))), p.message(9, 0x8007, pb((1, pb((1, pb((1, far), (2, str(far)), (3, 1))), (2, 30))))), advance(700))
     waze(7, 100, "A"); advance(5000); check("Waze: to the left", Turns.arrow() == (1, 12, 6, 0, 1), Turns.screen); n = len(Turns.got); t0 = now; waze(45, 290, "B"); advance(500)
     check("a roundabout: the last arrow is on neither display", Turns.screen == (0, None, "290m Rotonde, B", None, "290 m", "Rotonde, B"), Turns.screen); advance(7000); check("nor does it come back", not [s for t, s in Turns.seen if t > t0 + 700 and s[3]], Turns.seen[-8:])
-    waze(46, 30, "B"); advance(300); check("in it: at once the arrow out of it", Turns.arrow() == (1, 4, 2, 0, 1) and Turns.text() == "30m B", Turns.screen); advance(2500)
-    waze(45, 250, "C"); advance(500); check("the next one: words again", Turns.screen == (0, None, "250m Rotonde, C", None, "250 m", "Rotonde, C"), Turns.screen); waze(46, 20, "C"); advance(2600); check("in it soon after: its arrow as soon as it is drawn", Turns.arrow() == (1, 4, 2, 0, 1), Turns.screen)
+    waze(46, 30, "B"); advance(300); check("in it: the same words, without the distance, and no arrow", Turns.arrow() is None and Turns.text() == "Rotonde, B", Turns.screen); advance(2500)
+    waze(45, 250, "C"); advance(500); check("the next one: words again", Turns.screen == (0, None, "250m Rotonde, C", None, "250 m", "Rotonde, C"), Turns.screen); waze(46, 20, "C"); advance(2600); check("in it soon after: its own words", Turns.arrow() is None and Turns.text() == "Rotonde, C", Turns.screen)
     waze(45, 250, "D"); advance(3000); waze(7, 90, "E"); advance(4500); check("a roundabout that is not entered: the turn that comes instead", Turns.arrow() == (1, 12, 6, 0, 1) and Turns.text() == "90m E", Turns.screen); check("the car's room for pictures is never full, and no picture in use is dropped", 6 <= len(Turns.slots) <= 14 and not Turns.lost, Turns.slots)
     TURN(p, 1, 4, 100, "Stra\u00dfe " + "\u0416" * 60); advance(5500); check("a long name in other letters", "Stra\u00dfe \u0416" in Turns.text(), Turns.text())
     p.message(9, 0x8003, pb((1, 2))); advance(2000); check("it stops for a moment: held", Turns.screen); advance(2500); check("the route ends: all of it is gone, the pictures too", Turns.screen is None and not Turns.slots, Turns.slots)
@@ -3351,7 +3352,7 @@ def story_215():
 def story_216():
     """the test, without a phone; the mark of the other way; and nothing in the first ten seconds of a connection"""
     Turns.make(); Hud.kind = 5; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "hud.try"), "w").close(); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("hud_guidance = 1\r\n")
-    start(); place(4); advance(3000); check("off as it comes, whatever was chosen for the other way", props["hudGuidance"] == 0); emit("command(int,int)", 32, 0); advance(8000); check("off: no test either", not Turns.got)
+    told_speed(); start(); place(4); advance(3000); check("off as it comes, whatever was chosen for the other way", props["hudGuidance"] == 0); emit("command(int,int)", 32, 0); advance(8000); check("off: no test either", not Turns.got)
     emit("command(int,int)", 29, 1); advance(5000); check("on, without a phone: nothing is said", not Turns.got and "left alone until" not in the_log())
     emit("command(int,int)", 32, 0); advance(8000); check("the test arrow is there", Turns.arrow() and Turns.arrow()[1] == 4 and Turns.text() == "100m Test 1", Turns.screen); advance(24000); check("still", Turns.arrow() and Turns.text() == "100m Test 4", Turns.screen)
     advance(6000); check("and gone by itself, no mark", Turns.screen is None and not hud_mark(), Turns.screen); emit("command(int,int)", 32, 0); advance(8000); check("once more: from the beginning", Turns.arrow() and Turns.arrow()[1] == 4 and Turns.text() == "100m Test 1", Turns.screen)
@@ -3376,7 +3377,7 @@ def story_217():
     if ours: check("with our own card: nothing at all", not cards() and Turns.text() == "250m Rotonde, B", (cards(), Turns.text())); unplug(); advance(2500); return
     check("then one, one later on, and no more", (len(a), b == a, len(c), cards() == c) == (1, True, 2, True), (a, b, c, cards())); check("still the word, and no arrow", Turns.arrow() is None and Turns.text() == "250m Rotonde, B", Turns.screen)
     im = Image.open(os.path.join(logs, a[0])); im.load(); check("the upper rows of the live map, all of its width, in gray", im.size == (800, 200) and im.mode == "L" and [im.getpixel((x, y)) for y in (0, 199) for x in (80, 280, 520, 720)] == [16, 94, 126, 16] * 2, (im.size, im.mode, im.getcolors()))
-    waze(46, 10, "B"); drive(3000); check("in it: its arrow, as before", Turns.arrow() == (1, 4, 2, 0, 1), Turns.screen); waze(45, 400, "C"); drive(3000); check("the next one is kept too", len(cards()) == 3, cards())
+    waze(46, 10, "B"); drive(3000); check("in it: the word stays, without the distance", Turns.arrow() is None and Turns.text() == "Rotonde, B", Turns.screen); waze(45, 400, "C"); drive(3000); check("the next one is kept too", len(cards()) == 3, cards())
     advance(12000); st = os.path.join(UNIT, "UH7", "AAProdigy"); check("and they are on the stick, whole", all(open(os.path.join(st, f), "rb").read() == open(os.path.join(logs, f), "rb").read() for f in cards()) and len(cards()) == 3, os.listdir(st))
     t = the_log(); check("no road in the log", "Rotonde" not in t and "number 3" in t, ""); unplug(); advance(2500); check("the cable is pulled: gone", Turns.screen is None)
 
@@ -3425,12 +3426,12 @@ def story_220():
     ahead(8, "C", *[lane(1)] * 9, lane(-5)); advance(4000); check("ten lanes", Turns.bar and Turns.bar[0] == 0 and len(Turns.bar[2]) == 10, Turns.bar); ahead(8, "D", lane(-1, -5), lane(1)); advance(4000); check("two arrows to follow in one lane, which the car cannot draw: none", Turns.arrow() and not Turns.bar, Turns.bar)
     for i in range(40): ahead(8, "E", lane(1 + i % 2), lane(-5)); advance(1000)
     most = len(Turns.slots); advance(16000); check("lanes that change every second: the car's 20 places are never full, the arrow is there, and in the end the lanes", most < 16 and Turns.arrow() == (1, 4, 2, 0, 1) and Turns.bar == (at(2), 0, [(128, 0, 0), (4, 4, 1)]), (most, Turns.bar)); advance(8000)
-    unplug(); advance(3500); check("gone", Turns.screen is None); emit("command(int,int)", 32, 0); advance(8000); check("the test arrow has lanes, on the driver display too, if its line has the turn", Turns.dim_bar is None, Turns.dim_bar); check("on the windscreen", Turns.bar == (at(3), 0, [(64, 0, 0), (1, 0, 0), (4, 4, 1)]), (Turns.bar, Turns.dim_bar)); advance(30000); check("no mark, and no picture dropped that was in use", not hud_mark() and not Turns.lost, Turns.lost)
+    unplug(); told_speed(); advance(3500); check("gone", Turns.screen is None); emit("command(int,int)", 32, 0); advance(8000); check("the test arrow has lanes, on the driver display too, if its line has the turn", Turns.dim_bar is None, Turns.dim_bar); check("on the windscreen", Turns.bar == (at(3), 0, [(64, 0, 0), (1, 0, 0), (4, 4, 1)]), (Turns.bar, Turns.dim_bar)); advance(30000); check("no mark, and no picture dropped that was in use", not hud_mark() and not Turns.lost, Turns.lost)
 
 
 def story_221():
     """the car's own line below the live map, for each choice: what stands in it, and what the phone is told to keep free for it. The windscreen has the same with all of them"""
-    Plane.goes = True; Turns.make(); Hud.kind = 5; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\nmap_card = 0\r\nmap_song = 0\r\ndefaults = 2\r\nhud_queue = 1\r\n"); start(); place(4); advance(1500)
+    Plane.goes = True; Turns.make(); Hud.kind = 5; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\nmap_card = 0\r\nmap_song = 0\r\ndefaults = 2\r\nhud_queue = 1\r\n"); told_speed(); start(); place(4); advance(1500)
     offer = lambda p: unpb(dict(unpb(one(p.services[11][1], 4)))[11]); told = lambda p: [unpb(one(m, 1)) for c, _, k, m in p.got if (c, k) == (11, 0x8009)]; below = lambda a: [dict(unpb(v))[2] for n, v in a if n in (2, 3)]
     p = new_phone(); plug(p); check("a picture", session(p)); check("the turn is the phone's to draw from now on, whatever was chosen for it: 1.6, and no room kept for a card of ours", p.asked == 6 and [dict(unpb(v))[1] for n, v in offer(p) if n == 2] == [44] and below(offer(p)) == [72, 72], (p.asked, offer(p)))
     def way(at="19:34", far="5,2"): p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8006, pb((1, pb((1, pb((1, 7))), (2, pb((1, "X"))))))); p.message(9, 0x8007, pb((1, pb((1, pb((1, 300), (2, "300"), (3, 1))), (2, 30))), (2, pb((1, pb((1, 5200), (2, far), (3, 3))), (2, at), (3, 420)))))
@@ -3454,7 +3455,7 @@ def story_222():
     waze = lambda kind, far, road: (p.message(9, 0x8006, pb((1, pb((1, pb((1, kind))), (2, pb((1, road))), (4, pb((1, road + " \ue012 7a"))))))), p.message(9, 0x8007, pb((1, pb((1, pb((1, far), (2, str(far)), (3, 1))), (2, 30))))))
     waze(7, 300, "A"); drive(2, 9000); check("a turn, as ever", Turns.arrow() == (1, 12, 6, 0, 1), Turns.screen); drive(2, 18000); waze(45, 250, "B"); drive(0, 600); check("a roundabout: the word first", Turns.arrow() is None and Turns.text() == "250m Rotonde, B", Turns.screen); drive(0, 1800)
     check("then the way out as the card shows it: to the left", Turns.arrow() == (16, 9, 6, 0, 12) and Turns.text() == "250m B", Turns.screen); drive(0, 4000); check("and it stays", Turns.arrow() == (16, 9, 6, 0, 12), Turns.screen)
-    waze(46, 10, "B"); drive(0, 1000); check("in it: the arrow out of it", Turns.arrow() == (1, 4, 2, 0, 1), Turns.screen); waze(45, 400, "C"); drive(1, 300); check("the next one: nothing of the last", Turns.arrow() is None and Turns.text() == "400m Rotonde, C", Turns.screen); drive(1, 2200); check("straight on", Turns.arrow() == (16, 0, 0, 0, 12) and Turns.text() == "400m C", Turns.screen)
+    waze(46, 10, "B"); drive(2, 6000); check("in it: that stays, without the distance, whatever the card shows then", Turns.arrow() == (16, 9, 6, 0, 12) and Turns.text() == "B", Turns.screen); waze(45, 400, "C"); drive(1, 300); check("the next one: nothing of the last", Turns.arrow() is None and Turns.text() == "400m Rotonde, C", Turns.screen); drive(1, 2200); check("straight on", Turns.arrow() == (16, 0, 0, 0, 12) and Turns.text() == "400m C", Turns.screen)
     waze(46, 10, "C"); drive(1, 1000); waze(45, 300, "D"); drive(2, 9000); check("a card that cannot be read: the word", Turns.arrow() is None and Turns.text() == "300m Rotonde, D", Turns.screen); drive(0, 5000); check("until it can", Turns.arrow() == (16, 9, 6, 0, 12), Turns.screen)
     never = [s for t, s in Turns.seen if s and s[1] and s[1][0] == 16 and s[1][1] not in (0, 9)]; check("never another way", not never, never[:3]); t = the_log(); check("what is read is in the log, and the words beside it without what they name", "269 degrees from straight on" in t and "letters as x: x <e012> 0x" in t and "Rotonde" not in t, [l for l in t.splitlines() if "letters" in l][:2]); check("no picture dropped that was in use", not Turns.lost, Turns.lost); unplug(); advance(2500); check("gone", Turns.screen is None)
 
@@ -3529,7 +3530,7 @@ def story_224():
 
 def story_225():
     """the test for a car that stands: one touch, and four steps with a number each show what the car's own line can have. Also while the phone guides, PHONE=1"""
-    Turns.make(); Hud.kind = 5; hud_said(hud_seconds=10); start(); place(4); advance(3000); there = os.environ.get("PHONE")
+    Turns.make(); Hud.kind = 5; hud_said(hud_seconds=10); told_speed(); start(); place(4); advance(3000); there = os.environ.get("PHONE")
     if there: p = new_phone(); plug(p); check("a picture", session(p)); next_turn(p, 7, "A", 3000, 120); advance(12000)
     check("nothing yet", Turns.screen is None); emit("command(int,int)", 32, 0); t0 = now
     line = [(None, "", ""), (None, "", ""), (None, "12:34", "5,6 km"), ((1, 0, 0, 0, 1), "100 m", "Test 4")]; arrows = [(1, 4, 2, 0, 1), (1, 12, 6, 0, 1), (16, 9, 6, 0, 12), (1, 0, 0, 0, 1)]
@@ -3609,6 +3610,58 @@ def story_229():
     check("the log says why", {"other": "It is left alone" in t and "DiPO.exe, sum" in t, "mark": "left alone until the setting" in t, "off": "[radio]" not in t}[how], [l for l in t.splitlines() if "[radio]" in l])
     r = Radio(); check("the phone gets the sound that the app was given, as before", r.wants(1) == GAIN and r.heard(500) > 400, r.p.last(0, 19)); u.plays(0x11); advance(12000); n = Car.asked if hasattr(Car, "asked") else 0; check("the radio is chosen: the phone is told", r.p.last(0, 19) == LOSS_ITSELF)
     if how != "other": emit("command(int,int)", 35, 1); advance(1500); check("the setting is chosen: it is dared, or tried anew", "plays its source 11" in the_log() and not radio_try()); r.wants(1); check("and the radio is kept from now on", r.p.last(0, 19) == LOSS and not Dipo.sent, Dipo.sent); touch(); r.wants(1); check("until somebody asks", u.follow(1) == 0x92 and r.p.last(0, 19) == GAIN, Dipo.sent)
+
+
+def told_speed(cms=0):
+    """from now on the car tells its speed once a second, as its GPS does. None: it does not"""
+    Car.cms = cms
+    if told_speed_now not in every: every.append(told_speed_now)
+def told_speed_now():
+    if Car.place and Car.cms is not None and now >= Car.told_at + 1000: Car.told_at = now; tell_car(1, 0, 0, 0x11, Car.cms, 0x33, 0x44, 0, 0, who=Car.place)
+
+
+def story_230():
+    """a roundabout: which exit it is, is told before it. In it the phone tells the way out as a turn of its own: no new arrow, street, distance or lanes, and what was there before stays until the next turn. ALWAYS=1: turns are there from far on"""
+    always = os.environ.get("ALWAYS") == "1"; Turns.make(); Hud.kind = 5; hud_said(hud_seconds=0 if always else 10); start(); place(4); advance(1500); p = new_phone(); plug(p); check("a picture", session(p)); advance(7000)
+    lane = lambda *d: (3, pb(*((1, pb((1, abs(s)), (2, int(s < 0)))) for s in d))); ring, left, right = (16, 9, 6, 0, 12), (1, 12, 6, 0, 1), (1, 4, 2, 0, 1)
+    def say(what, road, m, sec, exit_=0, angle=0, *l): p.message(9, 0x8006, pb((1, pb((1, pb((1, what), *([(2, exit_)] if exit_ else []), *([(3, angle)] if angle else []))), (2, pb((1, road))), *l)))); far_now(p, m, sec)
+    # Google Maps, as a car had it: the exit before the roundabout, and in it 19 s with a real distance
+    say(35, "A", 131, 13, 3, 270, lane(1), lane(-1)); advance(3500); check("before it: which exit, and how far", Turns.arrow() == ring and Turns.text() == "131m exit 3, A" and Turns.bar, (Turns.screen, Turns.bar)); say(35, "A", 6, 1, 3, 270, lane(1), lane(-1)); advance(1200); bar, seen = Turns.bar, len(Turns.seen)
+    for i, (m, sec) in enumerate([(207, 21), (185, 20), (157, 18), (129, 14), (100, 10), (59, 5), (14, 1)]): say(46, "S", m, sec, 0, 0, lane(-4), lane(1), lane(1)); advance(700 if not i else 2700); check("in it, %d m before its end: the same, without a distance" % m, Turns.arrow() == ring and Turns.text() == "exit 3, A" and Turns.bar == bar, (Turns.screen, Turns.bar))
+    check("nothing else was there in between, and nothing was drawn for the way out", all(s and s[1] == ring and "S" not in s[2] for t, s in Turns.seen[seen:]) and not [b for b in Turns.bars.values() if b and len(b[2]) == 3], (Turns.seen[seen:][:4], Turns.bars))
+    say(7, "T", 900, 60); advance(1200); check("out of it, and the next turn is far: gone" if not always else "out of it: the next turn", Turns.screen is None if not always else Turns.text() == "900m T", Turns.screen)
+    # one right after the other, and then a turn that is near
+    say(35, "B", 60, 6, 1, 90); advance(4000); check("another one", Turns.arrow() == (16, 3, 2, 0, 12) and Turns.text() == "60m exit 1, B", Turns.screen); say(46, "S", 60, 6); advance(1500); check("in it", Turns.arrow() == (16, 3, 2, 0, 12) and Turns.text() == "exit 1, B", Turns.screen)
+    say(35, "C", 80, 8, 3, 270); advance(1000); check("the next roundabout follows at once: its own", Turns.arrow() == ring and Turns.text() == "80m exit 3, C", Turns.screen); say(44, "S", 40, 3); advance(1000); check("in that", Turns.arrow() == ring and Turns.text() == "exit 3, C", Turns.screen)
+    say(8, "D", 90, 8); advance(1000); check("a turn right behind it", Turns.arrow() == right and Turns.text() == "90m D", Turns.screen)
+    # Waze: only a word before it, and 0 m in it
+    say(45, "E", 60, 7); advance(2000); check("Waze: the word", Turns.arrow() is None and Turns.text() == "60m Rotonde, E", Turns.screen); say(46, "E", 0, 4); advance(2000); say(46, "E", 0, 2); advance(2000); check("Waze: in it the same word, no arrow", Turns.arrow() is None and Turns.text() == "Rotonde, E", Turns.screen)
+    say(8, "F", 0, 1); advance(1700); say(8, "F", 710, 88); advance(300); seen = len(Turns.seen); advance(1200)
+    if not always: check("then a turn with 0 m, which is 710 m a moment later: it was never there", Turns.screen is None and all(not s or "F" not in s[2] for t, s in Turns.seen), Turns.screen)
+    say(7, "G", 0, 1); advance(1500); check("0 m again: it may be far", Turns.screen is None or always, Turns.screen)
+    for _ in range(3): say(7, "G", 0, 1); advance(1000)
+    check("still 0 m: so it is here", Turns.arrow() == left and Turns.text() == "G", Turns.screen)
+    # nothing before it, and the end of the route in one
+    say(35, "H", 900, 70, 3, 270); advance(2500)
+    if not always:
+        check("far", Turns.screen is None, Turns.screen); say(46, "S", 60, 6); advance(3000); check("nothing was there before it: nothing comes in it", Turns.screen is None, Turns.screen)
+    say(35, "I", 60, 6, 3, 270); advance(2500); say(46, "S", 60, 6); advance(1500); check("in the last one", Turns.text() == "exit 3, I", Turns.screen); p.message(9, 0x8003, pb((1, 2))); advance(4500); check("the route ends in it: all is gone", Turns.screen is None and not Turns.slots, Turns.screen)
+    # the angle of the one before
+    say(35, "K", 60, 6, 2, 90); advance(3500); check("exit 2, to the right", Turns.arrow() == (16, 3, 2, 0, 12), Turns.screen); say(45, "K", 30, 3, 2); advance(1500); check("told once more without an angle: it stays", Turns.arrow() == (16, 3, 2, 0, 12), Turns.screen)
+    say(35, "L", 60, 6, 2); advance(3500); check("another roundabout, exit 2 without an angle: not the last one's arrow", Turns.arrow() is None and "L" in Turns.text(), Turns.screen); say(35, "L", 50, 5, 2, 270); advance(3500); check("then its angle comes", Turns.arrow() == ring, Turns.screen)
+    unplug(); advance(3500); check("gone; no mark, no picture lost, and no street in the log", Turns.screen is None and not hud_mark() and not Turns.lost and "exit 3, A" not in the_log())
+
+
+def story_231():
+    """the test runs only while the car stands, and its button stops it"""
+    Turns.make(); Hud.kind = 5; hud_said(hud_seconds=10); start(); place(4); advance(3000); left = lambda: props["hudTestLeft"]; ask = lambda stop=0: emit("command(int,int)", 32, stop); shown = lambda: Turns.screen and Turns.screen[2]
+    check("the speed is not known: it cannot begin", left() == -2, left()); ask(); advance(2000); check("nor by hand", Turns.screen is None and "the car's speed is not known" in the_log())
+    told_speed(20); advance(2000); check("the car stands, with a GPS that wavers: ready", left() == 0, left()); ask(); advance(3500); check("it runs", shown() == "100m Test 1" and 32 <= left() <= 33, (shown(), left())); advance(9000); check("the second step", shown() == "100m Test 2" and 23 <= left() <= 24, (shown(), left()))
+    ask(1); advance(1500); check("the button stops it", Turns.screen is None and left() == 0 and "stopped: by hand" in the_log(), (shown(), left())); ask(); advance(3500); check("once more: from the beginning", shown() == "100m Test 1", shown())
+    Car.cms = 830; advance(2500); check("the car drives off: over", Turns.screen is None and left() == -1 and "stopped: the car drives" in the_log(), (shown(), left())); ask(); advance(2000); check("it does not begin while it drives", Turns.screen is None and left() == -1, shown())
+    Car.cms = 0; advance(2000); check("it stands again", left() == 0); tell_car(2, 1, 1, who=Car.hu); advance(1000); check("but the car says that the driver is not free", left() == -1, left()); tell_car(2, 0, 0, who=Car.hu); advance(1000); check("and free again", left() == 0, left())
+    ask(); advance(3000); Car.cms = None; advance(8000); check("the speed is not told any more: over", Turns.screen is None and left() == -2, (shown(), left())); told_speed(0); advance(2000); ask(); advance(38000); check("in its own time", Turns.screen is None and left() == 0 and "the test has had its time" in the_log(), (shown(), left()))
+    emit("command(int,int)", 29, 0); advance(1500); check("the head-up display is off: nothing to test", left() == -3, left()); check("no mark, no picture lost", not hud_mark() and not Turns.lost)
 
 
 try:

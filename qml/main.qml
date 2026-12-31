@@ -107,6 +107,7 @@ Item {
     property int hudSeconds: 10                     // a turn is on the head-up display and in the car's own line from so many seconds before it on; 0: always
     property int keepRadio: 1                       // 1: what the car played goes on when the app is opened
     property int hudBand: 0                         // with the head-up display: what the car's own line below the live map has. 0 and 1: nothing, in two ways, 2: the arrival, 3: the next turn
+    property int hudTestLeft: -3                    // the seconds that the test has left. 0: it can begin; -1: the car drives, -2: whether it does is not known, -3: no head-up display to test
     property int hudTrouble: 0                      // why nothing is on the head-up display, see hud_trouble in unit.h
     property int hudGuidance: 0                     // 1: the next turn on the windscreen's head-up display, in a car that has one
     property int carPosition: 0                     // 1: the phone is offered the position from the car's own GPS; not on an IHU 3.0
@@ -396,8 +397,10 @@ Item {
                 }
                 Card {
                     objectName: "hudTest"; visible: plane.hudGuidance === 1; width: parent.width; height: 72
-                    Text { x: 24; height: parent.height; verticalAlignment: Text.AlignVCenter; text: "Test 1 to 4 (parked)"; color: plane.ink; font.pixelSize: 27 }
-                    Press { anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter } width: 270; height: 56; label: "Start, 36 s"; onHit: plane.command(32, 0) }
+                    Text { x: 24; height: parent.height; verticalAlignment: Text.AlignVCenter; color: plane.ink; font.pixelSize: 27
+                           text: plane.hudTestLeft > 0 ? "Test " + (5 - Math.ceil(plane.hudTestLeft / 9)) + " of 4, " + plane.hudTestLeft + " s" : ["Test 1 to 4 (parked)", "Test: only when parked", "Test: no speed from GPS", "Test: not available"][-plane.hudTestLeft] }
+                    Press { anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter } width: 270; height: 56; enabled: plane.hudTestLeft >= 0; opacity: enabled ? 1 : 0.45
+                            strong: plane.hudTestLeft > 0; label: strong ? "Stop" : "Start, 36 s"; onHit: plane.command(32, strong ? 1 : 0) }
                 }
             }
         }
