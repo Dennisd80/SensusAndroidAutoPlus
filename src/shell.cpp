@@ -241,7 +241,7 @@ public:
     }
     case 32: g_set.map_smooth = v != 0; break;         /* an IHU 3.0's live map; when it is opened next */
     case 31: session_map_pinch(v > 0); return;         /* the test with live_map_touch */
-    case 35: g_set.keep_radio = v != 0; if (v) { radio_dare(); radio_start(); } break;      /* at once: the next time the phone wants the sound */
+    case 35: g_set.keep_radio = v == 2 ? 2 : v != 0; if (v) { radio_dare(); radio_start(); } break;      /* at once: the next time the phone wants the sound */
     case 37: g_set.mic_claim = v != 0; break;           /* the next time the phone listens */
     case 36: if (v == 2) radio_pick(1); else { sound_user(); radio_pick(0); session_key(AA_KEY_PLAY); } return;      /* whose sound: 2 the car's, 1 the phone's, which is told to play */
     case 24: g_set.turn_pictures = v != 0; break;      /* roundabouts with the navigation app's own picture; at the next connection */

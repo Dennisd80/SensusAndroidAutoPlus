@@ -87,6 +87,8 @@ The car's library has room for one listener in a program. *Voice channel: Car's 
 The log: `[calls] ...` for the question and the answer, `[net] calls: ...` as the phone connects, `[aa] the phone asks for the car's Bluetooth` when it does, and with wireless in `service.log` `[calls] ...` (the state of a call's sound as the car tells it) and `calls: yes` or `no` in the line `[phone] what the car is connected to it for`. No address is written.
 
 ## The radio beside Android Auto
+*Car audio: Car's own* (`keep_radio = 2`, as it comes on an IHU 3.1 and 3.2 from 3.8.21) follows the car's own Android Auto, as read in its program: the radio plays on until the phone asks for the sound, then the car is asked to change to this app (`DirectSourceChange`, up to 15 s); when another source is chosen in the car the phone is told so; and when this app's sound is chosen again and music played when it was taken, the phone gets a press of *play*. Speech goes to the car's own source for it (`guidance_source = 1`), and if that is not there the car's sound is asked for. The app cannot be the car's source "Android Auto" itself (0x86): the car's own program holds that. It stays the source of the apps (0x92). Not tried in a car.
+
 The car's home screen has four places: navigation, media, telephone and other. The app is in the media place, which is the radio's own (`Category = 1` in `app.conf`), so the
 two take turns there. Only the tests 3.8.9 and 3.8.10 were in the place for other apps. The unit remembers which app was open in each place: an update that changes the place makes the home screen wait for an app that never comes, so remove the app and restart the unit before such a one.
 
