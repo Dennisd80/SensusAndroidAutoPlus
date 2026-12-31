@@ -155,10 +155,10 @@ public:
   void set(const char *name, int v) { if (root()) root()->setProperty(name, QVariant(v)); }
   void set(const char *name, const char *utf8)
   {
-    static wchar_t w[4096];
+    static wchar_t w[16384];                             /* the pages' words in another language are the longest */
     if (!root()) return;
-    int n = MultiByteToWideChar(65001, 0, utf8, -1, w, 4096);
-    if (n <= 0) for (n = 0; n < 4095 && (w[n] = (wchar_t)(unsigned char)utf8[n]); n++) ;
+    int n = MultiByteToWideChar(65001, 0, utf8, -1, w, 16384);
+    if (n <= 0) for (n = 0; n < 16383 && (w[n] = (wchar_t)(unsigned char)utf8[n]); n++) ;
     else n--;
     root()->setProperty(name, QVariant(QString::fromWCharArray((const ushort_t *)w, n)));
   }
@@ -548,6 +548,7 @@ private:
   unsigned beats, seen;
   int described;                                       /* the tile: 0 to be given, 1 what plays or the name, and the picture, 2 empty */
   unsigned told_keys, logs_seen;
+  bool words_said = false;
   int pressed;
   bool touches;
   int told_radio;                                      /* whose sound plays, as the page has it */

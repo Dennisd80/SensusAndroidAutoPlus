@@ -88,12 +88,18 @@ typedef struct {
   int mic_claim;                                       /* 1: the car is asked for its microphone and for its noise canceler, as the unit's own Qt does it, and may then refuse a call its sound; 0, as it comes: it is only opened. Not on an IHU 3.0 */
   int exact;                                           /* 1: with 1080 lines the phone lays itself out on as many points as the full-screen place has, and the picture is shown point for
                                                           point instead of being made smaller. Off as it comes: tried in one car, a V60 of 2020 with an IHU 3.2 */
+  char language[16];                                   /* "pl": of the app's texts, see lang.c. "": by itself. settings.txt only */
 } settings;
 extern settings g_set;
 void settings_load(void);
 void settings_save(void);
 extern volatile u32 settings_taken;                    /* how often settings came from a stick */
 int settings_text(const char *text, u32 n);            /* takes over what is in it; how many lines were understood */
+
+/* ---- lang.c ---- */
+void lang_load(void);                                  /* once, after the settings and before there are other threads */
+const char *lang_words(void);                          /* all of them, for the pages; asked for once */
+const char *tr(const char *english);                   /* in the user's language; the English itself where there is no translation */
 
 /* ---- usb.c ---- */
 void usb_start(void);                                  /* looks for the phone, and does no more until usb_go(): the page and all that a session needs are there */
@@ -182,7 +188,7 @@ void session_part(int part);                           /* how much of its height
 
 enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
 typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, playing, exit, exit_angle;      /* exit: of the roundabout, 0: none. exit_angle: the angle its exit is drawn at, 1..360, the phone's; 0: it gave none, and then no exit is named or drawn */
-                 char head[80], detail[260], turn[170], distance[60], title[170], artist[170], album[170], phone[120], lanes[64]; } ui_state;
+                 char head[80], detail[400], turn[170], distance[60], title[170], artist[170], album[170], phone[120], lanes[64]; } ui_state;
 void session_ui(ui_state *u);
 void ui_far(char *to, int cap, const ui_state *u);     /* how far, and the exit of a roundabout: "350 m, exit 2" */
 void session_plain_sound(const char *why);             /* the AAC cannot be used: plain samples from now on, and the phone is asked once more */

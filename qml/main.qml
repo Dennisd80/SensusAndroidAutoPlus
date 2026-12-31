@@ -44,6 +44,10 @@ Item {
     property string phone: ""
     property string lines: ""
     property string version: ""
+    property string wording: ""                      // the texts of these pages in the user's language: a line in English, a line as it is said (src/lang.c); none: English
+    property var said: ({})
+    onWordingChanged: { var a = wording.split("\n"), o = {}; for (var i = 0; i + 1 < a.length; i += 2) o[a[i]] = a[i + 1]; said = o; }
+    function tr(s) { var t = said[s]; return t === undefined ? s : t; }      // Choice, Flip, Press, Slide and Step do it themselves
     property int resolution: 720
     property int fps: 30
     property int size: 100
@@ -218,9 +222,9 @@ Item {
             width: parent.width - 108; spacing: 10
             y: ((tile.song ? parent.height - 130 : parent.height) - height) / 2
             Text { width: parent.width; elide: Text.ElideRight; font.pixelSize: 40; color: plane.ink; textFormat: Text.PlainText
-                   text: tile.live ? "Android Auto" : plane.lacking ? "One thing is missing" : plane.head }
+                   text: tile.live ? "Android Auto" : plane.lacking ? plane.tr("One thing is missing") : plane.head }
             Text { width: parent.width; visible: text !== ""; wrapMode: Text.WordWrap; maximumLineCount: 4; elide: Text.ElideRight; font.pixelSize: 26; color: plane.soft; textFormat: Text.PlainText
-                   text: tile.live ? "Tap to open it" + (plane.phone !== "" ? ". " + plane.phone : "") : plane.lacking ? "Tap to see what" : plane.detail }
+                   text: tile.live ? plane.tr("Tap to open it") + (plane.phone !== "" ? ". " + plane.phone : "") : plane.lacking ? plane.tr("Tap to see what") : plane.detail }
         }
         Song { visible: tile.song; anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                height: 110 }
@@ -251,17 +255,17 @@ Item {
                     Text { text: plane.phone !== "" && plane.connected ? plane.phone : "Android Auto"; textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; color: plane.soft; font.pixelSize: 24 }
                     Text {
                         width: parent.width; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight; textFormat: Text.PlainText
-                        text: plane.identity === 3 ? "No certificate could be loaded" : plane.identity === 2 ? "Your certificate cannot be used"
-                            : plane.videoBad ? "Connected, but there is no picture" : plane.stage === 6 && plane.projecting === 0 ? "Android Auto is connected" : plane.head
+                        text: plane.identity === 3 ? plane.tr("No certificate could be loaded") : plane.identity === 2 ? plane.tr("Your certificate cannot be used")
+                            : plane.videoBad ? plane.tr("Connected, but there is no picture") : plane.stage === 6 && plane.projecting === 0 ? plane.tr("Android Auto is connected") : plane.head
                         color: plane.stage === 8 || plane.lacking || plane.videoBad ? plane.wrong : plane.ink; font.pixelSize: 36
                     }
                 }
                 Text {
                     x: 28; y: 160; width: parent.width - 56; height: 104; visible: !plane.lacking && !sound.visible
                     wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight; textFormat: Text.PlainText
-                    text: plane.videoBad === 2 ? "The last run ended while the car's video decoder was starting, so it is left alone. Try it only when parked."
-                        : plane.videoBad === 3 ? "The car's video decoder does not start. Unplug the phone, wait ten seconds and plug it in again."
-                        : plane.videoBad ? "The car's video decoder could not be used. The log says at which step." : plane.detail
+                    text: plane.videoBad === 2 ? plane.tr("The last run ended while the car's video decoder was starting, so it is left alone. Try it only when parked.")
+                        : plane.videoBad === 3 ? plane.tr("The car's video decoder does not start. Unplug the phone, wait ten seconds and plug it in again.")
+                        : plane.videoBad ? plane.tr("The car's video decoder could not be used. The log says at which step.") : plane.detail
                     color: plane.soft; font.pixelSize: 25
                 }
                 Choice {                           // whose sound, in the place of words that say nothing new by then
@@ -289,7 +293,7 @@ Item {
                                     NumberAnimation { from: 0.3; to: 1; duration: 700 }
                                 }
                             }
-                            Text { y: 10; text: modelData; color: plane.soft; font.pixelSize: 20 }
+                            Text { y: 10; text: plane.tr(modelData); color: plane.soft; font.pixelSize: 20 }
                         }
                     }
                 }
@@ -304,11 +308,11 @@ Item {
                     visible: plane.lacking
                     x: 28; y: 176; width: parent.width - 56; spacing: 18
                     Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.ink; font.pixelSize: 26
-                           text: plane.identity === 2 ? "The two certificate files you put on the USB stick do not belong together, or are damaged. The log says more."
-                                                      : "The built-in certificate could not be loaded. The app file may be damaged; reinstalling it should help. The log says more." }
+                           text: plane.identity === 2 ? plane.tr("The two certificate files you put on the USB stick do not belong together, or are damaged. The log says more.")
+                                                      : plane.tr("The built-in certificate could not be loaded. The app file may be damaged; reinstalling it should help. The log says more.") }
                     Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 26; lineHeight: 1.25; textFormat: Text.PlainText
-                           text: plane.identity === 2 ? "Take those two files off the stick to fall back to the built-in certificate, or replace them with a matching headunit.crt and headunit.key."
-                                                      : "Android Auto+ ships with a certificate, so normally you need bring nothing. To use your own instead, put a matching headunit.crt and headunit.key in a folder named AAProdigy on a USB stick." }
+                           text: plane.identity === 2 ? plane.tr("Take those two files off the stick to fall back to the built-in certificate, or replace them with a matching headunit.crt and headunit.key.")
+                                                      : plane.tr("Android Auto+ ships with a certificate, so normally you need bring nothing. To use your own instead, put a matching headunit.crt and headunit.key in a folder named AAProdigy on a USB stick.") }
                 }
             }
             Card {
@@ -328,9 +332,9 @@ Item {
                 visible: !plane.lacking && !plane.connected
                 anchors { top: status.bottom; topMargin: 16; bottom: parent.bottom }
                 width: parent.width; clip: true
-                Text { x: 28; y: 20; width: parent.width - 56; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 24; lineHeight: 1.15; textFormat: Text.PlainText
-                       text: "By cable: plug the phone in and unlock it." + (plane.wireless && plane.byItself ? "" : " It does not matter if it is plugged in already. While this app is open, the car's own Android Auto leaves the phone alone.")
-                           + (!plane.wireless ? "" : plane.byItself ? "\n\nWithout a cable: pair the phone with the car's Bluetooth, leave its Wi-Fi on and turn on its Bluetooth tethering. The car's internet connection must be Bluetooth." : plane.air === 3 ? "\n\nWithout a cable: that part of the app does not start. In Homebrew, remove Android Auto+, restart the car's screen and install it again." : plane.air ? "\n\nWithout a cable: that part of the app does not run yet. It is being started, which can take half a minute." : "\n\nBy Wi-Fi: join the car to the phone's hotspot. In Android Auto's settings on the phone, tap Version ten times for the developer mode, then menu: Start head unit server.") }
+                Text { x: 28; y: 20; width: parent.width - 56; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: text.length > 300 ? 22 : 24; lineHeight: 1.15; textFormat: Text.PlainText      // the longer ones have to fit too
+                       text: (plane.wireless && plane.byItself ? "By cable: plug the phone in and unlock it." : plane.tr("By cable: plug the phone in and unlock it. It does not matter if it is plugged in already. While this app is open, the car's own Android Auto leaves the phone alone."))
+                           + (!plane.wireless ? "" : plane.byItself ? "\n\nWithout a cable: pair the phone with the car's Bluetooth, leave its Wi-Fi on and turn on its Bluetooth tethering. The car's internet connection must be Bluetooth." : plane.air === 3 ? "\n\nWithout a cable: that part of the app does not start. In Homebrew, remove Android Auto+, restart the car's screen and install it again." : plane.air ? "\n\nWithout a cable: that part of the app does not run yet. It is being started, which can take half a minute." : "\n\n" + plane.tr("By Wi-Fi: join the car to the phone's hotspot. In Android Auto's settings on the phone, tap Version ten times for the developer mode, then menu: Start head unit server.")) }
             }
         }
 
@@ -345,7 +349,7 @@ Item {
             width: parent.width; spacing: 12
             Item {
                 width: parent.width; height: 60
-                Text { anchors.verticalCenter: parent.verticalCenter; text: "Settings"; color: plane.ink; font.pixelSize: 38 }
+                Text { anchors.verticalCenter: parent.verticalCenter; width: parent.width - 172 - (plane.stage === 6 && plane.videoBad === 0 ? 342 : 0); fontSizeMode: Text.HorizontalFit; minimumPixelSize: 26; text: plane.tr("Settings"); color: plane.ink; font.pixelSize: 38 }
                 Press { visible: plane.stage === 6 && plane.videoBad === 0; anchors.right: parent.right; width: 330; height: 60; strong: true; label: "Open Android Auto"; onHit: plane.openPhone() }
                 Press { objectName: "advancedOpen"; anchors.right: parent.right; anchors.rightMargin: plane.stage === 6 && plane.videoBad === 0 ? 342 : 0; width: 160; height: 60; label: "Advanced"; onHit: plane.advanced = true }
             }
@@ -355,7 +359,7 @@ Item {
                     model: ["Center screen", "Driver display"]
                     Rectangle {
                         x: 4 + index * (parent.width - 8) / 2; y: 4; width: (parent.width - 8) / 2; height: 60; radius: 30; color: plane.side === index ? plane.chosen : "transparent"
-                        Text { anchors.centerIn: parent; text: modelData; color: plane.side === index ? plane.overChosen : plane.soft; font.pixelSize: 27 }
+                        Text { anchors.centerIn: parent; text: plane.tr(modelData); color: plane.side === index ? plane.overChosen : plane.soft; font.pixelSize: 27 }
                         MouseArea { anchors.fill: parent; onClicked: plane.side = index }
                     }
                 }
@@ -399,7 +403,7 @@ Item {
                 Slide { objectName: "mapZoom"; visible: rows.mapped && plane.mapTouch === 0; width: parent.width; height: 80; name: "Map zoom"; hint: "Lower: more road"; now: plane.mapZoom; lo: 60; hi: 170; by: 5; onPicked: { plane.command(30, value); plane.askAnew(); } }
                 Card {
                     objectName: "mapPinch"; visible: rows.mapped && plane.mapTouch === 1; width: parent.width; height: 80
-                    Text { x: 24; height: parent.height; verticalAlignment: Text.AlignVCenter; text: "Map zoom (test)"; color: plane.ink; font.pixelSize: 27 }
+                    Text { x: 24; height: parent.height; verticalAlignment: Text.AlignVCenter; text: plane.tr("Map zoom (test)"); color: plane.ink; font.pixelSize: 27 }
                     Row {
                         anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter } spacing: 12
                         Press { width: 130; height: 60; label: "\u2212"; onHit: plane.command(31, 0) }
@@ -419,7 +423,7 @@ Item {
         Item {
             visible: plane.leaf === 2
             anchors.fill: parent
-            Text { id: logs; text: "Log"; color: plane.ink; font.pixelSize: 38 }
+            Text { id: logs; text: plane.tr("Log"); color: plane.ink; font.pixelSize: 38 }
             Text { anchors { right: parent.right; baseline: logs.baseline }
                    text: "Android Auto+ " + plane.version; color: plane.soft; font.pixelSize: 22 }
             Card {
@@ -444,7 +448,7 @@ Item {
                     width: plane.safeWidth / 3; height: 100
                     Rectangle { x: (parent.width - width) / 2; y: 9; width: 116; height: 52; radius: 26; color: plane.leaf === index ? plane.chosen : page.touched === index ? plane.raised : "transparent" }
                     Image { x: (parent.width - width) / 2; y: 15; width: 40; height: 40; smooth: true; source: "icons/" + modelData + ".png" }
-                    Text { y: 65; width: parent.width; horizontalAlignment: Text.AlignHCenter; text: ["Home", "Settings", "Log"][index]; font.pixelSize: 20; font.bold: plane.leaf === index; color: plane.leaf === index ? plane.ink : plane.soft }
+                    Text { y: 65; width: parent.width; horizontalAlignment: Text.AlignHCenter; text: [plane.tr("Home"), plane.tr("Settings"), plane.tr("Log")][index]; font.pixelSize: 20; font.bold: plane.leaf === index; color: plane.leaf === index ? plane.ink : plane.soft }
                     MouseArea { anchors.fill: parent; onPressed: page.touched = index; onReleased: page.touched = -1; onCanceled: page.touched = -1; onClicked: { plane.leaf = index; if (index === 0 && plane.stage !== 6 && plane.pages) plane.command(13, 0); } }
                 }
             }
@@ -464,11 +468,11 @@ Item {
             Column {
                 id: words
                 x: 28; y: 28; width: parent.width - 56; spacing: 24
-                Text { width: parent.width; color: plane.ink; font.pixelSize: 34; text: plane.asking === 1 ? "Size in dpi" : plane.asking === 3 ? "This head unit lacks power" : "Reconnect the phone?" }
+                Text { width: parent.width; color: plane.ink; font.pixelSize: 34; text: plane.asking === 1 ? plane.tr("Size in dpi") : plane.asking === 3 ? plane.tr("This head unit lacks power") : plane.tr("Reconnect the phone?") }
                 Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 25
-                       text: plane.asking === 1 ? "Higher is larger. Normal is " + plane.dpiNormal + "."
-                           : plane.asking === 3 ? "Don't expect good performance with maps on the driver display."
-                           : "The change shows after that. Music stops for a few seconds." }
+                       text: plane.asking === 1 ? plane.tr("Higher is larger. Normal is %d.").replace("%d", plane.dpiNormal)
+                           : plane.asking === 3 ? plane.tr("Don't expect good performance with maps on the driver display.")
+                           : plane.tr("The change shows after that. Music stops for a few seconds.") }
                 Row {
                     visible: plane.asking === 1; spacing: 12
                     Press { width: 104; label: "-10"; onHit: plane.step(-10) }
@@ -500,7 +504,7 @@ Item {
             Item {
                 width: parent.width; height: 60
                 Press { width: 120; height: 60; label: "Back"; onHit: plane.advanced = false }
-                Text { anchors { left: parent.left; leftMargin: 140; verticalCenter: parent.verticalCenter } text: "Advanced"; color: plane.ink; font.pixelSize: 38 }
+                Text { anchors { left: parent.left; leftMargin: 140; verticalCenter: parent.verticalCenter } text: plane.tr("Advanced"); color: plane.ink; font.pixelSize: 38 }
             }
             Step { objectName: "picturesAhead"; width: parent.width; height: 92; name: "Frames ahead (cable)"; hint: "Fewer: quicker to the touch. More: smoother."; now: plane.picturesAhead; lo: 1; hi: 12; onPicked: plane.command(17, value) }
             Slide { objectName: "voiceVolume"; width: parent.width; height: 92; name: "Voice volume"; hint: "Directions, assistant"; now: plane.voiceVolume; lo: 50; hi: 300; by: 5; onPicked: plane.command(23, value) }
@@ -515,7 +519,7 @@ Item {
                     Choice { objectName: "carPosition"; visible: plane.oldUnit30 === 0; width: parent.width; height: 72; name: "Position"; values: [0, 1]; texts: ["Phone", "Car"]; now: plane.carPosition; onPicked: { if (value !== now) { plane.command(28, value); plane.askAnew(); } } }
                 }
             }
-            Text { text: "Driver display"; color: plane.soft; font.pixelSize: 27 }
+            Text { text: plane.tr("Driver display"); color: plane.soft; font.pixelSize: 27 }
             Card {
                 objectName: "turnPictures"; width: parent.width; height: 72
                 Choice { width: parent.width; height: 72; name: "Roundabouts"; values: [0, 1]; texts: ["Drawn here", "App's picture"]; now: plane.turnPictures; onPicked: plane.command(24, value) }
@@ -532,12 +536,12 @@ Item {
                 Item {
                     visible: plane.mapArea === 3
                     y: 72 + 4; width: parent.width; height: 68
-                    Text { x: 24; height: 64; verticalAlignment: Text.AlignVCenter; text: "Resolution"; color: plane.ink; font.pixelSize: 27 }
+                    Text { x: 24; height: 64; verticalAlignment: Text.AlignVCenter; text: plane.tr("Resolution"); color: plane.ink; font.pixelSize: 27 }
                     Rectangle {
                         objectName: "mapSize"
                         anchors.right: parent.right; anchors.rightMargin: 16
                         width: 480; height: 64; radius: 32; color: plane.back
-                        Text { anchors.centerIn: parent; text: plane.mapWidth > 0 && plane.mapHeight > 0 ? plane.mapWidth + " \u00d7 " + plane.mapHeight : "Tap to enter"; color: plane.mapWidth > 0 && plane.mapHeight > 0 ? plane.ink : plane.soft; font.pixelSize: 26 }
+                        Text { anchors.centerIn: parent; text: plane.mapWidth > 0 && plane.mapHeight > 0 ? plane.mapWidth + " \u00d7 " + plane.mapHeight : plane.tr("Tap to enter"); color: plane.mapWidth > 0 && plane.mapHeight > 0 ? plane.ink : plane.soft; font.pixelSize: 26 }
                         MouseArea { anchors.fill: parent; onClicked: sizeKeys.open(plane.mapWidth, plane.mapHeight) }
                     }
                 }

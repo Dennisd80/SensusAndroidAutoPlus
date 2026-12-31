@@ -37,6 +37,7 @@ extern "C" int ihu_main(void)
   LOG("[view] AAProdigy " APP_VERSION " in %S, %d arguments: %S; ihu_main at %x", dir, args.argc - 1, ihu_cmdline ? ihu_cmdline : L"(none)", (unsigned)ihu_main);
   settings_load();
   radio_start();                                           /* at once: what plays has to be seen before the unit gives us its sound */
+  lang_load();
   video_check();
   plane_check();
   log_run();

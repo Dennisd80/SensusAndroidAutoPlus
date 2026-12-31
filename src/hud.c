@@ -126,7 +126,8 @@ static void turn_of(hud_turn *t, const ui_state *u)
   hud_lanes(t, t->arrow ? u->lanes : "");
   t->turn = number;
   const char *word = u->sign == AA_SIGN_ROUND_LEFT || u->sign == AA_SIGN_ROUND_RIGHT ? "Roundabout" : u->sign == AA_SIGN_MERGE ? "Merge" : "";
-  if (word[0] && u->exit > 0) fmt(s, sizeof s, "%s, exit %d", word, u->exit); else fmt(s, sizeof s, "%s", word);
+  int w = fmt(s, sizeof s, "%s", word[0] ? tr(word) : "");
+  if (word[0] && u->exit > 0) { w += fmt(s + w, (int)sizeof s - w, ", "); fmt(s + w, (int)sizeof s - w, tr("exit %d"), u->exit); }
   wide(t->label, 32, s);
   wide(t->far, 32, u->distance);
   wide(t->road, 64, u->turn);
