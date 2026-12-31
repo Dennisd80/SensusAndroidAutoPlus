@@ -171,8 +171,9 @@ int strip_set(int sign, const u8 *picture, int angle, const char *distance, cons
   int x = EDGE, end = STRIP_W - EDGE;
   if (roundy) {                                         /* drawn here, with the exit at its real angle, so every exit differs and the ring turns the right way */
     static u8 ring[SIGN_SIDE * SIGN_SIDE];
-    int cw = sign == AA_SIGN_ROUND_LEFT;
-    round_icon(ring, SIGN_SIDE, cw, round_bearing(cw, angle));
+    static int drawn, of_cw, of_way;                   /* it takes about as long as decoding a picture of the map, and the distance changes all the time */
+    int cw = sign == AA_SIGN_ROUND_LEFT, to = round_bearing(cw, angle);
+    if (!drawn || cw != of_cw || to != of_way) { round_icon(ring, SIGN_SIDE, cw, to); drawn = 1; of_cw = cw; of_way = to; }
     for (int j = 0; j < SIGN_SIDE; j++) for (int i = 0; i < SIGN_SIDE; i++) lay(x + i, (STRIP_H - SIGN_SIDE) / 2 + j, ring[j * SIGN_SIDE + i] + (ring[j * SIGN_SIDE + i] >> 7), INK);
   }
   else if (sign && picture) for (int j = 0; j < CAR_SIGN; j++) for (int i = 0; i < CAR_SIGN; i++) lay(x + i, (STRIP_H - CAR_SIGN) / 2 + j, picture[j * CAR_SIGN + i] + (picture[j * CAR_SIGN + i] >> 7), INK);
@@ -211,7 +212,29 @@ int strip_song(const char *title, const char *artist, const u32 *art, u32 number
   return 1;
 }
 
-static int alone;
+/* ---- how far the song is ---- */
+static u32 time_dot[TIME_H][STRIP_W], time_look;
+static int timed, alone;
+static void time_text(char *t, int cap, int s) { if (s < 3600) fmt(t, cap, "%d:%02d", s / 60, s % 60); else fmt(t, cap, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60); }
+void strip_time(int at, int lasts)
+{
+  static int was_at = -1, was_lasts, was_light;
+  char t[16];
+  if (lasts && at > lasts) at = lasts;
+  if (at == was_at && lasts == was_lasts && light == was_light) return;
+  was_at = at; was_lasts = lasts; was_light = light; time_look++;
+  timed = at > 0 || lasts > 0;
+  u32 ground = light ? PAPER : DARK, ink = light ? PRINT : INK, soft = light ? FAINT : SOFT;
+  int full = lasts ? at * STRIP_W / lasts : 0;
+  for (int j = 0; j < TIME_H; j++) for (int i = 0; i < STRIP_W; i++) time_dot[j][i] = 0xFF000000u | (lasts && j >= 4 && j < 10 ? i < full ? ink : mix(ground, soft, 80) : ground);
+  dot = time_dot; high = TIME_H;
+  time_text(t, sizeof t, at); print(&road_font, t, 2, 15, STRIP_W, soft);
+  if (lasts) { time_text(t, sizeof t, lasts); print(&road_font, t, STRIP_W - 2 - length(&road_font, t), 15, STRIP_W, soft); }
+}
+int strip_song_waits(void) { return song_waits; }
+int strip_timed(int y) { return alone && y >= TIME_Y && y < TIME_Y + TIME_H; }
+u32 strip_time_look(void) { return time_look; }
+
 void strip_alone(int on) { if (alone != on) look++; alone = on; }
 int strip_solid(int y) { return alone || (plays && y >= SONG_Y); }
 u32 strip_look(void) { return look + 1; }                /* never 0 */
@@ -220,6 +243,7 @@ void strip_row(int y, u32 *line, int from, int to)
 {
   int at = alone ? ALONE_Y : SONG_Y, below = strip_solid(y);      /* there the map ends */
   if (below) for (int x = from; x < to; x++) line[x] = 0xFF000000u | (light ? PAPER : DARK);
+  if (plays && timed && strip_timed(y)) { for (int i = 0, x = STRIP_X; i < STRIP_W; i++, x++) if (x >= from && x < to) line[x] = time_dot[y - TIME_Y][i]; return; }
   if (below ? !plays || y < at || y >= at + SONG_H : !there || y < STRIP_Y || y >= STRIP_Y + STRIP_H) return;
   const u32 *s = below ? song_dot[y - at] : turn_dot[y - STRIP_Y];
   for (int i = 0, x = STRIP_X; i < STRIP_W; i++, x++) {

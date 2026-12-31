@@ -23,6 +23,10 @@
  * On an IHU 3.0 there are three buffers: one is shown, one may still be read by the display until its next
  * picture, and the third can be painted at once. The third is in a note of its own, plane.own3: the versions before know plane.own with two only.
  *
+ * There the painter does not sleep until a painted picture may be shown: that one stays pending, and the next is painted meanwhile into the third
+ * buffer, which left the display when the one that is on it now came. Between two rows the painter looks whether the time has come (meanwhile). At most
+ * one is pending. The change is show()'s alone, on the same thread, and never gives anything up by itself: the other painter may be at our memory just then.
+ *
  * All on one thread, map.c's (on an IHU 3.0 the one of cluster.c's that paints), but for plane_check, plane_repair, plane_dare and plane_crash. */
 #include "unit.h"
 #include "strip.h"
@@ -79,7 +83,12 @@ static volatile int changing;                          /* between the last look 
 static volatile int stop;                              /* the program ends or has crashed: nothing of ours goes on the display any more in this run */
 static int state;                                      /* 0 closed, 1 open, -1 it cannot be done on this unit or did not work */
 static int next, uncovered;                            /* uncovered: the navigation had hidden the plane and it was shown for us */
-static u32 frames, taken, slowest, last_at;
+static u32 frames, taken, slowest, last_at, paints;       /* paints: buffers painted; with two buffers the same as frames */
+static int pending = -1;                               /* the buffer that is painted and waits for its time, -1: none */
+static u32 pending_at;
+static const char *failed; static u32 failed_a, failed_b;      /* why show() could not, until give_up */
+static struct { u32 n, late, most; } ahead;            /* for the log: pictures that were pending, and how much later than it was to be one was shown, in ms */
+static int tell;                                       /* it is time for the lines in the log, as soon as nobody paints */
 static u32 taken_row, taken_at;                        /* how many times in a row, and when last */
 static volatile int hold;                              /* the last run ended while this was starting */
 static int marked;
@@ -354,9 +363,10 @@ static void drop(int i)                                /* a buffer that the disp
   if (copy[i]) ihu_free(copy[i]);
   copy[i] = 0; filled[i] = 0;
 }
-static void let_go(void)                               /* the car's addresses first, our memory after that. Refused: all stays, `ours` too, and plane_close or plane_forget tries again */
+static void let_go(void)                               /* never while the second painter is at a picture. the car's addresses first, our memory after that. Refused: all stays, `ours` too, and plane_close or plane_forget tries again */
 {
   wchar_t w[320];
+  pending = -1;
   if (ours) {
     u32 a = 0, b = 0;
     int known = read_register(FIRST, &a) && read_register(SECOND, &b);
@@ -466,7 +476,7 @@ static int open_it(void)
   own_file(w);
   u32 both[4] = { phys[0], phys[1], cars[0], cars[1] };
   if (!keep(w, both, on_30() ? 16 : 8)) { DeleteFileW(w); return refuse("no note of it can be kept on the disk", 0, 0); }
-  frames = taken = slowest = taken_row = 0; next = 0; shown_last = -1; last_at = GetTickCount() - REST; for (int i = 0; i < MOST; i++) left_at[i] = last_at;
+  frames = taken = slowest = taken_row = paints = 0; next = 0; pending = -1; failed = 0; tell = 0; shown_last = -1; last_at = GetTickCount() - REST; for (int i = 0; i < MOST; i++) left_at[i] = last_at;
   pace_reset(); share = share_sum = share_n = moves = 0; lively = 0; steady = 1; dear = 0; exact_n = 0; memset(&cost, 0, sizeof cost);
   for (int i = 0; i < 2; i++) desk[i].put = desk[i].left = desk[i].near = 0;
   if (on_30()) bands_open();
@@ -497,20 +507,22 @@ u32 worked_ms(void)                             /* how long this thread has had 
 static struct {                                        /* one picture on its way into a buffer: made by paint, only read by those who paint its rows */
   const cluster_picture *p;
   u8 *to; u32 *was, *copy;                             /* the buffer; what is in it, 0: not known; where that is kept, 0: nowhere */
-  int turn, sized, still, exact, fine, framed, left, top, ph, ox, oy, dw, dh, n, odd;
+  int turn, sized, still, timed, exact, fine, framed, left, top, ph, ox, oy, dw, dh, n, odd;
   u32 frame;
 } job;
+static u32 meanwhile(void);
 static u16 from_x[W];                                  /* which of its points each point of the plane shows */
 static void paint_rows(int who, int first, int end)
 {
   const cluster_picture *p = job.p;
   u32 *line = desk[who].line, *wide = desk[who].wide, put = 0, near = 0;
   for (int r = first; r < end; r++) {
+    if (!who && pending >= 0) meanwhile();
     u8 *to = job.to + r * W * 4;
     u32 *was = job.was ? job.was + r * W : 0;
     int anyway = (r + job.frame / 2) % ANYWAY == 0, hidden = job.framed && (r < FRAME_TOP || r >= FRAME_BELOW);
     if (hidden && (r + job.frame) % NOW_AND_THEN) { desk[who].left++; continue; }
-    if (job.still && !hidden && !anyway && strip_solid(r)) { desk[who].left++; continue; }      /* the song: there already, so its rows need not be converted, painted over and compared each time */
+    if (job.still && !hidden && !anyway && strip_solid(r) && (job.timed || !strip_timed(r))) { desk[who].left++; continue; }      /* the song: there already, so its rows need not be converted, painted over and compared each time */
     if (!job.sized) {
       int c = (job.top + r) / 2 * p->uv_row + job.left / 2;
       row_to_bgra(line, p->y + (job.top + r) * p->y_row + job.left, p->u + c, p->v + c, W);
@@ -561,20 +573,23 @@ static void paint(int k, const cluster_picture *p, int turn)       /* the W x H 
   }
   static int framed_in[MOST];                          /* and whether its hidden rows were left out: then what stands in them may be older */
   static u32 look_in[MOST];                               /* how our own rows look in each buffer; 0: not known */
-  u32 look = turn ? strip_look() : 0;
-  job.copy = copy[k]; job.p = p; job.to = mem[k]; job.was = filled[k] ? copy[k] : 0; job.turn = turn; job.sized = sized; job.frame = frames;
+  static u32 time_in[MOST];
+  u32 look = turn ? strip_look() : 0, time = strip_time_look();
+  job.copy = copy[k]; job.p = p; job.to = mem[k]; job.was = filled[k] ? copy[k] : 0; job.turn = turn; job.sized = sized; job.frame = paints;
   job.exact = way != WAY_PLAIN && on_30() && job.was && steady && !dear;
-  job.fine = way && (quicker ? quicker == 1 : !(frames >> 3 & 1));      /* in turns until it is known which is quicker */
+  job.fine = way && (quicker ? quicker == 1 : !(paints >> 3 & 1));      /* in turns until it is known which is quicker */
   job.framed = lively && way == WAY_SMOOTH && many == 3 && on_30() && !sized && job.was && g_set.live_area <= 0 && (g_set.live_edge_top < 0 || g_set.live_edge_top >= FRAME_TOP) && (g_set.live_edge_y < 0 || g_set.live_edge_y >= H - FRAME_BELOW);
-  job.still = look && job.was && look_in[k] == look && framed_in[k] == job.framed;
+  job.still = look && job.was && look_in[k] == look && framed_in[k] == job.framed; job.timed = time_in[k] == time;      /* timed: how far the song is stands there already as well */
   job.left = left; job.top = top; job.ph = ph; job.ox = ox; job.oy = oy; job.dw = fit_dw; job.dh = fit_dh; job.n = n; job.odd = odd;
   if (on_30()) cost.helped += bands_paint(paint_rows, H); else paint_rows(0, 0, H);
-  filled[k] = copy[k] != 0; look_in[k] = look; framed_in[k] = job.framed;
+  paints++;
+  filled[k] = copy[k] != 0; look_in[k] = look; time_in[k] = time; framed_in[k] = job.framed;
 }
 
 static int give_up(const char *why, u32 a, u32 b)
 {
   LOGE("[plane] after %u frames: %s (%x, %x). No live map in memory of its own any more", frames, why, a, b);
+  failed = 0;
   let_go(); mark(0); state = -1;
   return 0;
 }
@@ -604,9 +619,95 @@ u32 plane_wrote(void) { u32 r = share_n ? share_sum / share_n : 0; share_sum = s
 void plane_way(int to) { way = to; }
 
 static void refresh_start(void);
+static int fail(const char *why, u32 a, u32 b) { failed = why; failed_a = a; failed_b = b; return 0; }
+static int show(int k, u32 t, u32 held)                /* a painted buffer goes on the display. t: when its making began; held: how long of this it only waited. 0: it does not work, and why is in `failed`: the caller gives up when nobody paints */
+{
+  u32 a = 0, b = 0, order = 0;
+  /* only now, so that next to nothing can happen between this look and the change */
+  if (!read_register(FIRST, &a) || !read_register(SECOND, &b) || !read_register(ORDER, &order)) return fail("the display's driver does not answer", GetLastError(), 0);
+  if (ours && !(is_ours(a) && is_ours(b))) {           /* the unit has set up its display anew, or another program does what we do */
+    u32 now[2] = { 0, 0 };
+    if (!cars_own(&now[0], &now[1], 0) || a != now[0] || b != now[1]) return fail("another program has the driver display", a, b);
+    if ((int)(t - taken_at) >= TAKEN_SPAN) taken_row = 0;     /* now and then on a long drive is not "again and again" */
+    taken_at = t; taken++;
+    if (++taken_row > TAKEN_MOST) return fail("the car takes the driver display back again and again", a, b);
+    changing = 1;
+    __sync_synchronize();
+    cars[0] = a; cars[1] = b;
+    __sync_synchronize();
+    changing = 0;
+    beat_forget();
+    LOG("[plane] the car has set its own addresses again, %x and %x: ours once more", a, b);
+  }
+  if (!ours && (a != cars[0] || b != cars[1])) return fail("the display reads other addresses than the car's", a, b);
+  changing = 1;
+  __sync_synchronize();                                /* plane_stop writes and reads the two the other way round */
+  if (stop) { changing = 0; return fail("the program ends, or something in it has crashed", 0, 0); }
+  ours = 1;                                            /* before the call: a crash inside it is put right as well */
+  int put = write_both(phys[k], phys[k]);
+  __sync_synchronize();
+  changing = 0;
+  if (!put) return fail("the display does not take our address", phys[k], 0);
+  last_at = GetTickCount();
+  pace_shown(last_at);
+  if (shown_last >= 0) left_at[shown_last] = last_at;
+  shown_last = k;
+  if (!no_order && (order & PLACE) != OURS) {                       /* the navigation hides the plane when it has nothing to draw. Only now: our picture is on it */
+    if ((order & PLACE) && !on_30()) return fail("another plane has the map's place", order, 0);
+    uncovered = 1;
+    if (!cars_own(&a, &b, 1)) return fail("the plane cannot be shown", a, b);
+    if (on_30() && read_register(ORDER, &a) && (a & PLACE) != OURS) { no_order = 1; uncovered = 0; LOG("[plane] the order of the planes reads %x, then %x: it is not looked at", order, a); }
+  }
+  t = last_at - t - held;
+  if (t > slowest) slowest = t;
+  if (!frames++) LOG("[plane] the first frame is given, after %u ms", t);
+  if (frames == 30) mark(0);
+  if (frames == 60 && way == WAY_SMOOTH && on_30()) refresh_start();
+  if (frames % 900 == 30) tell = 1;
+  if (way == WAY_SMOOTH) cluster_shown();
+  return 1;
+}
+static void tell_log(void)
+{
+  if (!tell || !cost.n) return;
+  tell = 0;
+  u32 all = cost.n * (GROUPS * 4 * H / 100);
+  LOG("[plane] %u frames, taken back %u times, the slowest took %u ms; %u of 100 points written, %u ms waited for each; %u of 100 rows left as they were", frames, taken, slowest, (desk[0].put + desk[1].put) / all, cost.waited / cost.n, (desk[0].left + desk[1].left) / (cost.n * H / 100));
+  LOG("[plane] painting took %u ms for each, %u of them at work; %u of 100 rows by the second painter; %u of 100 points were others by so little that they were left, but in %u pictures of a map that stood", cost.ms / cost.n, cost.cpu / cost.n, cost.helped * 100 / (cost.n * (H / 16)), (desk[0].near + desk[1].near) / all, exact_n); exact_n = 0;
+  if (way) LOG("[plane] smoother map, %d buffers: held back %u ms for each to keep the steps even; written %s points at a time", many, cost.held / cost.n, !quicker ? "four and sixteen" : quicker == 1 ? "four" : "sixteen");
+  if (ahead.n) LOG("[plane] ahead: %u of %u were pending while the next was painted; shown %u.%u ms late on average, %u at most", ahead.n, cost.n, ahead.late / ahead.n, ahead.late * 10 / ahead.n % 10, ahead.most);
+  memset(&cost, 0, sizeof cost); memset(&ahead, 0, sizeof ahead);
+  for (int i = 0; i < 2; i++) desk[i].put = desk[i].left = desk[i].near = 0;
+}
+/* The painter, between two rows and while it waits for anything: is the pending one due, then it is shown. How many ms are left until the next look. After a
+ * failure nothing more is shown; whoever called this paints or waits to its end, and then gives up */
+static u32 meanwhile(void)
+{
+  if (pending < 0 || failed) return 100;
+  int left = (int)(pending_at - GetTickCount());
+  if (left > 0) return left < 100 ? (u32)left : 100;
+  int k = pending;
+  pending = -1;
+  ahead.n++; ahead.late += (u32)-left; if ((u32)-left > ahead.most) ahead.most = (u32)-left;
+  show(k, pending_at, 0);
+  return 100;
+}
+static void wait_until(u32 at)                         /* and shows what is pending on the way */
+{
+  for (int left; (left = (int)(at - GetTickCount())) > 0; ) { u32 next_look = meanwhile(); if ((left = (int)(at - GetTickCount())) > 0) Sleep((u32)left < next_look ? (u32)left : next_look); }
+  meanwhile();
+}
+int plane_due(void) { if (pending < 0) return -1; int left = (int)(pending_at - GetTickCount()); return left > 0 ? left : 0; }
+int plane_flush(void)                                  /* the pending one, at its time. 0: it did not work, as plane_draw */
+{
+  if (pending >= 0) wait_until(pending_at);
+  if (failed) return give_up(failed, failed_a, failed_b);
+  if (state == 1) tell_log();
+  return 1;
+}
 int plane_draw(const cluster_picture *p, int turn)     /* 0: it does not work, now and until plane_forget */
 {
-  u32 a = 0, b = 0, order = 0, t = GetTickCount();
+  u32 t = GetTickCount();
   if (hold || state < 0) return 0;
   if (stop) return ours ? give_up("the program ends, or something in it has crashed", 0, 0) : 0;
   if (!p || !p->y || !p->u || !p->v || p->w < 64 || p->h < 64 || p->y_row < p->w || p->uv_row < p->w / 2) return 0;      /* nothing that can be drawn, whatever size is asked for */
@@ -616,64 +717,32 @@ int plane_draw(const cluster_picture *p, int turn)     /* 0: it does not work, n
     if (state < 0) { mark(0); if (on_30() && looked_ok) keep_library(); LOGE("[plane] no live map in memory of its own, so as before"); return 0; }
     t = GetTickCount();
     beat_forget();                                     /* what was known of the display's refreshes */
+    bands_meanwhile(on_30() ? meanwhile : 0);
   }
-  u32 off = many > 2 ? left_at[next] : last_at;        /* with three it is long since this one was shown */
-  if (frames && t - off < REST) { cost.waited += REST - (t - off); Sleep(REST - (t - off)); }      /* the other buffer may be on the display still */
-  if (t - last_at > PAUSED) moves = 0, lively = 0, steady = 1;
+  if (pending >= 0 && (next == pending || next == shown_last || many < 3) && !plane_flush()) return 0;      /* cannot be; but what is shown or about to be is never painted */
+  if (t - last_at > PAUSED && (int)(t - last_at) > 0) moves = 0, lively = 0, steady = 1;
+  u32 off = many > 2 ? left_at[next] : last_at;        /* with three it is long since this one was shown, but for one that was pending */
+  if (frames && t - off < REST) { cost.waited += REST - (t - off); wait_until(off + REST); }      /* the other buffer may be on the display still */
+  if (failed) return give_up(failed, failed_a, failed_b);
   u32 begun = GetTickCount(), worked = worked_ms(), held = 0, wrote = desk[0].put + desk[1].put, small = desk[0].near + desk[1].near;
   paint(next, p, turn);
+  if (failed) return give_up(failed, failed_a, failed_b);
   begun = GetTickCount() - begun; time_it(begun, desk[0].put + desk[1].put - wrote, desk[0].near + desk[1].near - small);
   cost.ms += begun; worked = worked_ms() - worked; if (worked < 10000) cost.cpu += worked; cost.n++;
-  if (way == WAY_SMOOTH && (held = pace_wait(GetTickCount()))) { cost.held += held; Sleep(held); }
-  /* only now, so that next to nothing can happen between this look and the change */
-  if (!read_register(FIRST, &a) || !read_register(SECOND, &b) || !read_register(ORDER, &order)) return give_up("the display's driver does not answer", GetLastError(), 0);
-  if (ours && !(is_ours(a) && is_ours(b))) {           /* the unit has set up its display anew, or another program does what we do */
-    u32 now[2] = { 0, 0 };
-    if (!cars_own(&now[0], &now[1], 0) || a != now[0] || b != now[1]) return give_up("another program has the driver display", a, b);
-    if (t - taken_at >= TAKEN_SPAN) taken_row = 0;     /* now and then on a long drive is not "again and again" */
-    taken_at = t; taken++;
-    if (++taken_row > TAKEN_MOST) return give_up("the car takes the driver display back again and again", a, b);
-    changing = 1;
-    __sync_synchronize();
-    cars[0] = a; cars[1] = b;
-    __sync_synchronize();
-    changing = 0;
-    beat_forget();
-    LOG("[plane] the car has set its own addresses again, %x and %x: ours once more", a, b);
-  }
-  if (!ours && (a != cars[0] || b != cars[1])) return give_up("the display reads other addresses than the car's", a, b);
-  changing = 1;
-  __sync_synchronize();                                /* plane_stop writes and reads the two the other way round */
-  if (stop) { changing = 0; return give_up("the program ends, or something in it has crashed", 0, 0); }
-  ours = 1;                                            /* before the call: a crash inside it is put right as well */
-  int put = write_both(phys[next], phys[next]);
-  __sync_synchronize();
-  changing = 0;
-  if (!put) return give_up("the display does not take our address", phys[next], 0);
-  last_at = GetTickCount();
-  pace_shown(last_at);
-  if (shown_last >= 0) left_at[shown_last] = last_at;
-  shown_last = next;
+  int k = next;
   if (++next >= many) next = 0;
-  if (!no_order && (order & PLACE) != OURS) {                       /* the navigation hides the plane when it has nothing to draw. Only now: our picture is on it */
-    if ((order & PLACE) && !on_30()) return give_up("another plane has the map's place", order, 0);
-    uncovered = 1;
-    if (!cars_own(&a, &b, 1)) return give_up("the plane cannot be shown", a, b);
-    if (on_30() && read_register(ORDER, &a) && (a & PLACE) != OURS) { no_order = 1; uncovered = 0; LOG("[plane] the order of the planes reads %x, then %x: it is not looked at", order, a); }
+  if (pending >= 0) {                                  /* the clock judges one after the other */
+    pace_painted(GetTickCount());
+    if (!plane_flush()) return 0;
+    t = GetTickCount();                                /* what this one took is not known: it is not the slowest */
   }
-  t = last_at - t - held;
-  if (t > slowest) slowest = t;
-  if (!frames++) LOG("[plane] the first frame is given, after %u ms", t);
-  if (frames == 30) mark(0);
-  if (frames == 60 && way == WAY_SMOOTH && on_30()) refresh_start();
-  if (frames % 900 == 30) {
-    u32 all = cost.n * (GROUPS * 4 * H / 100);
-    LOG("[plane] %u frames, taken back %u times, the slowest took %u ms; %u of 100 points written, %u ms waited for each; %u of 100 rows left as they were", frames, taken, slowest, (desk[0].put + desk[1].put) / all, cost.waited / cost.n, (desk[0].left + desk[1].left) / (cost.n * H / 100));
-    LOG("[plane] painting took %u ms for each, %u of them at work; %u of 100 rows by the second painter; %u of 100 points were others by so little that they were left, but in %u pictures of a map that stood", cost.ms / cost.n, cost.cpu / cost.n, cost.helped * 100 / (cost.n * (H / 16)), (desk[0].near + desk[1].near) / all, exact_n); exact_n = 0;
-    if (way) LOG("[plane] smoother map, %d buffers: held back %u ms for each to keep the steps even; written %s points at a time", many, cost.held / cost.n, !quicker ? "four and sixteen" : quicker == 1 ? "four" : "sixteen");
-    memset(&cost, 0, sizeof cost);
-    for (int i = 0; i < 2; i++) desk[i].put = desk[i].left = desk[i].near = 0;
+  if (way == WAY_SMOOTH && (held = pace_wait(GetTickCount()))) {
+    cost.held += held;
+    if (many == 3 && on_30()) { pending = k; pending_at = GetTickCount() + held; tell_log(); return 1; }
+    Sleep(held);
   }
+  if (!show(k, t, held)) return give_up(failed, failed_a, failed_b);
+  tell_log();
   return 1;
 }
 

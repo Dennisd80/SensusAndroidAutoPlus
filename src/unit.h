@@ -159,13 +159,13 @@ void session_screen(int ours);                         /* the picture can be see
 void session_part(int part);                           /* how much of its height, from the top, in 1/10000: the small view is wide, and the phone is asked to fit into it */
 
 enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
-typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, playing, exit, exit_angle;      /* exit: of the roundabout, 0: none. exit_angle: the angle its exit is drawn at, 1..360, the phone's; 0: it gave none, and then no exit is named or drawn */
+typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, playing, exit, exit_angle, at, lasts;      /* at, lasts: of the song, in s; 0: not said. exit: of the roundabout, 0: none. exit_angle: the angle its exit is drawn at, 1..360, the phone's; 0: it gave none, and then no exit is named or drawn */
                  char head[80], detail[260], turn[170], distance[60], title[170], artist[170], album[170], phone[120], lanes[64]; } ui_state;
 void session_ui(ui_state *u);
 void ui_far(char *to, int cap, const ui_state *u);     /* how far, and the exit of a roundabout: "350 m, exit 2" */
 void session_plain_sound(const char *why);             /* the AAC cannot be used: plain samples from now on, and the phone is asked once more */
 int session_turn_ours(void);                            /* 1: the phone leaves the next turn out of its map on the driver display, and we show it */
-int session_map_low(void); int session_song_fits(void);                             /* 1: the phone keeps to the upper part of the live map, as a song may be below it */
+int session_map_low(void); int session_song_fits(void);                             /* -1: there is no room for a song; 1: the phone keeps to the upper part of the live map, as a song may be below it */
 int session_map_light(void);                           /* 1: the live map is to be light now, 0: dark */
 void ui_video_bad(int bad);                            /* 1: the decoder does not work, 2: it is left alone, see video_check */
 void ui_link(int connected, const char *head, const char *detail);     /* what the cable is doing, while there is no session */
@@ -227,7 +227,7 @@ void *qvi(const char *name);                           /* a function of QtVictor
 void dim_start(void);
 void dim_turn_picture(const u8 *p, u32 n);             /* the navigation app's own picture of the next turn, a file; n 0: none */
 void dim_cover(const u8 *p, u32 n);                    /* the song's picture, a file; n 0: none */
-u32  dim_art(u32 *to, u32 have);                       /* the song's cover for the live map, SONG_ART x SONG_ART points (strip.h): its number, 0 without one. Copied only if it is not the one there */
+u32  dim_art(u32 *to, u32 have);                       /* the song's cover for the live map, SONG_ART x SONG_ART points (strip.h): its number, 0 without one. Copied only if it is not the one there, and `to` is not 0 */
 void dim_cover_file(char *to, u32 cap);                /* where it is now, "": there is none */
 void dim_again(void);                                  /* tell the car once more */
 
@@ -256,6 +256,8 @@ void plane_stop(void);                                 /* the app closes: nothin
 int plane_stopped(void);
 int plane_busy(void);                                  /* 1: it has not been given back yet */
 int plane_draw(const cluster_picture *p, int turn);   /* turn: with strip.c's card over it. 0: it does not work */
+int plane_due(void);                                   /* ms until the picture that is painted already is to be shown; -1: there is none */
+int plane_flush(void);                                 /* waits for that and shows it. 0: it does not work, as plane_draw */
 void plane_close(void);
 void plane_forget(void);
 enum { WAY_PLAIN, WAY_ONE, WAY_SMOOTH };                /* how the live map is painted. WAY_PLAIN: not on an IHU 3.0, or map_smooth = 0. WAY_SMOOTH: an IHU 3.0. WAY_ONE: one too, without the memory or the thread for that */

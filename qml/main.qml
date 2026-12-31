@@ -69,7 +69,7 @@ Item {
         else { songNext = false; if (oldUnit) asking = 3; else mapsOn(); }
     }
     function pickSong(on) {
-        if (on && mapThere && map === 3) { if (songAlone) command(27, 0); command(26, 1); }      // at once, over the map's lower edge; from the next connection on the phone draws its map higher
+        if (on && mapThere && map === 3) { if (songAlone) command(27, 0); command(26, 1); if (oldUnit && songRoom === 0 && !mapHeld) askAnew(); }      // at once, over the map's lower edge; from the next connection on the phone draws its map higher. Seen in a 3.0, the map looks cut off until then: so it is asked
         else if (on && mapThere) { command(26, 1); command(12, 3); askAnew(); }      // the old still map: the live one takes its place
         else if (on) { songNext = true; if (oldUnit) asking = 3; else mapsOn(); }
         else if (mapThere) command(26, 0);         // at once; the phone keeps the song's place free until the next connection
@@ -96,7 +96,7 @@ Item {
     property int map: 0                            // a small map on the driver display, 1: when no route runs, 2: always, 3: a live one
     property int mapSong: 0                        // 1: the song is below that live map
     property int songAlone: 0                      // 1: and no map, the song alone
-    property int songRoom: 0                       // 1: the phone that is connected keeps its map above the song's place
+    property int songRoom: 0                       // 1: the phone that is connected keeps its map above the song's place; -1: there is no room for one, and connecting anew makes none
     property int side: 0                           // the settings' two pages. 0: the center screen, 1: the driver display
     property int transparency: 20                  // of the card with the next turn on that live map, in percent
     property int mapWidth: 0                        // the live map's picture in a size of its own, for a driver display theme that shows more; 0: 640x480
