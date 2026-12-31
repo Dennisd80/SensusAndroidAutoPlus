@@ -4303,6 +4303,39 @@ def story_264():
     """an IHU 3.0 keeps the car's sound as it was: nothing of Car's own"""
     make_30(); start(); place(4); advance(3000); check("as before", props["keepRadio"] == 0 and props["voiceSource"] == 0 and "as with its own Android Auto" not in the_log(), (props["keepRadio"], props["voiceSource"]))
 
+def story_265():
+    """a phone on the cable that the car's Bluetooth does not have for calls: a warning above its picture, in both views, which can be sent away, for good too"""
+    def come(address="5C:F3:70:00:11:22"):
+        p = new_phone(); plug(p); check("a picture", session(p)); [(video(p, i), advance(33)) for i in range(1, 12)]; p.message(8, 0x8001, pb((1, address), (2, 4))); return p
+    text = lambda: open(os.path.join(DATA, "settings.txt")).read()
+    blue(); start(); place(4); advance(4000); p = come(); advance(12000); check("not in the first twenty seconds: a phone that is told the car's address connects by itself", props["warnY"] == -1, props["warnY"])
+    advance(12000); full = (props["warnY"], props["viewY"], props["viewHeight"]); check("then it is shown, above the picture, which is made smaller for it", full == (56, 160, 752) and "is not in the car's Bluetooth is shown" in the_log(), full)
+    m = [unpb(one(unpb(one(x, 1)), 1)) for c, _, k, x in p.got if (c, k) == (1, 0x8009)]; check("and the phone is asked to fit itself into the rest", m and max(v for _, v in m[-1]) > 100, m[-1:])
+    place(3); advance(600); small = (props["warnY"], props["viewY"]); check("in the small view too", small[0] >= 0 and small[1] == small[0] + 104, small); place(4); advance(600)
+    emit("command(int,int)", 39, 1); advance(600); check("OK: it goes, and the picture has its place again", (props["warnY"], props["viewY"], props["viewHeight"]) == (-1, 56, 856), (props["warnY"], props["viewY"])); advance(60000); check("and stays away while this phone is there", props["warnY"] == -1)
+    unplug(); advance(3000); p = come(); advance(26000); check("the next time a phone comes it is said again", props["warnY"] == 56, props["warnY"])
+    Blue.phone = 0x1F; advance(35000); check("the phone gets into the car's Bluetooth: it goes by itself", props["warnY"] == -1 and "a phone is connected to the car for calls: yes" in the_log(), props["warnY"])
+    unplug(); advance(3000); p = come("AA:BB:CC:00:11:22"); advance(40000); check("another phone is in the car's Bluetooth, not the one on the cable: said", props["warnY"] == 56, props["warnY"])
+    emit("command(int,int)", 39, 2); advance(600); check("not again: remembered", props["warnY"] == -1 and props["callsQuiet"] == 1 and "calls_quiet = 1" in text(), text())
+    unplug(); advance(3000); Blue.phone = 0; p = come(); advance(40000); check("and kept to", props["warnY"] == -1)
+    emit("command(int,int)", 40, 0); advance(1500); check("switched on again in the settings: there it is", props["callsQuiet"] == 0 and "calls_quiet = 0" in text() and props["warnY"] == 56, (props["callsQuiet"], props["warnY"]))
+    emit("command(int,int)", 40, 1); advance(600); check("and off there", props["warnY"] == -1 and "calls_quiet = 1" in text())
+    unplug(); advance(2000); t = the_log(); check("no address is in the log", not private(t) and not [x for x in ("5C:F3", "5CF370", "AA:BB", "AABBCC", "Somebody") if x in t], private(t)); check("closed", close())
+
+
+def story_266():
+    """full screen: a button of the page's own for the settings on the phone's picture; plain_full = 1 in settings.txt takes it away"""
+    start(); place(4); advance(4000); p = new_phone(); plug(p); check("a picture", session(p)); [(video(p, i), advance(33)) for i in range(1, 12)]; advance(300)
+    check("at the top right, with a hole in the picture for it", (props["fullGearX"], props["fullGearY"]) == (10 + 748 - 12 - 60, 56 + 12) and (drawn[("at", 4)], drawn[("at", 6)]) == ((716, 1024 - 98), (29, 0)), (props["fullGearX"], props["fullGearY"], drawn[("at", 4)], drawn[("at", 6)]))
+    place(3); advance(600); check("the small view has its own buttons", props["fullGearX"] == -1 and drawn[("at", 6)][0] == 37, drawn[("at", 6)]); check("closed", close())
+
+
+def story_267():
+    """plain_full = 1: no button on the full picture"""
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("defaults = 4\r\nplain_full = 1\r\n")
+    start(); place(4); advance(4000); p = new_phone(); plug(p); check("a picture", session(p)); [(video(p, i), advance(33)) for i in range(1, 12)]; advance(300)
+    check("none, and no hole", props["fullGearX"] == -1 and drawn.get(("at", 6), (0, 0))[0] == 0, drawn.get(("at", 6)))
+
 
 # ---- from 171 on: what happens on any day ----
 TONE = struct.pack("<3840h", *[8000, -8000] * 1920)     # 40 ms of the phone's music
@@ -4516,7 +4549,7 @@ def story_239():
     p = new_phone(); plug(p); check("offered", session(p) and p.services[8][1][0] == (1, b"00:10:02:AA:2B:01") and 14 not in p.services, sorted(p.services))
     p.message(8, 0x8001, pb((1, "5C:F3:70:00:11:22"), (2, 4))); advance(500); check("no phone is in the car's Bluetooth: it is to wait", telling(p) == [[(1, (1 << 64) - 10), (2, 0)]], telling(p))
     Blue.phone = 0; advance(8000); check("none is connected for anything: it waits on", len(telling(p)) == 1); Blue.phone = 0x1F; advance(9000); check("one comes: it may connect", telling(p)[1:] == [[(1, 0), (2, 1)]], telling(p))
-    k = Blue.looks; advance(70000); check("and that is not looked at any more", Blue.looks == k and not Blue.on, (k, Blue.looks)); check("signed on for two seconds at most each time", 1000 < Blue.longest < 2000, Blue.longest)
+    k = Blue.looks; advance(70000); check("and that is looked at only now and then, while a phone is plugged in, for the warning", Blue.looks - k <= 3 and not Blue.on, (k, Blue.looks)); check("signed on for two seconds at most each time", 1000 < Blue.longest < 2000, Blue.longest)
     [(video(p, i), advance(33)) for i in range(1, 40)]; check("pictures run as ever", p.acks.get(1, 0) > 35, p.acks)
     emit("command(int,int)", 22, 1); advance(500); check("the car's own source for directions, chosen now: with the next start, and the page says so", props["voiceSource"] == 1 and props["voiceLater"] == 1 and "begins with its next start" in the_log()); emit("command(int,int)", 22, 0); advance(300); check("taken back", props["voiceLater"] == 0)
     unplug(); advance(2000); t = the_log(); check("no address and no name is in the log", not private(t) and not [x for x in ("AA:2B", "AA2B", "5C:F3", "5CF370", "My car", "Somebody") if x in t], private(t)); check("no hotspot, no program started, nothing of Bluetooth's own library", no_hotspot(), called)

@@ -88,6 +88,8 @@ typedef struct {
   int mic_claim;                                       /* 1: the car is asked for its microphone and for its noise canceler, as the unit's own Qt does it, and may then refuse a call its sound; 0, as it comes: it is only opened. Not on an IHU 3.0 */
   int exact;                                           /* 1: with 1080 lines the phone lays itself out on as many points as the full-screen place has, and the picture is shown point for
                                                           point instead of being made smaller. Off as it comes: tried in one car, a V60 of 2020 with an IHU 3.2 */
+  int plain_full;                                      /* 1: no button for the settings on the phone's picture in full screen */
+  int calls_quiet;                                     /* 1: no warning that the phone is not in the car's Bluetooth: "do not show again" was chosen, or the setting */
   char language[16];                                   /* "pl": of the app's texts, see lang.c. "": by itself. settings.txt only */
 } settings;
 extern settings g_set;
@@ -158,6 +160,7 @@ void session_driving(int restricted);
 void session_night(int night);
 void session_location(int lat_e7, int lon_e7);         /* where the car is, in degrees x 10^7 */
 void session_key(int code);                            /* down and up */
+int session_calls_missing(void);                       /* 1: a phone is on the cable for a while, and the car's Bluetooth does not have it for calls */
 int session_talking(void);                             /* 1: the phone's assistant is in a conversation */
 int session_voice(void);                               /* see aa_voice */
 void session_touch_tick(void);                          /* now and then: fingers that went are told */
@@ -321,6 +324,8 @@ void guide_give_back(void);
 void calls_start(void);                                /* the car is asked for its address in Bluetooth; after guide_start */
 void calls_end(void);
 const char *calls_car(void);                           /* that address, 0: not known */
+void calls_again(void);                                /* look now whether a phone is connected to the car for calls */
+int calls_linked(const char *phone);                   /* 1: this phone ("": any) is in the car's Bluetooth for calls, 0: it is not, -1: not known */
 int calls_met(void);                                   /* 1: a phone has been in the car's Bluetooth since the app began */
 void calls_look(void);                                 /* a session would like to know that: it is looked at more often */
 int calls_line(void);                                  /* 1: the program's end in the car's library is its own */

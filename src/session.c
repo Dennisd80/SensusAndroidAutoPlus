@@ -13,7 +13,7 @@ static ui_state ui;
 static int placed, place_lat, place_lon;               /* the last position the car told */
 static int restricted, at_night, on_screen, crop_x, crop_y, used_w, used_h, by_air;
 static int part = 10000, part_h, look;                 /* session_part; the lines shown; look: tell the log whether the phone took the new layout */
-static u32 stats_at, started_at, part_at;
+static u32 stats_at, started_at, part_at, link_asked;
 static int map_ours, map_over;                         /* an IHU 3.0 with the live map: this session's map goes to cluster.c; over: not in this session any more */
 static u32 map_quiet;                                  /* since when the phone has stopped it, 0: it has not */
 static aa_counts before;
@@ -416,7 +416,7 @@ void session_open(int wireless)
   __atomic_store_n(&map_wide, wide, __ATOMIC_RELEASE);
   pinch.on = c.map_touch; pinch.step = 0;
   pinch.x = (c.map_pic_w ? c.map_pic_w : c.map_w) / 2; pinch.y = (c.map_edge_top + (c.map_pic_h ? c.map_pic_h : AA_MAP_H) - c.map_edge_y) / 2;
-  started_at = stats_at = GetTickCount();
+  started_at = stats_at = GetTickCount(); link_asked = 0;
   memset(&before, 0, sizeof before);
   fingers_reset(uw);
   memset(finger, 0, sizeof finger);                    /* one that was down when the last session broke off never came up */
@@ -458,6 +458,19 @@ void session_driving(int r) { lock_in(&lk); restricted = r; if (core) aa_driving
 void session_night(int n) { lock_in(&lk); at_night = n; if (core) aa_night(core, n); lock_out(&lk); }
 void session_location(int lat, int lon) { lock_in(&lk); placed = 1; place_lat = lat; place_lon = lon; if (core) aa_location(core, lat, lon); lock_out(&lk); }
 void session_key(int code) { if (!core) return; sound_user(); lock_in(&lk); aa_key(core, code, 1); aa_key(core, code, 0); lock_out(&lk); }
+/* The phone's calls go over the car's Bluetooth. Twenty seconds are given: a phone that is told the car's address connects by itself. Its address stays in this function. */
+int session_calls_missing(void)
+{
+  char a[18];
+  u32 now = GetTickCount(), age = now - started_at;
+  if (!core || by_air || str_eq(g_set.bluetooth, "off")) return 0;
+  if (age > 8000 && (!link_asked || now - link_asked > 30000)) { link_asked = now | 1; calls_again(); }
+  if (age < 20000) return 0;
+  lock_in(&lk); aa_phone_bluetooth(core, a); lock_out(&lk);
+  int r = calls_linked(a) == 0;
+  memset(a, 0, sizeof a);
+  return r;
+}
 int session_talking(void) { if (!core) return 0; lock_in(&lk); int r = aa_talking(core); lock_out(&lk); return r; }
 int session_voice(void) { if (!core) return 0; sound_user(); lock_in(&lk); int r = aa_voice(core); lock_out(&lk); return r; }
 void session_screen(int ours)

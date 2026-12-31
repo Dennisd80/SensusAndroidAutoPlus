@@ -13,7 +13,7 @@ static const struct { const char *name; int *at, from, to; } all[] = {
   { "from_car_start", &g_set.from_car_start, 0, 2 }, { "decoder_30", &g_set.decoder_30, 0, 1 }, { "map_card", &g_set.map_card, 0, 1 }, { "wifi_aac", &g_set.wifi_aac, 0, 1 }, { "card_transparency", &g_set.card_transparency, 0, 100 },
   { "live_map_dpi", &g_set.live_dpi, 80, 240 }, { "map_theme", &g_set.map_theme, 0, 2 }, { "touch_micros", &g_set.touch_micros, 0, 1 }, { "defaults", &g_set.defaults, 0, 9 }, { "phone_bars", &g_set.ui_theme, 0, 3 }      /* not "ui_theme" or "bars_theme": 3.4.5 to 3.4.8 saved values under those names that meant something else */,
   { "live_map_area", &g_set.live_area, 0, 3 }, { "live_map_edge_sides", &g_set.live_edge_x, -1, 300 }, { "live_map_edge_top", &g_set.live_edge_top, -1, 400 }, { "live_map_edge_bottom", &g_set.live_edge_y, -1, 400 },
-  { "live_map_width", &g_set.live_w, 0, 3840 }, { "live_map_height", &g_set.live_h, 0, 3840 }, { "live_map_fill", &g_set.live_fill, 0, 1 }, { "guidance_source", &g_set.guidance_source, 0, 1 }, { "mic_claim", &g_set.mic_claim, 0, 1 }, { "voice_volume", &g_set.voice_volume, 50, 300 }, { "turn_pictures", &g_set.turn_pictures, 0, 1 }, { "keep_radio", &g_set.keep_radio, 0, 2 }, { "last_source", &g_set.last_source, 0, 255 } };
+  { "live_map_width", &g_set.live_w, 0, 3840 }, { "live_map_height", &g_set.live_h, 0, 3840 }, { "live_map_fill", &g_set.live_fill, 0, 1 }, { "guidance_source", &g_set.guidance_source, 0, 1 }, { "mic_claim", &g_set.mic_claim, 0, 1 }, { "voice_volume", &g_set.voice_volume, 50, 300 }, { "turn_pictures", &g_set.turn_pictures, 0, 1 }, { "keep_radio", &g_set.keep_radio, 0, 2 }, { "calls_quiet", &g_set.calls_quiet, 0, 1 }, { "plain_full", &g_set.plain_full, 0, 1 }, { "last_source", &g_set.last_source, 0, 255 } };
 #define COUNT (int)(sizeof all / sizeof *all)
 
 static lock lk;
@@ -117,7 +117,7 @@ void settings_load(void)
 
 void settings_save(void)
 {
-  char t[1600];                                        /* not static: more than one thread saves */
+  char t[2000];                                        /* not static: more than one thread saves */
   wchar_t w[320];
   int o = 0;
   DWORD put;
