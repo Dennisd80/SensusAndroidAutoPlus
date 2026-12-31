@@ -23,16 +23,52 @@ static const char *volatile plain_why;                 /* session_plain_sound */
 static struct { int on, in, step, x, y; } pinch;       /* session_map_pinch: whether the phone knows of fingers there, which way, how far it is (0: none under way), and around which point */
 static u32 far_at;                                     /* when the phone last said how far it is */
 
+/* A map that stays black. Asked to lay itself out anew, Google Maps on some phones now and then loses its map: speed and speed limit are there, on
+ * black, and it stays so (#43, S60 of 2019). What helps is to take the screen from the phone and give it back, as a look at the settings does. So the
+ * picture is looked at two seconds after a change: was it no black one before and is it now, that is done here, twice at most.
+ * It may also lose only a part of it: the map is cut off half way down, black below, and the bar at the bottom is there (XC90 of 2021). So a black strip
+ * across the picture that was not there before counts as well. */
+enum { DARK_WAIT = 2000, DARK_AWAY = 600, DARK_BEFORE = 40, DARK_NOW = 70, BAND_BEFORE = 10, BAND_NOW = 25, DARK_TRIES = 2 };
+static u32 dark_at;                                    /* when the view changed or the screen was taken; 0: nothing to look at */
+static int dark_was, band_was, dark_away, dark_tries, dark_given_up;
+static void dark_look(void)                            /* the view is about to change */
+{
+  int band, d = dark_at ? -1 : video_dark(part_h, &band);      /* the last change is not through: what was before that one counts */
+  if (d >= 0) { dark_was = d; band_was = band; }
+}
+static void dark_wait(void) { if (!dark_given_up && !dark_away) { dark_at = GetTickCount() | 1; dark_tries = 0; } }
+static void dark_tick(u32 now)
+{
+  if (!dark_at) return;
+  if (!on_screen || aa_stage_of(core) != AA_RUNNING) { dark_at = 0; dark_away = 0; return; }
+  if (dark_away) {
+    if (now - dark_at < DARK_AWAY) return;
+    dark_away = 0; dark_at = now | 1;
+    aa_video_focus(core, 1);
+    return;
+  }
+  if (now - dark_at < DARK_WAIT) return;
+  dark_at = 0;
+  int band, d = video_dark(part_h, &band), cut = band >= BAND_NOW && band_was <= BAND_BEFORE;
+  if ((d < DARK_NOW && !cut) || dark_was > DARK_BEFORE) { if (dark_tries) LOG("[session] the picture is there again (%d%% black)", d); return; }
+  if (dark_tries == DARK_TRIES) { dark_given_up = 1; LOGE("[session] still black: left alone until the next connection"); return; }
+  dark_tries++; dark_away = 1; dark_at = now | 1;
+  LOG("[session] %d%% of the picture is black after the change of the view, %d%% before (a strip of %d%%, before %d%%): the phone draws it anew", d, dark_was, band, band_was);
+  aa_video_focus(core, 0);
+}
+
 /* ---- what the screen shows ---- */
 static void put(char *to, int cap, const char *t) { fmt(to, cap, "%s", t ? t : ""); }
 
 void ui_link(int connected, const char *head, const char *detail)
 {
   lock_in(&ui_lk);
-  int news = !str_eq(ui.head, head);
+  static char last[80];                                /* in English, as the log is */
+  int news = !str_eq(last, head);
+  put(last, sizeof last, head);
   ui.connected = connected;
-  put(ui.head, sizeof ui.head, head);
-  put(ui.detail, sizeof ui.detail, detail);
+  put(ui.head, sizeof ui.head, tr(head));
+  put(ui.detail, sizeof ui.detail, tr(detail ? detail : ""));
   lock_out(&ui_lk);
   if (news) LOG("[ui] %s%s%s", head, detail[0] ? ": " : "", detail);
 }
@@ -47,9 +83,10 @@ void session_ui(ui_state *u)
 
 void ui_far(char *to, int cap, const ui_state *u)
 {
-  char e[16] = "";
-  if (u->exit > 0) fmt(e, sizeof e, u->distance[0] ? ", exit %d" : "Exit %d", u->exit);
-  fmt(to, cap, "%s%s", u->distance, e);
+  char e[60] = "";
+  if (u->exit > 0) fmt(e, sizeof e, tr("exit %d"), u->exit);
+  if (!u->distance[0] && e[0] >= 'a' && e[0] <= 'z') e[0] = (char)(e[0] - 32);      /* it begins the line: "Exit 2" */
+  fmt(to, cap, "%s%s%s", u->distance, u->distance[0] && e[0] ? ", " : "", e);
 }
 
 void ui_video_bad(int bad) { lock_in(&ui_lk); ui.video_bad = bad; lock_out(&ui_lk); }
@@ -62,16 +99,19 @@ static int has(const char *t, const char *what)
 
 static volatile int silent;                            /* over Wi-Fi: it took the connection and never answered */
 int session_silent(void) { return silent; }
+static volatile int refused;
+int session_refused(void) { return refused; }
 
 static void show_stage(int stage, const char *why)
 {
   static const char *const heads[] = { "", "Greeting the phone", "Securing the connection", "Waiting for the phone's consent", "Telling the phone about this screen", "Opening the channels", "Android Auto" };
-  char d[260];
+  char d[400];
   if (stage >= AA_VERSION && stage <= AA_RUNNING) { ui_link(1, heads[stage], stage == AA_VERSION ? "Look at the phone: it may ask for permission." : ""); goto out; }
   if (stage == AA_ENDED) { ui_link(1, "Disconnected", why); goto out; }
   if (stage != AA_FAILED) goto out;
+  refused = has(why, "refuses us, status");
   if (has(why, "alert 4") || has(why, "authenti") || has(why, "certificate"))
-    fmt(d, sizeof d, "The phone did not accept the %s. The log has its answer.", session_built_in() ? "app's own certificate" : "certificate from your USB stick");
+    fmt(d, sizeof d, "%s", session_built_in() ? "The phone did not accept the app's own certificate. The log has its answer." : "The phone did not accept the certificate from your USB stick. The log has its answer.");
   else if (by_air && has(why, "no answer to our greeting")) {   /* its server is still busy with a visitor that has gone */
     silent = 1;
     fmt(d, sizeof d, "The phone does not answer. In its Android Auto settings, menu: Stop head unit server, then Start head unit server. Then press Try again.");
@@ -127,7 +167,7 @@ static void on_event(void *c, int e, int a, int b, const char *t)
     if (a == AA_FAILED && turn_ours && !turn_proven) { turn_refused = 1; LOGE("[session] it failed with version 4.3: from now on 1.6 is asked for, and the phone draws the next turn itself"); }
     if ((a == AA_ENDED || a == AA_FAILED) && aac_asked && !aac_proven && got_to >= AA_DISCOVERY && got_to < AA_RUNNING && !aac_refused) { aac_refused = 1; LOGE("[session] it ended while the channels were being set up, with the music offered as AAC: as plain samples from now on, until the app is started again"); }
     got_to = a;
-    if (a == AA_RUNNING) runs_at = GetTickCount();
+    if (a == AA_RUNNING) { runs_at = GetTickCount(); sound_runs(); }
     show_stage(a, t);
     break;
   case AA_EV_PHONE: lock_in(&ui_lk); put(ui.phone, sizeof ui.phone, t); lock_out(&ui_lk); break;
@@ -162,6 +202,7 @@ static void on_event(void *c, int e, int a, int b, const char *t)
     if (a == 3) ui.lasts = b; else if (a == 2) put(ui.album, sizeof ui.album, t); else if (a) put(ui.artist, sizeof ui.artist, t); else put(ui.title, sizeof ui.title, t); lock_out(&ui_lk); break;
   case AA_EV_LANES: lock_in(&ui_lk); put(ui.lanes, sizeof ui.lanes, t); lock_out(&ui_lk); break;
   case AA_EV_PLAYING:
+    sound_playing(a);
     lock_in(&ui_lk); ui.playing = a;
     if (last_song && b >= last_song && b <= last_song + 2 && GetTickCount() - last_song_at < 1500) last_song = 0;      /* once more the last one's, after the next one's title: the phone does so, and 0:00 0:06 0:01 was seen */
     else ui.at = b, last_song = 0;
@@ -260,6 +301,8 @@ static void shape(int *pw, int *ph, int *uw, int *uh)
     used_w = w;
     used_h = (w * g_set.full_h / g_set.full_w + 2) & ~3;
     if (used_h > h) used_h = h;
+  } else if (g_set.exact && h == 1080 && !plane && g_set.full_w <= w && g_set.full_h <= h) {      /* nothing is scaled: a point of the phone is a point here. Even, as the colours have half the points */
+    used_w = g_set.full_w & ~1; used_h = g_set.full_h & ~1;
   } else {
     used_h = h;
     used_w = plane ? h * 8 / 9 : (h * g_set.full_w / g_set.full_h + 2) & ~3;
@@ -286,7 +329,7 @@ void session_open(int wireless)
   static aa_config c;
   int w, h, uw, uh, cx, cy, wide, ours_map, t_ours = 0, song = 0;
   touch_stack(40);
-  silent = 0;
+  silent = refused = 0;
   shape(&w, &h, &uw, &uh);
   memset(&c, 0, sizeof c);
   c.width = w; c.height = h; c.fps = video_plane() ? 30 : g_set.fps;
@@ -303,7 +346,7 @@ void session_open(int wireless)
   c.map_dpi = g_set.map && g_set.display && !car_small_display() ? g_set.map_dpi : 0;
   wide = g_set.map == MAP_LIVE;
   c.map_w = wide ? AA_MAP_LIVE_W : AA_MAP_H;
-  c.map_theme = g_set.map_theme ? g_set.map_theme : (at_night ? 2 : 1);     /* 0: follow the app's Theme (day or night as the car, unless set by hand), like the big picture; 1/2 force it */
+  c.map_theme = g_set.map_theme;     /* 0: the phone switches this map between day and night, like the main screen. 1: always light, 2: always dark. A theme sent here can't change until the phone reconnects */
   wide = wide && c.map_dpi;
   ours_map = wide && old_unit();                       /* a 3.2 has the same map, and shows it with map.c and plane.c */
   c.map_ahead = ours_map ? 2 : wide ? 3 : 1;           /* the faster units take one more, and pass over what is late */
@@ -360,7 +403,12 @@ void session_open(int wireless)
   c.location = g_set.car_position && !old_unit();      /* only if it is wanted, and only seen on a 3.2 */
   plain_why = 0; got_to = 0; far_at = GetTickCount() - 1000;
   sound_way(wireless);
-  put(c.bluetooth, sizeof c.bluetooth, g_set.bluetooth);
+  c.bluetooth[0] = 0; c.bluetooth_waits = 0;
+  if (!str_eq(g_set.bluetooth, "off")) {               /* bluetooth_address = off: calls as up to 3.8.17, the phone is told nothing */
+    put(c.bluetooth, sizeof c.bluetooth, g_set.bluetooth);
+    net_calls(&c);
+    if (!wireless) net_hotspot(&c);
+  }
   put(c.name, sizeof c.name, "Android Auto+");
   put(c.version, sizeof c.version, APP_VERSION);
   random_bytes(c.seed, 32);
@@ -389,6 +437,7 @@ void session_open(int wireless)
   aa_video_focus(core, on_screen);
   if (g_set.small_layout) aa_layout(core, used_h - part_h);
   part_at = started_at; look = part_h < used_h ? 2 : 0;
+  dark_at = 0; dark_away = dark_tries = dark_given_up = 0; dark_was = band_was = 100;      /* nothing seen yet: not taken for a picture that was lost */
   lock_out(&lk);
 }
 
@@ -415,15 +464,20 @@ void session_map_over(void) { lock_in(&lk); map_over = 1; aa_map(core, 0); lock_
 void session_audio_focus(int state, int by_itself) { if (state == AA_FOCUS_GAIN) dim_again(); if (!core) return; lock_in(&lk); aa_audio_focus(core, state, by_itself); lock_out(&lk); }
 void session_mic(const short *pcm, int samples) { if (!core) return; lock_in(&lk); aa_mic(core, pcm, samples); lock_out(&lk); }
 void session_driving(int r) { lock_in(&lk); restricted = r; if (core) aa_driving(core, r ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE); lock_out(&lk); }
-void session_night(int n) { lock_in(&lk); at_night = n; if (core) aa_night(core, n); lock_out(&lk); }      /* the live map keeps the theme that its phone was told at the connection, see map_theme there */
+void session_night(int n) { lock_in(&lk); at_night = n; if (core) aa_night(core, n); lock_out(&lk); }
 void session_location(int lat, int lon) { lock_in(&lk); placed = 1; place_lat = lat; place_lon = lon; if (core) aa_location(core, lat, lon); lock_out(&lk); }
-void session_key(int code) { if (!core) return; lock_in(&lk); aa_key(core, code, 1); aa_key(core, code, 0); lock_out(&lk); }
-int session_voice(void) { if (!core) return 0; lock_in(&lk); int r = aa_voice(core); lock_out(&lk); return r; }
+void session_key(int code) { if (!core) return; sound_user(); lock_in(&lk); aa_key(core, code, 1); aa_key(core, code, 0); lock_out(&lk); }
+int session_talking(void) { if (!core) return 0; lock_in(&lk); int r = aa_talking(core); lock_out(&lk); return r; }
+int session_voice(void) { if (!core) return 0; sound_user(); lock_in(&lk); int r = aa_voice(core); lock_out(&lk); return r; }
 void session_screen(int ours)
 {
   if (!core) return;
   lock_in(&lk);
-  if (ours != on_screen) { on_screen = ours; aa_video_focus(core, ours); }
+  if (ours != on_screen) {
+    if (!ours) dark_look();
+    on_screen = ours; aa_video_focus(core, ours);
+    if (ours) { dark_away = 0; dark_wait(); }
+  }
   lock_out(&lk);
 }
 
@@ -432,6 +486,7 @@ void session_part(int p)
   if (!core) return;
   lock_in(&lk);
   if (p != part) {
+    dark_look(); dark_wait();
     part = p; part_h = used_h * p / 10000 & ~1;
     if (g_set.small_layout) aa_layout(core, used_h - part_h);
     part_at = GetTickCount(); look = part_h < used_h ? 2 : 0;
@@ -493,6 +548,8 @@ void session_tick(void)
   u32 now = GetTickCount();
   lock_in(&lk);
   aa_tick(core);
+  if (net_met()) aa_calls(core);
+  dark_tick(now);
   if (look && now - part_at >= (look == 2 ? 1500 : 5000) && aa_stage_of(core) == AA_RUNNING) {      /* laid out anew, the phone leaves the hidden part black */
     int l = video_brightest(part_h + 12, used_h);
     if (l >= 0) { look--; LOG("[session] small view, %d of %d lines: the phone %s (brightest point below: %d)", part_h, used_h, l < 24 ? "has laid itself out for it" : "still draws below it", l); }
@@ -548,7 +605,7 @@ void session_touch(int kind, int id, int x, int y)
   finger_seen now[FINGERS];
   int n = 0, at = -1;
   if (session_stage() != AA_RUNNING) return;
-  if (kind == 0) video_touched();
+  if (kind == 0) { video_touched(); sound_user(); }
   if (video_plane()) graph30_finger();
   lock_in(&lk);
   for (int i = 0; i < FINGERS; i++) if (finger[i].used && finger[i].id == id) at = i;

@@ -4,6 +4,7 @@ in build/page/. The unit's Qt is 5.1, so everything the page uses is also looked
 import os
 import re
 import sys
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
 from PySide6.QtCore import QEventLoop, QPoint, QPointF, Qt, QTimer, QUrl  # noqa: E402
@@ -129,7 +130,12 @@ _t = root.findChild(QObject, "voiceVolumeTrack"); _at = lambda pc: _t.mapToScene
 check("the voice volume: 175% as it comes", _said() == "175%", _said()); commands.clear(); QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, _at(20)); QTest.mouseMove(view, _at(60)); a = _said(); QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, _at(60))
 check("the voice volume: a slide to 200%, in steps of five", a == "200%" and commands == [(23, 200)], (a, commands)); root.setProperty("voiceVolume", 200); check("and it stays", _said() == "200%")
 commands.clear(); QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, _at(50)); QTest.mouseMove(view, _at(100) + QPoint(60, 0)); QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, _at(100) + QPoint(60, 0)); check("no further than 300%", commands == [(23, 300)], commands); root.setProperty("voiceVolume", 100)
-check("the names on the advanced screen are whole", all(_whole(n) for n in ("Voice channel",)) and not _whole_would("Voice on its own volume"))
+_k = lambda: root.findChild(QObject, "keepRadio"); _kp = lambda pc: _k().mapToScene(QPointF(_k().property("width") - 16 - 480 * (100 - pc) / 100, _k().property("height") / 2)).toPoint()
+check("keep the radio on: off, as it comes", root.property("keepRadio") == 0 and _k().property("texts") is not None); commands.clear(); QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, _kp(75)); root.setProperty("keepRadio", 1); QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, _kp(25)); check("on, and off again: command 35", commands == [(35, 1), (35, 0)], commands); root.setProperty("keepRadio", 0)
+_m = root.findChild(QObject, "micClaim"); commands.clear(); QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, _m.mapToScene(QPointF(_m.property("width") - 16 - 480 * 0.25, _m.property("height") / 2)).toPoint()); check("the car's own microphone channel: its own command", commands == [(37, 1)], commands)
+put(voiceSource=1, voiceLater=1); check("the car's own source for directions, chosen while the app runs: the page says when it begins, and it fits the button", find("At next start") is not None and _item("At next start").property("contentWidth") + 16 <= _item("At next start").parentItem().width(), (_item("At next start") and (_item("At next start").property("contentWidth"), _item("At next start").parentItem().width()))); put(voiceSource=0); later = find("At next start"); put(voiceLater=0); check("and nothing of it otherwise", later is None)
+root.setProperty("oldUnit30", 1); check("an IHU 3.0 does not have it", find("Mic channel") is None and find("Car audio") is None and find("Voice channel") is None); root.setProperty("oldUnit30", 0)
+check("the names on the advanced screen are whole", all(_whole(n) for n in ("Voice channel", "Car audio", "Mic channel")) and not _whole_would("Voice on its own volume"))
 low = lambda: rows_of("advancedRows"); check("the advanced screen fits, and the roundabouts are there; no live map without the map", low() <= 56 + 856 and find("Roundabouts") is not None and find("Live map") is None and find("Turn by turn") is None, low()); shot("2-advanced")
 tap(*find("Back")); check("back closes the advanced screen", root.property("advanced") is False)
 
@@ -229,7 +235,7 @@ state(3, 0, 0, -1); r = press("song"); check("no room for a song at all: nothing
 state(3, 0, 0, 0); put(mapHeld=1); r = press("song"); check("a map that is left alone: the same", r == ([(26, 1)], 0), r); put(mapHeld=0)
 state(3, 0, 0, 0); put(connected=0); r = press("song"); check("no phone: nothing is asked", r == ([(26, 1)], 0), r)
 state(3, 0, 0, 0); put(oldUnit=0); r = press("song"); check("a 3.2: as before", r == ([(26, 1)], 0), r); put(oldUnit=1)
-state(3, 1, 1); commands.clear(); view.grabWindow(); shot("2-driver-song-background"); there = find("Cover") is not None; tap(*find("Cover")); check("the song alone: what it stands on is a choice, at once", there and commands == [(37, 1)] and ask() == 0, commands)
+state(3, 1, 1); commands.clear(); view.grabWindow(); shot("2-driver-song-background"); there = find("Cover") is not None; tap(*find("Cover")); check("the song alone: what it stands on is a choice, at once", there and commands == [(39, 1)] and ask() == 0, commands)
 state(3, 1, 0); view.grabWindow(); check("not with the map", find("Cover") is None)
 state(3, 1, 0); press("song"); state(3, 0, 0); check("music off, the phone still keeps its place: nothing is asked", ask() == 0, ask()); root.setProperty("asking", 0)
 state(3, 0, 0); put(oldUnit=0, smallDisplay=1); check("no 12.3-inch display: no song on it either", find("Music") is None); put(smallDisplay=0, connected=0); root.setProperty("asking", 0)
@@ -270,6 +276,12 @@ commands.clear(); at = find("Try again"); tap(*at) if at else 0; check("the butt
 put(connected=1); put(stage=1); put(stage=3, head="Waiting for the phone's consent"); shot("4-connecting")
 put(stage=8, head="It did not work", detail="The phone did not accept the certificate from your USB stick. The log has its answer."); shot("5-failed")
 put(detail="The phone does not answer. In its Android Auto settings, menu: Stop head unit server, then Start head unit server. Then press Try again."); shot("5-silent")
+# The distance and the exit share a line. Beside the sign on the tile there are only 428 pixels for both.
+for layout, name in ((SMALL, "tile"), (FULL, "full screen")):
+    for distance in ("60 m, 第 2 個出口", "10.2 km, 第 10 個出口"):
+        put(stage=6, guiding=1, sign=13, distance=distance, **layout); view.grabWindow()
+        label = _item(distance)
+        check("the whole exit on the %s: %s" % (name, distance), label is not None and not label.property("truncated") and label.property("contentWidth") <= label.width())
 put(stage=6, head="Android Auto", detail="", phone="A phone", guiding=1, sign=2, distance="350 m", turn="Turn left onto a street with quite a long name in the old town", songTitle="A song with a long name that does not fit", songArtist="Somebody", playing=1); shot("6-left")
 commands.clear(); at = find("Back to Android Auto"); tap(*at) if at else 0; check("back to Android Auto", commands == [(2, 0)], commands)
 commands.clear(); tap(10 + 748 - 24 - 16 - 126, 56 + 856 - 116 - 62); tap(10 + 748 - 24 - 16 - 42, 56 + 856 - 116 - 62); check("pause and next", commands == [(10, 85), (10, 87)], commands)
@@ -310,6 +322,8 @@ def press(name): g = root.findChild(QObject, name); c = g.mapToScene(QPointF(g.w
 fingers.clear(); commands.clear(); tap(8 + 374, 499 + 100); check("a finger there is the phone's, to scale", [f[0] for f in fingers if f[0] < 2] == [0, 1] and fingers[0][2:] == (5000, 2519) and not full and not commands, (fingers, full))
 fingers.clear(); at = press("smallFull"); check("the button for full screen", full == [1] and not commands and not fingers and at == (706, 549), (at, full, commands)); full.clear()
 at = press("smallGear"); check("the button for the settings", commands == [(13, 1)] and full == [1] and root.property("leaf") == 1 and not fingers and at == (618, 549), (at, commands, full))
+root.setProperty("leaf", 0); commands.clear(); check("no button for the car's sound without the setting", not root.findChild(QObject, "smallCar").isVisible())
+put(carAudio=1); shot("9-small-car"); at = press("smallCar"); check("the phone plays: the button brings the car's sound", commands == [(36, 2)] and at == (530, 549) and not fingers, (at, commands)); commands.clear(); put(carAudio=2); press("smallCar"); check("the car plays: it brings the phone's", commands == [(36, 1)], commands)
 root.setProperty("leaf", 0); full.clear(); commands.clear(); put(projecting=0); shot("9-home-both")
 tap(384, 560); check("a tap without the picture asks for full screen, and for the phone's picture", full == [1] and commands == [(2, 0)], (full, commands))
 g = root.findChild(QObject, "gear"); c = g.mapToScene(QPointF(g.width() / 2, g.height() / 2)); commands.clear(); tap(int(c.x()), int(c.y()))
@@ -317,12 +331,42 @@ check("the gear there opens the settings", commands == [(13, 1)] and full == [1,
 put(pages=1, projecting=1, layoutState=4, **{k: v for k, v in FULL.items() if k != "layoutState"}); shot("2-settings-connected"); rows = root.findChild(QObject, "settings"); low = rows.mapToScene(QPointF(0, rows.height())).y()
 check("over the phone's picture, above the bar", root.property("showing") is False and rows.isVisible() and low <= 56 + 856 - 100, low)
 commands.clear(); fingers.clear(); tap(*find("Open Android Auto")); check("and back", commands == [(13, 0)] and not fingers, commands)
-leaf(0); shot("6-pages-home"); commands.clear(); tap(*find("Back to Android Auto")); check("from home too", commands == [(13, 0)], commands)
+leaf(0); shot("6-pages-car"); commands.clear(); tap(*find("Phone")); check("from home: the phone's sound", commands == [(36, 1)], commands); put(carAudio=1); commands.clear(); tap(*find("Phone")); tap(*find("Car audio")); check("and the car's; what plays already is not asked for", commands == [(36, 2)], commands); put(carAudio=0); check("not there without the setting", find("Car audio") is None)
+shot("6-pages-home"); commands.clear(); tap(*find("Back to Android Auto")); check("from home too", commands == [(13, 0)], commands)
 put(pages=0); check("then it is the phone's", root.property("showing") is True and root.property("leaf") == 0)
 full[:] = [1]; put(projecting=0, **SMALL)
 commands.clear(); tap(8 + 748 - 28 - 210, 499 + 397 - 16 - 55); check("its previous button does not", commands == [(10, 88)] and full == [1], (commands, full))
 put(songTitle=""); shot("9-home-turn"); put(guiding=0, songTitle="A song"); shot("9-home-song"); put(songTitle=""); shot("9-home-live")
 put(stage=0, projecting=0, connected=0, phone="", head="Connect your phone", detail="Plug it in (if it is, take it out and put it in again), or put the car on the phone's Wi-Fi hotspot."); shot("9-home-waiting")
+def says(part, item=None):
+    """the text on the page with this in it"""
+    for c in (item or root).childItems():
+        if not c.isVisible(): continue
+        if part in str(c.property("text") or ""): return c
+        r = says(part, c)
+        if r: return r
+
+
+def fits(c): p = c.mapToScene(QPointF(0, c.property("contentHeight"))).y(); return p <= c.parentItem().mapToScene(QPointF(0, c.parentItem().height())).y()
+put(**FULL); shot("9-home-by-hand"); c = says("join the car to the phone's hotspot"); check("without a cable: what to do by hand", c and fits(c) and not says("pair the phone"))
+put(byItself=1, detail="It connects by itself once the car has it in Bluetooth and gets its internet from it. Or plug it in and unlock it."); shot("9-home-by-itself"); c = says("pair the phone with the car's Bluetooth")
+commands.clear(); _f = find("Force Wi-Fi"); _f and tap(*_f); check("the button that has it tried now", _f and commands == [(34, 0)], (_f, commands)); put(connected=1); check("not while one is connected", not find("Force Wi-Fi")); put(connected=0); put(byItself=0); check("nor in a package without the service", not find("Force Wi-Fi"))
+put(air=2, hotspot=""); c = says("It is being started"); check("the service does not run yet: said, and the button is there", c and fits(c) and find("Force Wi-Fi")); shot("9-home-air-starts"); put(leaf=1, side=0); view.grabWindow(); check("and so is the address", find("Hotspot address")); put(leaf=0)
+put(air=3); c = says("install it again"); check("it does not start: what helps is said in full", c and fits(c) and find("Force Wi-Fi")); shot("9-home-air-fails"); put(air=0, byItself=1)
+put(detail="Trying without a cable: the car's hotspot goes on, and the phone is asked over Bluetooth. This takes up to a minute and a half."); c2 = says("This takes up to a minute and a half"); check("what is being tried is said in full", c2 and not c2.property("truncated") and c2.property("lineCount") <= 3); shot("9-home-forced"); c = says("pair the phone with the car's Bluetooth")
+check("with the service only the pairing is asked for", c and fits(c) and not says("Start head unit server"))
+put(detail="Without a cable this phone does not find the car's hotspot: it wants the hotspot's address, which the car does not tell. With a cable it works."); c = says("which the car does not tell"); check("what the phone lacks is said in full", c and c.property("lineCount") <= 3 and not c.property("truncated"), c and c.property("lineCount")); shot("9-home-not-found")
+put(detail="Without a cable the car needs the phone's internet: turn on Bluetooth tethering on the phone, and choose Bluetooth for the car's internet."); c = says("choose Bluetooth for the car's internet"); check("what the car lacks is said in full", c and not c.property("truncated") and c.property("lineCount") <= 3, c and c.property("lineCount")); shot("9-home-no-source")
+put(byItself=1, hotspot="", leaf=1, side=0); view.grabWindow(); check("the settings fit with the hotspot's address too", rows_of("settings") <= 56 + 856 - 100 and find("Full screen") and find("Hotspot address"), rows_of("settings")); shot("9-settings-address")
+_a = root.findChild(QObject, "addressKeys"); _p = root.findChild(QObject, "hotspotAddress").mapToScene(QPointF(150, 40)); commands.clear(); tap(int(_p.x()), int(_p.y())); check("a tap opens its keys", _a.isVisible() and _a.property("typed") == "")
+for _c in "00100Z21A2B4": _c != "Z" and tap(*find(_c, _a))
+_shown = root.findChild(QObject, "addressTyped"); check("the digits come in pairs", _shown.property("text") == "00:10:02:1A:2B:4\u2013", _shown.property("text")); tap(*find("Save", _a)); check("eleven are not enough", _a.isVisible() and not commands)
+tap(*find("Delete", _a)); tap(*find("4", _a)); tap(*find("0", _a)); tap(*find("F", _a)); shot("9-address-keys"); tap(*find("Save", _a)); check("saved in two halves", not _a.isVisible() and commands == [(38, 0x001002), (33, 0x1A2B40)], commands)
+put(hotspot="00:10:02:1A:2B:40"); shot("9-settings-address-there"); tap(int(_p.x()), int(_p.y())); check("what is there is shown again", _a.property("typed") == "0010021A2B40"); commands.clear(); tap(*find("Remove address", _a)); check("and can be taken away", commands == [(38, 0), (33, 0)] and not _a.isVisible(), commands)
+put(hotspot=""); tap(int(_p.x()), int(_p.y()))
+for _c in "01AAAAAAAAAA": tap(*find(_c, _a))
+commands.clear(); tap(*find("Save", _a)); check("an address of many cannot be saved", _a.isVisible() and not commands); tap(*find("Cancel", _a)); put(leaf=0)
+put(byItself=0, **SMALL)
 put(identity=3); shot("9-home-no-certificate")
 rescue = QQuickView(); rescue.setResizeMode(QQuickView.SizeRootObjectToView); rescue.resize(768, 1024)
 rescue.setSource(QUrl.fromLocalFile(os.path.join(HERE, "qml", "Rescue.qml")))
