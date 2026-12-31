@@ -206,7 +206,7 @@ Item {
     // ---- the small view with the phone's picture in it: two or three buttons on it, at the top right ----
     Item {
         visible: plane.showing && plane.small
-        Knob { objectName: "smallCar"; visible: plane.carAudio > 0; strong: true; width: plane.knobSize; height: width; sign: plane.carAudio === 1 ? "radio" : "smartphone"; x: 2 * plane.gearX - plane.fullX; y: plane.knobY; onHit: plane.command(36, plane.carAudio === 1 ? 2 : 1) }      // it shows whose sound a tap brings
+        Knob { objectName: "smallCar"; visible: plane.carAudio > 0; strong: true; width: plane.knobSize; height: width; sign: plane.carAudio === 1 ? "smartphone" : "radio"; x: 2 * plane.gearX - plane.fullX; y: plane.knobY; onHit: plane.command(36, plane.carAudio === 1 ? 2 : 1) }      // it shows whose sound plays now (up to 3.8.25: whose a tap brings, which read the wrong way round); a tap brings
         Knob { objectName: "smallGear"; strong: true; width: plane.knobSize; height: width; sign: "settings"; x: plane.gearX; y: plane.knobY; onHit: plane.openSettings() }
         Knob { objectName: "smallFull"; strong: true; width: plane.knobSize; height: width; sign: "full"; x: plane.fullX; y: plane.knobY; onHit: plane.openFull() }
     }

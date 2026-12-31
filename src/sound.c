@@ -312,7 +312,9 @@ int sound_claimed(void) { return __atomic_load_n(&by_right, __ATOMIC_ACQUIRE) ||
 
 static int left_to_car(void)
 {
-  if (g_set.keep_radio != 1 || old_unit() || asked_here()) return 0;      /* 2, as the car's own Android Auto: a phone that asks for the sound gets it, and the car changes its source */
+  if (!g_set.keep_radio || old_unit() || asked_here()) return 0;
+  if (g_set.keep_radio == 2 && !lost_at) return 0;     /* as the car's own Android Auto: a phone that asks for the sound gets it, and the car changes its source. But once another source was
+                                                          chosen, only somebody's wish brings it back: in a car the phone asked again 2.5 s after the radio was chosen, and the radio was gone */
   if (!pressed_on_phone()) return 1;
   LOG("[sound] the phone stood still and wants to play: play was pressed on it");
   return 0;
@@ -325,6 +327,33 @@ static void take(int ms)
 {
   if (sound_ours || !radio_take()) return;
   for (int i = 0; i < ms / 25 && !sound_ours; i++) { Sleep(25); if (i % 10 == 9 && resources) ask(resources); }
+}
+
+/* Car audio: Car's own. A phone speaks without asking for the sound first (seen in a car: eighteen prompts in a drive, no wish), and while another source plays there is
+ * nowhere to play that. The car is asked for its sound as for a wish to speak, and what played before gets it back when all is said. */
+static void wishes(void);
+static int speaking(void);
+static void unasked_speech(void)
+{
+  static u32 said;
+  u32 now = GetTickCount();
+  int on = rings[AA_GUIDANCE].on || rings[AA_SPEECH].on || __atomic_load_n(&mic_on, __ATOMIC_ACQUIRE);
+  if (g_set.keep_radio != 2 || old_unit()) return;
+  if (on && !sound_ours && resources && !guide_ready() && (!said || now - said > 3000)) {
+    int theirs = radio_state() == 2;
+    said = now | 1;
+    if (theirs && !by_right) borrowed = 1;             /* before it comes: or the phone's wish for music from before would be granted with it */
+    ask(resources);
+    for (int i = 0; i < 2 && !sound_ours; i++) Sleep(25);
+    take(3000);
+    LOG("[sound] the phone speaks without having asked, and another source has the car's sound: the car is asked for it, it is %s", sound_ours ? "ours" : "another's");
+    if (sound_ours) speech_open = 1; else borrowed = 0;
+  }
+  if (on || speaking()) said = now | 1;
+  if (borrowed && !speech_held && !on && !speaking() && said && now - said > 2500) {
+    borrowed = 0;
+    if (!by_right && sound_ours) { LOG("[sound] that was said: the car's sound goes back to what played before"); radio_pick(1); }
+  }
 }
 
 static void wishes(void)
@@ -341,7 +370,7 @@ static void wishes(void)
       LOG("[sound] this app's sound was chosen in the car again, and music played when it was taken: the phone is told to play");
       session_key(AA_KEY_PLAY);
     }
-    if (music_wanted && sound_ours) {
+    if (music_wanted && sound_ours && !borrowed) {      /* borrowed for speech: the phone's music stays where it was */
       if (!sound_claimed() && radio_unasked()) LOG("[sound] the car gives its sound because the app was opened: the phone is not told");
       else { LOG("[sound] the car's sound is ours again"); by_right = 1; answer(AA_FOCUS_GAIN, 1); }
     }
@@ -354,7 +383,7 @@ static void wishes(void)
     if (no) LOG("[sound] nobody has asked for music here: the car keeps its sound");
     else if (!sound_ours && resources) {
       int r = ask(resources) & 0xFF;
-      for (int i = 0; i < 20 && !sound_ours; i++) Sleep(25);
+      for (int i = 0; i < (radio_state() == 2 ? 2 : 20) && !sound_ours; i++) Sleep(25);      /* another source is known to play: half a second less until the car is asked to change */
       take(g_set.keep_radio == 2 ? 15000 : 3000);      /* 15 s is what the car's own Android Auto gives the car */
       if (sound_ours) borrowed = 0;                    /* music now: it stays */
       LOG("[sound] asked the car for its sound: %d, it is %s", r, sound_ours ? "ours" : "another's");
@@ -374,9 +403,11 @@ static void wishes(void)
       ask(resources);
       for (int i = 0; i < 20 && !sound_ours; i++) Sleep(25);
       int theirs = radio_state() == 2;
+      if (theirs && !by_right) borrowed = 1;
       take(3000);
       LOG("[sound] speech, and the car's own source for it is not there: the car is asked for its sound, it is %s", sound_ours ? "ours" : "another's");
-      if (sound_ours) { if (theirs && !by_right) borrowed = 1; speech_open = speech_held = 1; answer(w == 2 ? AA_FOCUS_GAIN_TRANSIENT : AA_FOCUS_GUIDANCE, 0); return; }
+      if (!sound_ours) borrowed = 0;
+      if (sound_ours) { speech_open = speech_held = 1; answer(w == 2 ? AA_FOCUS_GAIN_TRANSIENT : AA_FOCUS_GUIDANCE, 0); return; }
     }      /* heard on the car's own source for directions, over the radio */
     if (g_set.radio_guidance && ask_info && !info_ours) { int r = ask_info(resources) & 0xFF; for (int i = 0; i < 12 && !info_ours; i++) Sleep(25); LOG("[sound] asked the car for its second output: %d, it is %s", r, info_ours ? "ours" : "not ours"); }
     info_kept = info_ours;
@@ -385,7 +416,7 @@ static void wishes(void)
     if (!sound_ours) music_wanted = 0;                 /* else it is kept, silent: the phone gives it back after every song and direction */
     info_kept = speech_held = 0;
     answer(AA_FOCUS_LOSS, 0);
-    if (__atomic_exchange_n(&borrowed, 0, __ATOMIC_ACQ_REL) && !by_right && !music_wanted) { LOG("[sound] that was said: the car's sound goes back to what played before"); radio_pick(1); }
+    if (__atomic_exchange_n(&borrowed, 0, __ATOMIC_ACQ_REL) && !by_right) { LOG("[sound] that was said: the car's sound goes back to what played before"); radio_pick(1); }
   }
 }
 
@@ -425,7 +456,7 @@ static int play_on(int music)
       if (music ? !sound_ours : !info_ours) break;
       Sleep(3);
     }
-    wishes();
+    wishes(); unasked_speech();
     if (music) {
       if (!sound_ours) { speech_open = speech_held = 0; break; }
       if (music_wanted || speech_held || speaking()) idle = GetTickCount();
@@ -467,7 +498,7 @@ static DWORD sound_thread(void *unused)
   for (;;) {
     WaitForSingleObject(wake, 100);
     if (!__atomic_load_n(&ready, __ATOMIC_ACQUIRE)) { if (__atomic_exchange_n(&wish_new, 0, __ATOMIC_ACQUIRE)) answer(AA_FOCUS_LOSS, 0); continue; }
-    wishes();
+    wishes(); unasked_speech();
     int music = sound_ours && (music_wanted || speech_open) && (by_right || speech_open || !radio_unasked()), second = !sound_ours && info_ours && !info_guide;
     if (failed > 5) { music = second = 0; }
     if (music) {

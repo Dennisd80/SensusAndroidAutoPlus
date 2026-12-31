@@ -4443,6 +4443,10 @@ def story_269():
     u.plays(0x11); advance(500); check("the radio is chosen: the phone is told", r.p.last(0, 19) == LOSS_ITSELF); r.wants(4); n = len(Dipo.sent)
     r.p.message(5, 0x8001, pb((1, 1), (2, 0))); r.p.message(0, 18, pb((1, 3))); a = quietly(n + 1); advance(900); b = r.p.last(0, 19); check("a direction while the radio plays: the car is asked for our source, and it may be said", a and Dipo.sent[-1] == 0x92 and b[0][1] in (2, 7), (Dipo.sent, b))
     r.p.message(0, 18, pb((1, 4))); a = quietly(n + 2); advance(900); check("said: the radio is asked for again, by itself", a and Dipo.sent[-1] == 0x11 and "goes back to what played before" in the_log(), Dipo.sent)
+    u.plays(0x11); advance(3000); n = len(Dipo.sent); a = r.wants(1); check("the phone wants its music back by itself, seconds after the radio was chosen: the radio stays", a == LOSS and len(Dipo.sent) == n, (a, Dipo.sent))
+    r.p.message(5, 0x8001, pb((1, 2), (2, 0))); a = quietly(n + 1); advance(1500); check("it speaks without having asked: the car is asked for our source", a and Dipo.sent[-1] == 0x92 and "speaks without having asked" in the_log(), Dipo.sent)
+    r.p.message(5, 0x8002, b""); a = quietly(n + 2); advance(4000); check("and when that is said, the radio is asked for again", a and Dipo.sent[-1] == 0x11, Dipo.sent)
+    touch(); r.p.message(0, 18, pb((1, 1))); a = quietly(len(Dipo.sent) + 1); advance(900); check("a finger on the picture, and the phone has the sound again", Dipo.sent[-1] == 0x92 and r.p.last(0, 19) == GAIN, (Dipo.sent, r.p.last(0, 19)))
     check("closed", close())
 
 
