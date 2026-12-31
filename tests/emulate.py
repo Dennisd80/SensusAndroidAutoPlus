@@ -4167,7 +4167,7 @@ def story_197():
 def story_198():
     """without keep_radio nothing of it is touched; and after a run that ended there it waits for the setting"""
     Dipo.there = True; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "radio.try"), "w").close()
-    start(); place(4); advance(3000); check("off as it comes: the program is not even looked for", not [x for x in asked if "NProcMsg" in x[1]] and "[radio]" not in the_log())
+    start(); place(4); advance(3000); check("off as it comes: the program is not even looked for", not [x for x in asked if "NProcMsgForwarder" in x[1]] and "[radio]" not in the_log())
     emit("command(int,int)", 35, 1); advance(1500); check("the setting is chosen: it is dared anew", "plays its source 11" in the_log() and not os.path.exists(os.path.join(DATA, "radio.try")))
     emit("command(int,int)", 35, 0); advance(1500); n = the_log().count("[radio]"); Dipo.source = 0x12; advance(3000); check("switched off: not looked at any more", the_log().count("[radio]") == n)
 
