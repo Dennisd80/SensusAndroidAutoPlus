@@ -331,7 +331,7 @@ check("the gear there opens the settings", commands == [(13, 1)] and full == [1,
 put(pages=1, projecting=1, layoutState=4, **{k: v for k, v in FULL.items() if k != "layoutState"}); shot("2-settings-connected"); rows = root.findChild(QObject, "settings"); low = rows.mapToScene(QPointF(0, rows.height())).y()
 check("over the phone's picture, above the bar", root.property("showing") is False and rows.isVisible() and low <= 56 + 856 - 100, low)
 commands.clear(); fingers.clear(); tap(*find("Open Android Auto")); check("and back", commands == [(13, 0)] and not fingers, commands)
-leaf(0); shot("6-pages-car"); commands.clear(); tap(*find("Phone")); check("from home: the phone's sound", commands == [(36, 1)], commands); put(carAudio=1); commands.clear(); tap(*find("Phone")); tap(*find("Car audio")); check("and the car's; what plays already is not asked for", commands == [(36, 2)], commands); put(carAudio=0); check("not there without the setting", find("Car audio") is None)
+leaf(0); shot("6-pages-car"); commands.clear(); tap(*find("AA")); check("from home: the phone's sound", commands == [(36, 1)], commands); put(carAudio=1); commands.clear(); tap(*find("AA")); tap(*find("Car audio")); check("and the car's; what plays already is not asked for", commands == [(36, 2)], commands); put(carAudio=0); check("not there without the setting", find("Car audio") is None)
 shot("6-pages-home"); commands.clear(); tap(*find("Back to Android Auto")); check("from home too", commands == [(13, 0)], commands)
 put(pages=0); check("then it is the phone's", root.property("showing") is True and root.property("leaf") == 0)
 full[:] = [1]; put(projecting=0, **SMALL)

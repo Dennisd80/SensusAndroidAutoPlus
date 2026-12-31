@@ -203,3 +203,4 @@ Don't show again = Nie pokazuj więcej
 OK = OK
 Call warning = Ostrzeżenie o rozmowach
 On = Włączone
+AA = AA

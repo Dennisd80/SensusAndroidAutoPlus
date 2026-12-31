@@ -203,3 +203,4 @@ Don't show again = Daugiau nerodyti
 OK = Gerai
 Call warning = Įspėjimas dėl skambučių
 On = Įjungta
+AA = AA
