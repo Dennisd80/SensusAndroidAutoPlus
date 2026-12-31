@@ -119,7 +119,7 @@ enum { AIR_NONE, AIR_RUNS, AIR_STARTS, AIR_FAILED };
 int net_air(void);                                     /* that service: not in this package, runs, is being started, does not start */
 int net_waits(void);                                   /* 1: that service runs: a phone needs nothing but the car's Bluetooth */
 void net_hotspot(aa_config *c);                        /* a phone on the cable is given the car's hotspot to keep, if all of it is known */
-void net_calls(aa_config *c);                          /* the phone is told the car's address in Bluetooth, if the service knows it: see aa_config */
+void net_calls(aa_config *c);                          /* the phone is told the car's address in Bluetooth, if calls.c or the service knows it: see aa_config */
 int net_met(void);                                     /* 1: a phone has been in the car's Bluetooth */
 void net_session(int with);                            /* the service is told: WITH_... of together.h */
 int net_comes(char *head, int head_cap, char *text, int cap);     /* 1: the service is at it, and this is what the screen says; 2: it is not, and this is why; 3: the same, as the answer to the button */
@@ -297,12 +297,23 @@ int guide_held(void);
 void guide_start(void);                                /* if the setting asks for it; once */
 void guide_end(void);
 int guide_ready(void);                                 /* 1: it can be asked for */
+int guide_begins(void);                                /* 1: it is starting, and may get the program's end in the car's library */
+int guide_later(void);                                 /* 1: chosen, but calls.c has that end: with the next start of the app */
 int guide_ask(void);                                   /* 1: asked; guide_reply says 1 when it is ours, 2 when refused */
 int guide_reply(void);
 void guide_refused(void);                              /* not asked again for half a minute */
 void guide_give_back(void);
 
 /* ---- hud.c: the head-up display ---- */
+/* ---- calls.c ---- */
+void calls_start(void);                                /* the car is asked for its address in Bluetooth; after guide_start */
+void calls_end(void);
+const char *calls_car(void);                           /* that address, 0: not known */
+int calls_met(void);                                   /* 1: a phone has been in the car's Bluetooth since the app began */
+void calls_look(void);                                 /* a session would like to know that: it is looked at more often */
+int calls_line(void);                                  /* 1: the program's end in the car's library is its own */
+void calls_hear(const u8 *message, u32 n);             /* handed on by guide.c, if that has it */
+
 void hud_check(void);                                  /* at the start, as guide_check */
 void hud_dare(void);
 void hud_start(void);                                  /* if the setting asks for it; once */

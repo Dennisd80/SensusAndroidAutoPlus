@@ -115,6 +115,7 @@ Item {
     property int micClaim: 1                        // 1: the car is asked for its microphone, and for its noise canceler; 0: it is only opened
     property int carAudio: 0                        // whose sound plays: 0 not known, or not ours to change; 1 the phone's; 2 the car's, the radio say
     property int voiceSource: 0                     // 1: directions and the assistant on the car's own source for them, with its own volume
+    property int voiceLater: 0                      // 1: that was chosen while the app ran, and begins with its next start
     property int mapSmooth: 1                       // an IHU 3.0's live map: 1 the smoother one, 0 as before
     property int oldUnit30: 0                       // an IHU 3.0, which has none of that
     property int fixedPicture: 0                    // 1: the picture is on an IHU 3.0's video plane, 1280x720 or 1920x1080, always at 30
@@ -509,7 +510,7 @@ Item {
                     id: three
                     width: parent.width
                     Choice { objectName: "keepRadio"; visible: plane.oldUnit30 === 0; width: parent.width; height: 72; name: "Car audio"; values: [0, 1]; texts: ["Stops", "Stays on"]; now: plane.keepRadio; onPicked: plane.command(35, value) }
-                    Choice { objectName: "voiceSource"; visible: plane.oldUnit30 === 0; width: parent.width; height: 72; name: "Voice channel"; values: [0, 1]; texts: ["With music", "Car's own"]; now: plane.voiceSource; onPicked: plane.command(22, value) }
+                    Choice { objectName: "voiceSource"; visible: plane.oldUnit30 === 0; width: parent.width; height: 72; name: "Voice channel"; values: [0, 1]; texts: ["With music", plane.voiceLater && plane.voiceSource ? "At next start" : "Car's own"]; now: plane.voiceSource; onPicked: plane.command(22, value) }
                     Choice { objectName: "micClaim"; visible: plane.oldUnit30 === 0; width: parent.width; height: 72; name: "Mic channel"; values: [0, 1]; texts: ["Shared", "Car's own"]; now: plane.micClaim; onPicked: plane.command(37, value) }
                     Choice { objectName: "carPosition"; visible: plane.oldUnit30 === 0; width: parent.width; height: 72; name: "Position"; values: [0, 1]; texts: ["Phone", "Car"]; now: plane.carPosition; onPicked: { if (value !== now) { plane.command(28, value); plane.askAnew(); } } }
                 }
