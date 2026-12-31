@@ -4,6 +4,7 @@ in build/page/. The unit's Qt is 5.1, so everything the page uses is also looked
 import os
 import re
 import sys
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
 from PySide6.QtCore import QEventLoop, QPoint, QPointF, Qt, QTimer, QUrl  # noqa: E402
