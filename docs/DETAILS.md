@@ -46,9 +46,9 @@ makes no hole. The app decodes it itself (`core/aac.c`). A phone that does not s
 changed. In the log, `[sound]` lines count the holes and say how long the decoding took.
 **The radio before.** When another source had the car's sound last, a phone that has only just come does not get it for ten seconds, as many phones go on with their music by themselves. A phone that asked in that time is told to play once they are over, unless another source has been chosen meanwhile.
 
-**Car audio** (`keep_radio`, on the settings page under Advanced; from 3.8.16, where it has not been seen in a car either). The unit gives its sound to an app that it opens, without being asked, so opening this app ends the radio. With *Stays on* (1, as it comes) the app
-asks the unit for the source that played before, at most three times a minute. The phone gets the sound when you start something on it, by a finger, a button on the wheel or the voice, and goes on by itself as the car starts if it had the sound last. While the radio plays **the phone's
-spoken directions are not heard**, unless *Voice channel* is the car's own. *Stops* (0) leaves all of that to the unit, as before. Which source plays is read from the memory of the car's own CarPlay program, `DiPO.exe`, and only when it is the very program that is known; with another
+**Car audio** (`keep_radio`, on the settings page under Advanced; from 3.8.16; in one car FM went on beside the open app). The unit gives its sound to an app that it opens, without being asked, so opening this app ends the radio. With *Stays on* (1, as it comes) the app
+asks the unit for the source that played before, at most three times a minute. The phone gets the sound when you start something on it, by a finger, a button on the wheel or the voice, and goes on by itself as the car starts if it had the sound last. While the radio plays spoken directions come on the car's
+second output, and the radio is silent only while something is said. *Stops* (0) leaves all of that to the unit, as before. Which source plays is read from the memory of the car's own CarPlay program, `DiPO.exe`, and only when it is the very program that is known; with another
 one nothing is asked and the app does as with *Stops*. `radio.last` in the data folder keeps the last source; `radio.try` is there while a source is being asked for, and if the unit stopped then, it is left alone until the setting is chosen anew. In the log: `[radio]`.
 
 ## How the phone is found on the cable
