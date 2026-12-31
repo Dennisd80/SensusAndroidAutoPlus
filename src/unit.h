@@ -86,6 +86,8 @@ typedef struct {
   int keep_radio;                                      /* 1: a phone that wants to play as it connects, without anybody having asked for it in the car, does not get the car's sound: a radio that plays goes on. 0, as it comes: it gets it. Not on an IHU 3.0 */
   int last_source;                                     /* the number of the car's source that played last and was not a phone's, kept by radio.c */
   int mic_claim;                                       /* 1: the car is asked for its microphone and for its noise canceler, as the unit's own Qt does it, and may then refuse a call its sound; 0, as it comes: it is only opened. Not on an IHU 3.0 */
+  int exact;                                           /* 1: with 1080 lines the phone lays itself out on as many points as the full-screen place has, and the picture is shown point for
+                                                          point instead of being made smaller. Off as it comes: tried in one car, a V60 of 2020 with an IHU 3.2 */
 } settings;
 extern settings g_set;
 void settings_load(void);
