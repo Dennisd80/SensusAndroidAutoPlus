@@ -3217,7 +3217,9 @@ def story_244():
     k = len(Plane.frames)
     for i in range(1, 9): at(i); advance(1000)
     greens = [sum(f[1][(y * 640 + 20) * 4 + 1] > 60 for y in range(480)) for f in Plane.frames[k:]]; check("and then it is plain, all of it at once", spot() == plain and set(greens) == {0, 480} and greens == sorted(greens, reverse=True), greens)
-    p.message(10, 0x8003, pb((1, "Four"), (2, "Band"), (4, art((230, 40, 20))), (6, 110))); advance(1500); emit("command(int,int)", 37, 0); advance(700); check("switched off: plain at once", spot() == plain, spot()); check("closed", close())
+    p.message(10, 0x8003, pb((1, "Four"), (2, "Band"), (4, art((230, 40, 20))), (6, 110))); advance(1500); emit("command(int,int)", 37, 0); advance(700); check("switched off: plain at once", spot() == plain, spot())
+    emit("command(int,int)", 37, 1); advance(700); was = spot(); unplug(); advance(3000); p = new_phone(); plug(p); check("the phone again", session(p)); p.message(10, 0x8003, pb((1, "Seven"), (2, "Band"), (6, 110))); with_map(p); advance(300); k = len(Plane.frames); pictures(p, 30); shown = {f[1][(60 * 640 + 20) * 4 + 2] for f in Plane.frames[k:]}
+    check("another session begins on plain ground, not on the last one's", was[0] > 60 and len(Plane.frames) - k > 20 and max(shown) < 60, (was, shown)); check("closed", close())
 
 
 def story_242(more=""):

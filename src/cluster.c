@@ -104,7 +104,8 @@ int cluster_push(const u8 *p, u32 n, u32 ts, int is_config)      /* 1: the calle
 static ui_state u;                                     /* what was laid over the map last, */
 static u32 number;                                     /* the cover, */
 static int looks;                                      /* and how: song_looks. The thread's that draws */
-static int song_looks(void) { return !g_set.map_song ? 0 : g_set.song_alone ? 2 + session_map_light() + (g_set.song_cover ? 4 : 0) : session_song_fits() ? 4 + session_map_light() : 0; }      /* 0: no song */
+static int on_cover(void) { return g_set.song_cover && ihu30(); }      /* map.c has nobody who draws while the phone sends nothing, so not there */
+static int song_looks(void) { return !g_set.map_song ? 0 : g_set.song_alone ? 2 + session_map_light() + (on_cover() ? 4 : 0) : session_song_fits() ? 4 + session_map_light() : 0; }      /* 0: no song */
 enum { COVER_COMES = 5000 };
 static u32 bare_at; static int kept;                   /* the song has no cover yet, since then; the ground of the last one is kept for it */
 int cluster_turn(void)                                 /* our own sign, when the phone has been told to leave its card out */
@@ -126,8 +127,8 @@ int cluster_turn(void)                                 /* our own sign, when the
   static char bare[sizeof u.title];
   if (number || !u.title[0]) bare[0] = 0;
   else if (!str_eq(bare, u.title)) { fmt(bare, sizeof bare, "%s", u.title); bare_at = GetTickCount(); }
-  kept = alone && g_set.song_cover && bare[0] && GetTickCount() - bare_at < COVER_COMES;
-  strip_ground(!g_set.song_cover ? 0 : kept ? 2 : 1);
+  kept = alone && on_cover() && bare[0] && GetTickCount() - bare_at < COVER_COMES;
+  strip_ground(!on_cover() ? 0 : kept ? 2 : 1);
   int plays = strip_song(song ? u.title : "", song ? u.artist : "", number ? art : 0, number);
   static int timed = -1;
   if (timed < 0) timed = ihu30();
@@ -277,6 +278,7 @@ static void choose(const cluster_picture *p)           /* at the first picture, 
     if (!paint_now || !ring_open(p->w, p->h)) { LOGE("[cluster] no %s for a smoother map: one thread decodes and paints", paint_now ? "memory" : "thread"); way = WAY_ONE; }
   }
   plane_way(way);
+  strip_ground(0);                                     /* the ground of the last session's song is not kept for this one's */
   if (way) LOG("[cluster] smoother map: %s", name[way]);
   if (way == WAY_SMOOTH) { lock_in(&lk); split = 1; lock_out(&lk); }
 }

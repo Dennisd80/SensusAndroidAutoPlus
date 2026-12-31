@@ -197,7 +197,7 @@ static int cover, ground_there;                        /* wanted; made, from the
 static u32 ground_look;
 static int on_cover(void) { return cover && alone && plays && ground_there; }
 static int by_day(void) { return light && !on_cover(); }
-void strip_ground(int on) { if (cover != on) song_waits = 1; cover = on; }
+void strip_ground(int on) { if (cover != on) song_waits = 1; if (!on) ground_there = 0; cover = on; }
 static void blur(int down)                             /* the mean of REACH points to each side; past the edge the last one counts again */
 {
   int n = down ? GH : GW, lines = down ? GW : GH;
