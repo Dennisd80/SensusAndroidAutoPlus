@@ -421,11 +421,15 @@ def picture(n, w, h, row, rows):
         m, top, bottom = still; ya, ua = picture_plain(m, w, h, row, rows); yb, ub = picture_plain(n, w, h, row, rows)
         return ya[:top * row] + yb[top * row:bottom * row] + ya[bottom * row:], ua[:top // 2 * row] + ub[top // 2 * row:bottom // 2 * row] + ua[bottom // 2 * row:]
     return picture_plain(n, w, h, row, rows)
+map_lost = False                                       # the phone's picture is black but for the speed, in the upper left; a pair: only from here to there, in percent of its height
 def picture_plain(n, w, h, row, rows):
     y = bytearray(row * rows)
+    if map_lost is True: return b"".join((b"\xc0" * (row // 8) if i < rows // 8 else b"\x10" * (row // 8)) + b"\x10" * (row - row // 8) for i in range(rows)), b"\x80" * (row * rows // 2)
     line = bytes((x * 3 + 7 * n) & 255 for x in range(row))
+    lost = [h * i // 100 for i in map_lost] if map_lost else (0, 0)
     if black_from: h = black_from; y[row * h:] = b"\x10" * (len(y) - row * h)
     for i in range(h): y[i * row:(i + 1) * row] = line[i % 64:] + line[:i % 64]
+    y[row * lost[0]:row * lost[1]] = b"\x10" * (row * (lost[1] - lost[0]))
     uv = bytearray(row * rows // 2)
     pair = bytes((x * 5 + n) & 255 for x in range(row))
     for i in range(h // 2): uv[i * row:(i + 1) * row] = pair[2 * (i % 32):] + pair[:2 * (i % 32)]
@@ -4518,6 +4522,46 @@ def story_245():
     Guide.plays = True; emit("command(int,int)", 22, 1); advance(500); r = say(); check("until the setting is chosen anew", 960 <= r[0] <= 1040 and r[1] == 0, r)
     Guide.plays = False; r = say(); Guide.plays = True; Guide.named = False; emit("command(int,int)", 22, 1); advance(500); r = say()
     check("a car without the wave device: in the mix, and nothing goes to another one", r[0] == 0 and 960 <= r[1] <= 1040 and not [x for x in Car.log if x[0] == "open" and x[1] == 3] and "there is no wave device" in the_log(), (r, list(Car.played), the_log()[-600:]))
+
+
+def story_246():
+    """a map that is black after the view has changed: the phone is made to draw it anew, by itself, and a picture that is dark anyway is left alone"""
+    global map_lost
+    foci = lambda: [m[0][1] for c, _, k, m in p.got if (c, k) == (1, 0x8008)]; i = [0]
+    def draw(ms):
+        for _ in range(ms // 100): i[0] += 1; video(p, i[0]); advance(100)
+    def connect():
+        q = new_phone(); plug(q); assert session(q); q.message(1, 0x8001, pb((1, 1), (2, 0))); video(q, 0, config=True); return q
+    start(); place(4); advance(2500); p = connect(); draw(1500)
+    n = len(foci()); place(3); draw(3000); place(4); draw(3000); check("small and large again, the map is there: nothing is done", len(foci()) == n, foci()[n:])
+    place(3); draw(3000); n = len(foci()); place(4); map_lost = True; draw(1500); check("the map is lost with the full screen: not at once, it may only be late", len(foci()) == n)
+    draw(800); check("then the screen is taken from the phone", foci()[n:] == [2], foci()[n:]); map_lost = False; draw(800); check("and given back", foci()[n:] == [2, 1], foci()[n:])
+    draw(3000); check("the map is there again, and that was all", foci()[n:] == [2, 1] and "the picture is there again" in the_log(), foci()[n:])
+    n = len(foci()); emit("command(int,int)", 13, 1); advance(1000); place(3); emit("command(int,int)", 13, 0); map_lost = True; draw(2800); a = foci()[n:]; map_lost = False; draw(3500)
+    check("lost on the way back from the settings: the same", a[:2] == [2, 1] and a[2:3] == [2] and foci()[n:] == [2, 1, 2, 1], (a, foci()[n:]))
+    place(3); draw(3000); n = len(foci()); map_lost = True; place(4); draw(2300); place(2); advance(1500); check("the app is left just then: the screen stays the car's", foci()[n:] == [2], foci()[n:])
+    map_lost = False; place(4); draw(3000); check("and it is the phone's when the app is there again", foci()[n:] == [2, 1], foci()[n:])
+    map_lost = True; draw(2500); n = len(foci()); place(3); draw(4000); place(4); draw(4000); check("dark before and after, a dark app: left alone", len(foci()) == n, foci()[n:]); map_lost = False; draw(500); place(3); draw(3000)
+    n = len(foci()); map_lost = True; place(4); draw(9000); check("it does not help: twice, no more", foci()[n:] == [2, 1, 2, 1] and "still black" in the_log(), foci()[n:])
+    map_lost = False; draw(500); place(3); draw(3000); n = len(foci()); map_lost = True; place(4); draw(4000); check("nor again with this connection", len(foci()) == n, foci()[n:])
+
+
+def story_247():
+    """only the lower half of the map is lost, the bar at the bottom is there: the same. A narrow black strip, and one that was there before, are left alone"""
+    global map_lost
+    foci = lambda: [m[0][1] for c, _, k, m in p.got if (c, k) == (1, 0x8008)]; i = [0]
+    def draw(ms):
+        for _ in range(ms // 100): i[0] += 1; video(p, i[0]); advance(100)
+    def connect():
+        q = new_phone(); plug(q); assert session(q); q.message(1, 0x8001, pb((1, 1), (2, 0))); video(q, 0, config=True); return q
+    start(); place(4); advance(2500); p = connect(); draw(1500); place(3); draw(3000)
+    n = len(foci()); map_lost = (50, 86); place(4); draw(2300); a = foci()[n:]; map_lost = False; draw(4000)
+    check("black from the middle to the bar: drawn anew", a == [2] and foci()[n:] == [2, 1] and "a strip of" in the_log() and "the picture is there again" in the_log(), (a, foci()[n:], the_log()[-400:]))
+    n = len(foci()); map_lost = (10, 28); place(3); draw(2300); a = foci()[n:]; map_lost = False; draw(4000)
+    check("on the way to the small view too", a == [2] and foci()[n:] == [2, 1], (a, foci()[n:]))
+    n = len(foci()); map_lost = (40, 58); place(4); draw(5000); check("a narrow strip: left alone", len(foci()) == n, foci()[n:])
+    place(3); map_lost = False; draw(4000)
+    map_lost = (8, 20); draw(1000); n = len(foci()); map_lost = (30, 62); place(4); draw(5000); check("black strip before and after, so it is the app's own: left alone", len(foci()) == n, foci()[n:])
 
 
 try:
