@@ -269,6 +269,7 @@ class Car:
 class Guide:                                           # IPILib.dll and NEventBaseLib.dll, with their functions as far from each other as in an IHU 3.2's, and the wave device for directions
     there, granted, mine, receiver, vtable, asked, given_back, ends = False, True, 0, 0, 0, 0, 0, 0.0
     wave = []                                          # what was played there: when, and the samples
+    plays, named = True, True                          # False: it takes the samples and never gives one back; False: no wave device is called "RG Output"
     A, B = STUBS + 0x21000, STUBS + 0x91000
     at = {A: "g_owner", A + 0x32FE8: "g_ctor", A + 0x31678: "g_init", A + 0x316FC: "g_attach", A + 0x31AB4: "g_loop", A + 0x31A10: "g_quit", A + 0x62958: "g_nav", A + 0x327F4: "g_connect", A + 0x32854: "g_connected",
           A + 0x10: "g_mute", A + 0x20: "g_status", A + 0x30: "g_receiver", B: "g_event", B + 0xED4: "g_event_loop", B - 0x3B4: "g_stop"}
@@ -865,10 +866,10 @@ def on_call(_uc, at, _size, _):
         r = Guide.called(n)
         if r is None: return
     elif n == "waveOutGetNumDevs": r = 3 if Guide.there else 0
-    elif n == "waveOutGetDevCapsW" or n == "waveOutGetDevCaps": wput(arg(1) + 8, ("One", "Two", "RG Output")[arg(0)])
+    elif n == "waveOutGetDevCapsW" or n == "waveOutGetDevCaps": wput(arg(1) + 8, ("One", "Two", "RG Output" if Guide.named else "Three")[arg(0)])
     elif n == "waveOutOpen" and Guide.there and arg(1) == 2: w32(arg(0), 177); assert struct.unpack("<HHI", uc.mem_read(arg(2), 8)) == (1, 1, 16000)
     elif n == "waveOutWrite" and arg(0) == 177:
-        a, length = u32(arg(1)), u32(arg(1) + 4); Guide.ends = max(Guide.ends, now); Guide.wave.append((Guide.ends, struct.unpack("<%dh" % (length // 2), uc.mem_read(a, length)))); Guide.ends += length / 32; wave_done.append((Guide.ends, arg(1)))
+        a, length = u32(arg(1)), u32(arg(1) + 4); Guide.ends = max(Guide.ends, now); Guide.wave.append((Guide.ends, struct.unpack("<%dh" % (length // 2), uc.mem_read(a, length)))); Guide.ends += length / 32; Guide.plays and wave_done.append((Guide.ends, arg(1)))
     elif n in ("waveOutReset", "waveOutClose") and arg(0) == 177: pass
     elif n == "waveOutOpen": w32(arg(0), 77); f = struct.unpack("<HHI", uc.mem_read(arg(2), 8)); Car.rate, Car.out = f[2], arg(1); Car.log.append(("open", arg(1), f[2])); Car.played.setdefault(arg(1), bytearray())
     elif n in ("waveOutPrepareHeader", "waveInPrepareHeader", "waveOutUnprepareHeader", "waveInUnprepareHeader", "waveInStart", "waveInReset"): pass
@@ -1001,7 +1002,7 @@ class Ink: at, size, alive, drawn, font, high = 0, (0, 0), 0, [], "", 0
 
 
 born, asked, wave_done, pending, called = [], set(), [], [], set()
-if STORY in ("201", "242"): [uc.mem_write(a, b"\x70\x47\x00\xbf") for a in Guide.at]; uc.hook_add(UC_HOOK_CODE, lambda uc, at, size, data: at in Guide.at and on_call(uc, at, size, data), begin=Guide.A, end=Guide.B + 0xFFF)
+if STORY in ("201", "242", "245"): [uc.mem_write(a, b"\x70\x47\x00\xbf") for a in Guide.at]; uc.hook_add(UC_HOOK_CODE, lambda uc, at, size, data: at in Guide.at and on_call(uc, at, size, data), begin=Guide.A, end=Guide.B + 0xFFF)
 copy_at = stub("memcpy") & ~1 if uclib else None        # made now: the program looks it up by its name only as it runs
 if copy_at is None: uc.hook_add(UC_HOOK_CODE, on_call, begin=STUBS, end=STUBS + 0xEFFF)
 else:
@@ -4498,6 +4499,25 @@ def story_243():
 def story_244():
     """bluetooth_address = off: the car is not asked"""
     blue("bluetooth_address = off\r\n"); start(); place(4); advance(9000); check("nothing is asked", not Blue.asked and not Blue.looks and not Blue.queue); p = new_phone(); plug(p); check("nor the phone told", session(p) and 8 not in p.services, sorted(p.services)); unplug(); advance(1000)
+
+
+def story_245():
+    """the car's source for directions takes the samples and plays nothing (#51), and a car without its wave device"""
+    Guide.there = True; start(); place(4); advance(2500); p = new_phone(); plug(p); check("a phone is connected", session(p)); emit("command(int,int)", 22, 1); advance(1500)
+    p.message(0, 18, pb((1, 1))); advance(500); p.message(4, 0x8001, pb((1, 8), (2, 0))); p.message(5, 0x8001, pb((1, 2), (2, 0)))
+    def say(ms=1000):
+        """a direction: how many ms of it the car's source was given, and how many are in the mix"""
+        Guide.wave.clear(); b = len(Car.played[5])
+        for k in range(ms // 20): p.data(5, int(now * 1000), struct.pack("<320h", *[3000] * 320)); advance(20)
+        advance(3500); s = struct.unpack("<%dh" % ((len(Car.played[5]) - b) // 2), Car.played[5][b:]); return sum(v != 0 for _, w in Guide.wave for v in w) // 16, sum(abs(v) > 2500 for v in s) // 96
+    r = say(); check("it plays: all of a direction is there, nothing in the mix", 960 <= r[0] <= 1040 and r[1] == 0 and Guide.given_back == 1, (r, Guide.given_back))
+    Guide.plays = False; r = say(); check("it takes the samples and plays none: all of the direction is heard in the mix", r[0] <= 160 and 960 <= r[1] <= 1040 and "has stopped playing" in the_log(), (r, the_log()[-800:]))
+    check("and the source is given back", Guide.given_back == 2, Guide.given_back)
+    n = Guide.asked; r = say(), say(); check("so are the ones after it, and the car is not asked again", all(x[0] == 0 and 960 <= x[1] <= 1040 for x in r) and Guide.asked == n, (r, Guide.asked, n))
+    advance(31000); r = say(); check("nor later", r[0] == 0 and 960 <= r[1] <= 1040 and Guide.asked == n, (r, Guide.asked))
+    Guide.plays = True; emit("command(int,int)", 22, 1); advance(500); r = say(); check("until the setting is chosen anew", 960 <= r[0] <= 1040 and r[1] == 0, r)
+    Guide.plays = False; r = say(); Guide.plays = True; Guide.named = False; emit("command(int,int)", 22, 1); advance(500); r = say()
+    check("a car without the wave device: in the mix, and nothing goes to another one", r[0] == 0 and 960 <= r[1] <= 1040 and not [x for x in Car.log if x[0] == "open" and x[1] == 3] and "there is no wave device" in the_log(), (r, list(Car.played), the_log()[-600:]))
 
 
 try:

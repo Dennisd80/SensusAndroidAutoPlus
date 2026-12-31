@@ -302,6 +302,7 @@ int guide_later(void);                                 /* 1: chosen, but calls.c
 int guide_ask(void);                                   /* 1: asked; guide_reply says 1 when it is ours, 2 when refused */
 int guide_reply(void);
 void guide_refused(void);                              /* not asked again for half a minute */
+void guide_silent(void);                              /* it took the samples and played none: not asked again until the setting is chosen anew */
 void guide_give_back(void);
 
 /* ---- hud.c: the head-up display ---- */
