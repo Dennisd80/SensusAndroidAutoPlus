@@ -1502,7 +1502,7 @@ def story_4():
     p = Phone(os.path.join(CERTS, "phone.pem"), os.path.join(CERTS, "phone.key"), trusts=os.path.join(CERTS, "authority.pem")); plug(p)
     check("the identity from the stick is shown to the phone, and taken", session(p), (p.stage, props["detail"]))
     v = dict(unpb(one(p.services[1][1], 4)))
-    check("the settings as well", (v[1], v[2], v[3], v[5]) == (3, 1, 976, 252) and one(p.services[8][1], 1) == b"00:11:22:33:44:55" and p.asked == 6, v)
+    check("the settings as well", (v[1], v[2], v[3], v[5]) == (3, 1, 976, 252) and one(p.services[8][1], 1) == b"00:11:22:33:44:55" and p.asked == 43, v)
     advance(300); y, uv = expected(0, 1920, 1080, 1920, 1088, 488, 944)
     check("1080 points: the right part", drawn[11] == (944, 1080, 0x1909, y) and drawn[12] == (472, 540, 0x190A, uv), {k: v[:3] for k, v in drawn.items() if k in (11, 12)})
     p.message(0, 18, pb((1, 1))); advance(1000); check("the radio plays on: no music", p.last(0, 19) == [(1, 3), (2, 0)] and not Car.played, p.last(0, 19))
@@ -2255,7 +2255,7 @@ def live_map(part):
         emit("command(int,int)", 18, 0); unplug(); advance(2500); p = connect(); ours = (p.asked, room())
         emit("command(int,int)", 25, 1); unplug(); advance(2500); p = connect()
         check("turn by turn, ours as it comes: the phone is asked to leave its card out, and room is kept for ours", ours == (43, [{1: 140, 2: 72, 3: 80, 4: 80}]), ours)
-        check("turn by turn, the app's: the phone draws its own card into the map, with no room kept for ours", p.asked == 6 and room() == [{1: 44, 2: 72, 3: 80, 4: 80}] and props["turnCard"] == 1 and "map_card = 1" in open(os.path.join(DATA, "settings.txt")).read(), (p.asked, room()))
+        check("turn by turn, the app's: the phone draws its own card into the map, with no room kept for ours", p.asked == 43 and room() == [{1: 44, 2: 72, 3: 80, 4: 80}] and props["turnCard"] == 1 and "map_card = 1" in open(os.path.join(DATA, "settings.txt")).read(), (p.asked, room()))
         begin(); draw(600); route = lambda: (p.message(9, 0x8003, pb((1, 1))), p.message(9, 0x8006, pb((1, pb((1, pb((1, 7))), (2, pb((1, "Ring Road"))))))), p.message(9, 0x8007, pb((1, pb((1, pb((1, 300), (2, "300"), (3, 1))))))))
         route(); advance(400); draw(400); check("and ours is not drawn over it", "shown by us" not in the_log()[-3000:], the_log()[-800:])
         return
@@ -2592,7 +2592,7 @@ def story_116():
 def story_105():
     """an IHU 3.0 whose user has not asked for the map: the phone is told nothing of it, and the turn is shown as text"""
     make_30(); start(); place(4); advance(1000); p = new_phone(); plug(p); check("up", session(p))
-    check("no second display, and the version as before", 11 not in p.services and p.asked == 1 and p.displays.keys() == {0} and (props["map"], props["oldUnit"]) == (0, 1), (p.services.keys(), p.asked, props["map"]))
+    check("no second display, and 4.3 as for every phone", 11 not in p.services and p.asked == 43 and p.displays.keys() == {0} and (props["map"], props["oldUnit"]) == (0, 1), (p.services.keys(), p.asked, props["map"]))
     p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); advance(1500)
     check("the next turn is shown", Dim.shown and Dim.shown[-1][1][0] == "Left, 350 m", Dim.shown[-1:])
 
@@ -2800,7 +2800,7 @@ def story_145():
     check("a new unit: the app's card, the app's picture of a roundabout, the live map standard", (props["turnCard"], props["turnPictures"], props["mapArea"]) == (1, 1, 0), (props["turnCard"], props["turnPictures"], props["mapArea"]))
     check("and the picture upright, 720x1280", props["resolution"] == 1280 and "the picture is upright from now on" in the_log(), props["resolution"])
     p = new_phone(); plug(p); check("up", session(p)); asked = dict(p.services[9][1])
-    check("the phone is asked for 1.6, where it draws its own card, and for pictures of the turns", p.asked == 6 and asked[2] == 1, (p.asked, asked)); unplug(); advance(2500)
+    check("the phone is asked for 4.3 as every phone, draws its own card, and is asked for pictures of the turns", p.asked == 43 and asked[2] == 1, (p.asked, asked)); unplug(); advance(2500)
 
 
 def story_146():
@@ -3034,7 +3034,7 @@ def story_132():
     Plane.kind, Car.view, Car.theme = 1, 0, 3; start(); place(4); advance(6000)
     check("the log and the page know it", "of kind 1" in the_log() and "view 0, theme 3" in the_log() and (props["smallDisplay"], props["mapView"]) == (1, 0), (props["smallDisplay"], props["mapView"]))
     emit("command(int,int)", 12, 3); p = new_phone(); plug(p); check("a phone connects", session(p)); advance(1000)
-    check("it is offered no second display, and the version is as without a map", 11 not in p.services and p.asked == 1, (list(p.services), p.asked))
+    check("it is offered no second display, and the version is as without a map", 11 not in p.services and p.asked == 43, (list(p.services), p.asked))
     p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "Main St"), (2, 1), (3, 4))); advance(3000)
     check("the turn is still told in words", any("Main St" in t for t in Dim.shown[-1][1]), Dim.shown[-1])
     check("nothing of the display's driver was touched", not Plane.calls and Plane.whose() == "car")
@@ -4324,17 +4324,15 @@ def story_265():
 
 
 def story_266():
-    """full screen: a button of the page's own for the settings on the phone's picture; plain_full = 1 in settings.txt takes it away"""
-    start(); place(4); advance(4000); p = new_phone(); plug(p); check("a picture", session(p)); [(video(p, i), advance(33)) for i in range(1, 12)]; advance(300)
-    check("at the top right, with a hole in the picture for it", (props["fullGearX"], props["fullGearY"]) == (10 + 748 - 12 - 60, 56 + 12) and (drawn[("at", 4)], drawn[("at", 6)]) == ((716, 1024 - 98), (29, 0)), (props["fullGearX"], props["fullGearY"], drawn[("at", 4)], drawn[("at", 6)]))
-    place(3); advance(600); check("the small view has its own buttons", props["fullGearX"] == -1 and drawn[("at", 6)][0] == 37, drawn[("at", 6)]); check("closed", close())
+    """the phone's own button for leaving Android Auto, the arrow on its bar: it is there for a head unit of 4.3 that names no way out of its own. Said to every phone again"""
+    start(); place(4); advance(4000); p = new_phone(); plug(p); check("a picture", session(p)); check("4.3 is said, as it comes", p.asked == 43 and "protocol 43" in the_log(), p.asked)
+    [(video(p, i), advance(33)) for i in range(1, 12)]; p.message(1, 0x8007, pb((1, 0), (2, 2), (3, 1))); advance(400); check("the phone's button is pressed: the app's pages, as ever", props["projecting"] == 0 and "the user leaves Android Auto" in the_log(), props["projecting"]); check("closed", close())
 
 
 def story_267():
-    """plain_full = 1: no button on the full picture"""
-    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("defaults = 4\r\nplain_full = 1\r\n")
-    start(); place(4); advance(4000); p = new_phone(); plug(p); check("a picture", session(p)); [(video(p, i), advance(33)) for i in range(1, 12)]; advance(300)
-    check("none, and no hole", props["fullGearX"] == -1 and drawn.get(("at", 6), (0, 0))[0] == 0, drawn.get(("at", 6)))
+    """protocol_plain = 1: 1.x is said, as from 3.5.0 to 3.8.22"""
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("defaults = 4\r\nmap_card = 1\r\nprotocol_plain = 1\r\n")
+    start(); place(4); advance(4000); p = new_phone(); plug(p); check("a picture", session(p)); check("1.x", p.asked < 10, p.asked)
 
 
 # ---- from 171 on: what happens on any day ----

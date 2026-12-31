@@ -119,8 +119,6 @@ Item {
     property int micClaim: 1                        // 1: the car is asked for its microphone, and for its noise canceler; 0: it is only opened
     property int warnY: -1                          // where the warning about calls is, above the phone's picture; -1: not shown
     property int callsQuiet: 0                      // 1: that warning is not shown
-    property int fullGearX: -1                      // that button; -1: none
-    property int fullGearY: 0
     property int carAudio: 0                        // whose sound plays: 0 not known, or not ours to change; 1 the phone's; 2 the car's, the radio say
     property int voiceSource: 0                     // 1: directions and the assistant on the car's own source for them, with its own volume
     property int voiceLater: 0                      // 1: that was chosen while the app ran, and begins with its next start
@@ -212,8 +210,7 @@ Item {
         Knob { objectName: "smallFull"; strong: true; width: plane.knobSize; height: width; sign: "full"; x: plane.fullX; y: plane.knobY; onHit: plane.openFull() }
     }
 
-    // ---- full screen: one button of ours on the picture, and in both views the warning about calls above it ----
-    Knob { objectName: "fullGear"; visible: plane.showing && !plane.small && plane.fullGearX >= 0; strong: true; width: 60; height: 60; sign: "settings"; x: plane.fullGearX; y: plane.fullGearY; onHit: plane.openSettings() }
+    // ---- the warning about calls, above the phone's picture in both views ----
     Rectangle {
         objectName: "callsWarning"; visible: plane.showing && plane.warnY >= 0; x: plane.viewX; y: plane.warnY; width: plane.viewWidth; height: 104; color: plane.card
         Text { objectName: "callsWarningText"; x: 16; width: parent.width - 16 - 362; anchors.verticalCenter: parent.verticalCenter; wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight; text: plane.tr("The phone is not connected to the car's Bluetooth: calls will not go through the car."); textFormat: Text.PlainText; color: plane.ink; font.pixelSize: 22 }

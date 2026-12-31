@@ -88,7 +88,7 @@ typedef struct {
   int mic_claim;                                       /* 1: the car is asked for its microphone and for its noise canceler, as the unit's own Qt does it, and may then refuse a call its sound; 0, as it comes: it is only opened. Not on an IHU 3.0 */
   int exact;                                           /* 1: with 1080 lines the phone lays itself out on as many points as the full-screen place has, and the picture is shown point for
                                                           point instead of being made smaller. Off as it comes: tried in one car, a V60 of 2020 with an IHU 3.2 */
-  int plain_full;                                      /* 1: no button for the settings on the phone's picture in full screen */
+  int plain_protocol;                                  /* 1: version 1.x is said to the phone unless our turn card needs 4.3, as from 3.5.0 to 3.8.22: the phone then has no button for leaving Android Auto on its bar. settings.txt only */
   int calls_quiet;                                     /* 1: no warning that the phone is not in the car's Bluetooth: "do not show again" was chosen, or the setting */
   char language[16];                                   /* "pl": of the app's texts, see lang.c. "": by itself. settings.txt only */
 } settings;

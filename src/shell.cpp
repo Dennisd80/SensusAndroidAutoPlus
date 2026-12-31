@@ -368,13 +368,7 @@ public:
     set("knobSize", knob); set("knobY", ky); set("fullX", fx); set("gearX", gx);
     if (open) session_part(part);
     session_screen(open);
-    const int own = 60;                                 /* in full screen one button of the page, for the settings: the phone's own way there is not on every phone */
-    bool gear = !small && on && !g_set.plain_full && !video_plane();
-    int ox = x + w - edge - own, oy = y + edge;
-    set("fullGearX", gear ? ox : -1); set("fullGearY", oy);
-    if (small && on) screen_holes(gx + knob / 2, ky + knob / 2, fx + knob / 2, ky + knob / 2, knob / 2 - 1, told_radio > 0);
-    else if (gear) screen_holes(ox + own / 2, oy + own / 2, ox + own / 2, oy + own / 2, own / 2 - 1, 0);
-    else screen_holes(0, 0, 0, 0, 0, 0);
+    if (small && on) screen_holes(gx + knob / 2, ky + knob / 2, fx + knob / 2, ky + knob / 2, knob / 2 - 1, told_radio > 0); else screen_holes(0, 0, 0, 0, 0, 0);
     if (on) screen_place(x, y, w, h, part); else screen_place(0, 0, 0, 0, 10000);
     if (small != smaller) { smaller = small; if (on) { LOG("[view] the phone's picture is now %dx%d at %d,%d", w, h, x, y); view->quickWindow()->update(); } }
     if (on != shown) { shown = on; LOG("[view] the phone's picture is %s", on ? "on the screen" : "not shown"); view->quickWindow()->update(); }

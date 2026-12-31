@@ -387,6 +387,10 @@ void session_open(int wireless)
     if (t_ours) { if (c.map_edge_top < card) c.map_edge_top = card; c.protocol = 43; }      /* the lowest that leaves the card out. From 5.0 on other things change as well */
     else if (c.protocol < 6) c.protocol = 6;           /* 1.1 knows nothing of displays; aasdk, which has their fields, asks for 1.6 */
   }
+  /* 4.3 for every phone, from 3.8.23: only a head unit of 4.3 or newer that names no way out of its own gets the phone's button for leaving Android Auto, the arrow
+   * down on its bar (the phone's app 18.2, read). 3.2 to 3.4 said 4.3 with our turn card, which was as it came then; since 3.5.0 the card is the navigation app's and
+   * 1.6 was said, without the button. protocol_plain = 1 in settings.txt: as from 3.5.0 to 3.8.22 */
+  if (!g_set.plain_protocol && !turn_refused && c.protocol < 43) c.protocol = 43;      /* a phone that refuses 4.3 is asked with 1.x the next time, as with our card */
   map_low = song ? 1 : g_set.map_song && wide ? -1 : 0;
   c.map_touch = wide && g_set.live_touch;
   aac_asked = c.aac = wireless && g_set.wifi_aac && !aac_refused;
