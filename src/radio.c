@@ -193,6 +193,7 @@ static DWORD radio_thread(void *unused)
         __atomic_store_n(&took_at, 0, __ATOMIC_RELEASE);      /* what was asked for has come, or something else: the next wish is a new request, not one that is "on its way" */
       }
     }
+    if (now && now == playing && now != OURS && now != CARPLAY && now != ANDROID_AUTO) station_look(now);
     u32 t = __atomic_load_n(&took_at, __ATOMIC_ACQUIRE);
     if (t && t != judged && (int)(GetTickCount() - t) > PATIENCE) {
       judged = t;

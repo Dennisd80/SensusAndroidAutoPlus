@@ -5002,6 +5002,45 @@ def story_262():
     else: check("the log says that there is none", "[lang] sv, by the unit: English, 0 texts" in the_log())
 
 
+def story_283():
+    """the car's own radio: what it is asked and answers, and what it tells the unit's menu, is read along while it plays; of the other programs only who is asked what"""
+    text = lambda t: struct.unpack("<%dI" % ((2 * len(t) + 3) // 4), t.encode("utf-16le") + b"\0\0" * (len(t) % 2)); named = lambda t: (len(t), *text(t)); info = unit_memory("UI_FUNCDB_SHAREDINFO_MEMORY", 0x43C4); at = {}
+    for i, n in enumerate(("HMIMAIN", "BT", "RADIO")): wput(info + 0x88 + 128 * i, n); at[i] = unit_memory("UI_FUNCDB_QUEUE_FUNCTION_%02d" % i, 0x10400); w32(at[i], 0x10400)
+    w32(info + 0x80, 3); told = unit_memory("UI_FUNCDB_QUEUE_EVENT", 0x40000); w32(told, 0x40000)
+    def ask(i, f, *w, answer=None):                    # the words, written; asked; answered; free again, and nothing written but a question still there
+        uc.mem_write(at[i] + 16, struct.pack("<%dI" % (1 + len(w)), f, *w)); w32(at[i] + 4, 4 + 4 * len(w)); w32(at[i] + 12, 1); advance(5)
+        if answer: uc.mem_write(at[i] + 16, struct.pack("<%dI" % len(answer), *answer)); w32(at[i] + 4, 4 * len(answer)); w32(at[i] + 12, 4); advance(5)
+        else: w32(at[i] + 4, 0)
+        w32(at[i] + 12, 0); advance(5)
+    def tell(*events):
+        b = b"".join(struct.pack("<%dI" % len(e), *e) for e in events); uc.mem_write(told + 16, b); w32(told + 4, len(b)); w32(told + 12, 1); advance(3); w32(told + 4, 0); w32(told + 12, 0); advance(3)
+    def lines(): advance(300); return [l.split("[station] ")[1] for l in the_log().splitlines() if "[station] " in l]
+    Dipo.there, Dipo.source = True, 0x11
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("defaults = 5\r\nkeep_radio = 1\r\nstation_log = 1\r\n")
+    start(); place(4); advance(1500); check("not at once", not lines()); advance(4500); l = lines(); check("the places are there, the driver display's with them, and whose they are", l[0].startswith("a trial: 4 places") and l[1] == "the car's programs: 0 HMIMAIN, 1 BT, 2 RADIO (the radio)" and l[2] == "the car plays its source 11", l)
+    n = len(lines()); ask(1, 0x50003, 7, *text("Tante Truus")); ask(1, 0x50004, answer=(1, *named("Tante Truus 06"))); check("another program: the function's number, and how a text looks", lines()[n:] == ["BT (1) is asked 50003", "BT (1) is asked 50004", 'BT (1) answers 50004 with %d bytes: 8 "Xxxxx Xxxxx 00"' % (4 * 9)], lines()[n:])
+    n = len(lines()); ask(2, 0x70009, answer=(235, *named("10160"), *named("STATION7"))); check("the radio: its words, and the station by its name", lines()[n:] == ["RADIO (2) is asked 70009: ", 'RADIO (2) answers 70009 with 40 bytes: eb 5 %s 8 %s; 8 "10160", 24 "STATION7"' % (" ".join("%x" % v for v in text("10160")), " ".join("%x" % v for v in text("STATION7")))], lines()[n:])
+    n = len(lines())
+    for _ in range(5): ask(2, 0x70002, 0, 0); advance(120); ask(2, 0x70002, 0, 2); advance(1900)
+    l = lines()[n:]; check("a button pressed five times, down and up", l == ["RADIO (2) is asked 70002: 0 0", "RADIO (2) is asked 70002: 0 2"] * 5, l)
+    n = len(lines())
+    for _ in range(40): ask(1, 0x50010, 1); advance(500)
+    check("what comes again and again is told three times", lines()[n:] == ["BT (1) is asked 50010"] * 3, lines()[n:])
+    n = len(lines()); tell((*named("RADIO"), *named("NotifyStation"), 0, 3, *named("Zender Zes")), (*named("BT"), *named("NotifyCall"), 0, 1, 2)); tell((*named("BT"), *named("NotifyName"), 0, 3, *named("Tante Truus")), (*named("Player"), *named("NotifyEnd"), 0, 0)); check("what is told to the menu: the radio's texts, and how the others look", [x.strip() for x in lines()[n:]] == ['RADIO tells the menu: NotifyStation 0 "Zender Zes"', "BT tells the menu: NotifyCall 2", 'BT tells the menu: NotifyName 0 "Xxxxx Xxxxx"', "PLAYER tells the menu: NotifyEnd"], lines()[n:])
+    n = len(lines()); Dipo.source = 0x92; advance(2500); ask(1, 0x50005, 1); ask(2, 0x70007, 1); tell((*named("RADIO"), *named("NotifyOther"), 0, 0)); advance(1000); check("the phone's sound: nothing is looked at", len(lines()) == n, lines()[n:]); Dipo.source = 0x11; advance(1000)
+    uc.mem_write(told + 16, rnd.randbytes(1024)); w32(told + 4, 0x3FFF0); advance(50); w32(told + 4, 0xFFFFFFFC); advance(50); w32(at[2] + 4, 0xFFFFFFFC); w32(at[2] + 16, 0x70055); advance(50); w32(info + 0x80, 4000); advance(6000); check("nonsense does no harm", "is asked 70055" in lines()[-1] and not Car.crashed if hasattr(Car, "crashed") else True, lines()[-2:])
+    before = [bytes(uc.mem_read(a - 4, 0x10404)) for a in at.values()] + [bytes(uc.mem_read(told - 4, 0x40004))]; advance(3000); check("nothing is written there, and no name is in the log", [bytes(uc.mem_read(a - 4, 0x10404)) for a in at.values()] + [bytes(uc.mem_read(told - 4, 0x40004))] == before and not [x for x in ("Tante", "Truus") if x in the_log()])
+    for i in range(1000): uc.mem_write(at[2] + 16, struct.pack("<2I", 0x70003, i)); advance(4)
+    check("no more than so many lines", 800 < len(lines()) <= 905 and "enough for this run" in lines()[-2], (len(lines()), lines()[-2:]))
+
+
+def story_284():
+    """as it comes nothing of that is read, whatever is said about whose sound plays"""
+    info = unit_memory("UI_FUNCDB_SHAREDINFO_MEMORY", 0x43C4); wput(info + 0x88, "RADIO"); w32(info + 0x80, 1); q = unit_memory("UI_FUNCDB_QUEUE_FUNCTION_00", 0x10400); w32(q, 0x10400); uc.mem_write(q + 16, struct.pack("<2I", 0x50009, 1)); w32(q + 12, 1)
+    Dipo.there, Dipo.source = True, 0x11
+    start(); place(4); advance(12000); check("the radio is seen to play, and nothing is read along", "plays its source 11" in the_log() and "[station]" not in the_log())
+
+
 try:
     globals()["story_" + STORY]()
     check("every thread begins at ARM code, as the program itself does", not thumb_threads, thumb_threads)

@@ -91,6 +91,7 @@ typedef struct {
                                                           point instead of being made smaller. Off as it comes: tried in one car, a V60 of 2020 with an IHU 3.2 */
   int plain_protocol;                                  /* 1: version 1.x is said to the phone unless our turn card needs 4.3, as from 3.5.0 to 3.8.22: the phone then has no button for leaving Android Auto on its bar. settings.txt only */
   int calls_quiet;                                     /* 1: no warning that the phone is not in the car's Bluetooth: "do not show again" was chosen, or the setting */
+  int station_log;                                     /* 1: a trial, see station.c. While the car's own radio plays, what the unit's programs ask each other is read along and goes to the log. 0, as it comes. settings.txt only */
   char language[16];                                   /* "pl": of the app's texts, see lang.c. "": by itself. settings.txt only */
 } settings;
 extern settings g_set;
@@ -342,6 +343,7 @@ void hud_end(void);
 /* ---- radio.c: the car's source of sound, with keep_radio ---- */
 void radio_start(void);
 void radio_dare(void);
+void station_look(int source);                         /* station.c: the car's own sound plays */
 void radio_opened(int on);                             /* the app is on the screen, or not */
 int radio_unasked(void);                               /* 1: the sound came to us because the unit opened the app, and is being given back */
 int radio_state(void);                                 /* whose sound plays: 0 not known or not to be changed, 1 the phone's, 2 the car's */
