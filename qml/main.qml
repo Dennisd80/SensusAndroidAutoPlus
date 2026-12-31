@@ -54,7 +54,7 @@ Item {
     property int dpi: 0                            // a size of the user's own, 0: as "size" says
     property int dpiNormal: 134                    // what size 100 is in dpi
     property int dpiNew: 0
-    property int asking: 0                         // a question over the settings, 1: how many dpi, 2: connect the phone anew?, 3: maps on a weak unit?
+    property int asking: 0                         // a question over the settings, 1: how many dpi, 2: connect the phone anew?, 3: maps on a weak unit?, 4: how to connect
     function pickSize(v) {
         if (v === 0) { dpiNew = dpi > 0 ? dpi : Math.round(dpiNormal * size / 100); asking = 1; }
         else if (dpi > 0 || v !== size) { command(5, v); askAnew(); }
@@ -143,7 +143,7 @@ Item {
     function openPhone() { if (pages) command(13, 0); else command(2, 0); }
     function openFull() { if (stage === 6 && projecting === 0 && pages === 0) command(2, 0); fullScreenAsked(); }      // left in the phone's menu: back to it at once
     onStageChanged: { if (stage < 7) got = stage; }
-    onConnectedChanged: { if (!connected) { got = 0; if (asking === 2) asking = 0; } }
+    onConnectedChanged: { if (!connected) { got = 0; if (asking === 2) asking = 0; } else if (asking === 4) asking = 0; }
     onLeafChanged: { asking = 0; sizeKeys.visible = false; }
     onFullChanged: { asking = 0; sizeKeys.visible = false; if (!full) advanced = false }      // the advanced settings do not stay open over the small view
     onShowingChanged: { sizeKeys.visible = false; if (showing) { leaf = 0; side = 0; advanced = false; } }
@@ -231,14 +231,45 @@ Item {
         property bool song: live && plane.songTitle !== ""
         MouseArea { anchors.fill: parent; onClicked: plane.openFull() }
         Turn { visible: tile.live && plane.guiding === 1; width: parent.width - 108; height: tile.song ? parent.height - 130 : parent.height; large: 60 }
-        Column {
+        Item {                                     // the logo in its ring, what is going on, and whose sound plays
+            id: brief
             visible: !(tile.live && plane.guiding === 1)
-            width: parent.width - 108; spacing: 10
-            y: ((tile.song ? parent.height - 130 : parent.height) - height) / 2
-            Text { width: parent.width; elide: Text.ElideRight; font.pixelSize: 40; color: plane.ink; textFormat: Text.PlainText
-                   text: tile.live ? "Android Auto" : plane.lacking ? plane.tr("One thing is missing") : plane.head }
-            Text { width: parent.width; visible: text !== ""; wrapMode: Text.WordWrap; maximumLineCount: 4; elide: Text.ElideRight; font.pixelSize: 26; color: plane.soft; textFormat: Text.PlainText
-                   text: tile.live ? plane.tr("Tap to open it") + (plane.phone !== "" ? ". " + plane.phone : "") : plane.lacking ? plane.tr("Tap to see what") : plane.detail }
+            width: parent.width; height: tile.song ? parent.height - 124 : parent.height
+            property bool ringed: !plane.lacking && height >= 150
+            Ring {
+                objectName: "tileRing"; visible: brief.ringed
+                k: Math.min(0.5, (parent.height - 8) / 420); y: (parent.height - height) / 2
+                reached: tile.live ? 7 : plane.connected ? Math.max(plane.got, 1) : 0; going: plane.connected > 0 && plane.stage < 6; failed: plane.stage === 8
+            }
+            Column {
+                x: brief.ringed ? 420 * Math.min(0.5, (parent.height - 8) / 420) + 24 : 0
+                width: parent.width - x - (tileSound.visible ? 0 : 104); spacing: 6
+                y: (parent.height - height) / 2
+                Text { width: parent.width - (tileSound.visible ? 104 : 0); elide: Text.ElideRight; wrapMode: Text.WordWrap; maximumLineCount: 2; font.pixelSize: 34; textFormat: Text.PlainText
+                       color: plane.stage === 8 ? plane.wrong : tile.live ? plane.good : plane.ink
+                       text: tile.live ? "Android Auto" : plane.lacking ? plane.tr("One thing is missing") : plane.head }
+                Text { width: parent.width - (tileSound.visible ? 104 : 0); visible: text !== ""; wrapMode: Text.WordWrap; maximumLineCount: tileSound.visible ? 2 : 5; elide: Text.ElideRight; font.pixelSize: text.length > 90 ? 22 : 24; color: plane.soft; textFormat: Text.PlainText
+                       text: tile.live ? plane.tr("Tap to open it") + (plane.phone !== "" ? ". " + plane.phone : "") : plane.lacking ? plane.tr("Tap to see what") : plane.detail }
+                Item { width: 1; height: 8; visible: tileSound.visible }
+                Rectangle {                        // as on the full page, without its name: there is no room for it
+                    id: tileSound
+                    objectName: "tileAudio"
+                    visible: plane.carAudio > 0 && !plane.lacking && !plane.videoBad
+                    width: Math.min(parent.width, 444); height: 60; radius: 30; color: plane.card
+                    property real part: (width - 8) / 2
+                    Rectangle { x: plane.carAudio === 1 ? 4 + tileSound.part : 4; y: 4; width: tileSound.part; height: 52; radius: 26; color: plane.chosen; Behavior on x { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } } }
+                    Repeater {
+                        model: ["Car audio", "AA"]
+                        Item {
+                            x: 4 + index * tileSound.part; y: 4; width: tileSound.part; height: 52
+                            property bool mine: (plane.carAudio === 1) === (index === 1)
+                            Rectangle { anchors.fill: parent; radius: 26; color: plane.overTonal; opacity: half.pressed ? 0.12 : 0 }
+                            Text { anchors.centerIn: parent; text: plane.tr(modelData); color: parent.mine ? plane.overChosen : plane.soft; font.pixelSize: 22 }
+                            MouseArea { id: half; anchors.fill: parent; anchors.topMargin: -8; anchors.bottomMargin: -8; onClicked: { if (!parent.mine) plane.command(36, index === 1 ? 1 : 2); } }
+                        }
+                    }
+                }
+            }
         }
         Song { visible: tile.song; anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                height: 110 }
@@ -276,7 +307,7 @@ Item {
                     Ring {
                         id: ring
                         objectName: "ring"
-                        k: status.turn && status.song ? 0.36 : status.turn || status.song ? 0.5 : status.live ? 0.7 : !plane.connected ? (plane.wireless ? 0.52 : 0.72) : 0.82
+                        k: status.turn && status.song ? 0.36 : status.turn || status.song ? 0.5 : status.live ? 0.7 : !plane.connected ? 0.78 : 0.82
                         anchors.horizontalCenter: parent.horizontalCenter
                         reached: status.steps; going: status.under; failed: plane.stage === 8
                         Behavior on k { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
@@ -311,9 +342,13 @@ Item {
                             : plane.videoBad === 3 ? plane.tr("The car's video decoder does not start. Unplug the phone, wait ten seconds and plug it in again.")
                             : plane.videoBad ? plane.tr("The car's video decoder could not be used. The log says at which step.") : status.live ? plane.phone : plane.detail
                     }
-                    Item { width: 1; height: 10; visible: ways.visible }
-                    Text { id: ways; objectName: "homeWays"; anchors.horizontalCenter: parent.horizontalCenter; visible: !plane.connected; width: 600; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; maximumLineCount: 10; elide: Text.ElideRight; textFormat: Text.PlainText; color: plane.faint; font.pixelSize: text.length > 300 ? 19 : 21; lineHeight: 1.1; text: (plane.wireless && plane.byItself ? "By cable: plug the phone in and unlock it." : plane.tr("By cable: plug the phone in and unlock it. It does not matter if it is plugged in already. While this app is open, the car's own Android Auto leaves the phone alone."))
-                           + (!plane.wireless ? "" : plane.byItself ? "\n\nWithout a cable: pair the phone with the car's Bluetooth, leave its Wi-Fi on and turn on its Bluetooth tethering. The car's internet connection must be Bluetooth." : plane.air === 3 ? "\n\nWithout a cable: that part of the app does not start. In Homebrew, remove Android Auto+, restart the car's screen and install it again." : plane.air ? "\n\nWithout a cable: that part of the app does not run yet. It is being started, which can take half a minute." : "\n\n" + plane.tr("By Wi-Fi: join the car to the phone's hotspot. In Android Auto's settings on the phone, tap Version ten times for the developer mode, then menu: Start head unit server.")) }
+                    Item {                         // how to connect: for who asks, not for everybody every time
+                        objectName: "homeHow"
+                        visible: !plane.connected && !plane.videoBad
+                        anchors.horizontalCenter: parent.horizontalCenter; width: how.width + 48; height: 60
+                        Text { id: how; anchors.centerIn: parent; text: plane.tr("How to connect"); textFormat: Text.PlainText; color: plane.accent; font.pixelSize: 24; opacity: howArea.pressed ? 0.6 : 1 }
+                        MouseArea { id: howArea; anchors.fill: parent; onClicked: plane.asking = 4 }
+                    }
                     Item { width: 1; height: 22; visible: sound.visible }
                     Row {                          // whose sound: the car's own, or Android Auto's
                         id: sound
@@ -524,8 +559,11 @@ Item {
             Column {
                 id: words
                 x: 28; y: 28; width: parent.width - 56; spacing: 24
-                Text { width: parent.width; color: plane.ink; font.pixelSize: 34; text: plane.asking === 1 ? plane.tr("Size in dpi") : plane.asking === 3 ? plane.tr("This head unit lacks power") : plane.tr("Reconnect the phone?") }
-                Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 25
+                Text { width: parent.width; color: plane.ink; font.pixelSize: 34; text: plane.asking === 4 ? plane.tr("How to connect") : plane.asking === 1 ? plane.tr("Size in dpi") : plane.asking === 3 ? plane.tr("This head unit lacks power") : plane.tr("Reconnect the phone?") }
+                Text { objectName: "homeWays"; visible: plane.asking === 4; width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 24; lineHeight: 1.15; textFormat: Text.PlainText
+                       text: (plane.wireless && plane.byItself ? "By cable: plug the phone in and unlock it." : plane.tr("By cable: plug the phone in and unlock it. It does not matter if it is plugged in already. While this app is open, the car's own Android Auto leaves the phone alone."))
+                           + (!plane.wireless ? "" : plane.byItself ? "\n\nWithout a cable: pair the phone with the car's Bluetooth, leave its Wi-Fi on and turn on its Bluetooth tethering. The car's internet connection must be Bluetooth." : plane.air === 3 ? "\n\nWithout a cable: that part of the app does not start. In Homebrew, remove Android Auto+, restart the car's screen and install it again." : plane.air ? "\n\nWithout a cable: that part of the app does not run yet. It is being started, which can take half a minute." : "\n\n" + plane.tr("By Wi-Fi: join the car to the phone's hotspot. In Android Auto's settings on the phone, tap Version ten times for the developer mode, then menu: Start head unit server.")) }
+                Text { visible: plane.asking !== 4; width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 25
                        text: plane.asking === 1 ? plane.tr("Higher is larger. Normal is %d.").replace("%d", plane.dpiNormal)
                            : plane.asking === 3 ? plane.tr("Don't expect good performance with maps on the driver display.")
                            : plane.tr("The change shows after that. Music stops for a few seconds.") }
@@ -537,8 +575,9 @@ Item {
                     Press { width: 104; label: "+1"; onHit: plane.step(1) }
                     Press { width: 104; label: "+10"; onHit: plane.step(10) }
                 }
+                Press { visible: plane.asking === 4; width: 604; strong: true; label: "Close"; onHit: plane.asking = 0 }
                 Row {
-                    spacing: 16
+                    visible: plane.asking !== 4; spacing: 16
                     Press { width: 294; label: plane.asking === 2 ? "Later" : "Cancel"; onHit: plane.asking = 0 }
                     Press { width: 294; strong: true; label: plane.asking === 1 ? "Use this size" : plane.asking === 3 ? "Turn on anyway" : "Reconnect"
                             onHit: { if (plane.asking === 1) plane.pickDpi(); else if (plane.asking === 3) plane.mapsOn(); else plane.connectAnew(); } }

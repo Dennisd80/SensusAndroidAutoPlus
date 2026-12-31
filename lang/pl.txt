@@ -203,3 +203,5 @@ OK = OK
 Call warning = Ostrzeżenie o rozmowach
 On = Włączone
 AA = AA
+How to connect = Jak połączyć
+Close = Zamknij

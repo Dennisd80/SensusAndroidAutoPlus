@@ -203,3 +203,5 @@ OK = 確定
 Call warning = 通話警告
 On = 開
 AA = AA
+How to connect = 如何連線
+Close = 關閉

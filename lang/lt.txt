@@ -203,3 +203,5 @@ OK = Gerai
 Call warning = Įspėjimas dėl skambučių
 On = Įjungta
 AA = AA
+How to connect = Kaip prisijungti
+Close = Užverti

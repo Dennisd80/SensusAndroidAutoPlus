@@ -14,8 +14,6 @@ Item {
     width: 420 * k; height: 420 * k
     onDoneChanged: { if (done && visible) arrival.restart(); }
 
-    Image { anchors.centerIn: parent; width: parent.width * 1.5; height: width; smooth: true; source: "icons/halo.png"; opacity: me.done || me.failed ? 0 : me.reached > 0 ? 1 : 0.55; Behavior on opacity { NumberAnimation { duration: 500 } } }
-    Image { anchors.centerIn: parent; width: parent.width * 1.5; height: width; smooth: true; source: "icons/halo-done.png"; opacity: me.done ? 1 : 0; Behavior on opacity { NumberAnimation { duration: 500 } } }
     Image {
         id: wave
         anchors.fill: parent; smooth: true; source: "icons/wave.png"; opacity: 0
