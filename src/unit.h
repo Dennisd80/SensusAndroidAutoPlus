@@ -100,6 +100,7 @@ void usb_start(void);                                  /* looks for the phone, a
 void usb_go(void);
 void usb_end(void);                                    /* the app leaves */
 void usb_retry(void);                                  /* the user wants another try */
+void usb_resumed(void);                                /* the unit has slept: look again if waiting for a phone */
 void usb_wake(void);                                   /* there is something to send */
 enum { PHONE_NONE, PHONE_OURS, PHONE_CARS, PHONE_COMING };
 int usb_phone(void);                                   /* the phone on the cable: none as an accessory, ours, the car's own Android Auto has it, or it is on its way from that one to us */

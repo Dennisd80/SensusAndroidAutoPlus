@@ -28,6 +28,7 @@ typedef struct { DWORD type; WORD flags, vendor, product, language; wchar_t make
 typedef char size_check[sizeof(aoap_device) == 0x30C ? 1 : -1];
 
 static HANDLE aoa = INVALID_HANDLE_VALUE, wake, car_events[3];
+static lock driver_lk;                                 /* the listener asks for RESULT while the reader may change the handle */
 static aoap_device phone;                              /* what the driver was last told of; vendor 0: nothing yet */
 static volatile int answer = -1;                       /* the driver's word on the last switch-over: 0 done, others are its errors, -1 none yet */
 static volatile u32 attached, kept;                    /* how often the driver has told this app, and not the car's, of a phone and of its data */
@@ -53,11 +54,15 @@ static int control(DWORD code, void *in, DWORD in_n, void *out, DWORD out_n, DWO
 }
 static int cable(void) { DWORD v = 0; return aoa != INVALID_HANDLE_VALUE && control(CONNECTED, 0, 0, &v, 4, 0) && v == 1; }
 
+static HANDLE open_aoa(void)
+{
+  return CreateFileW(L"AOA1:", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
+}
 static int open_driver(void)
 {
   static int told;
   if (aoa != INVALID_HANDLE_VALUE) return 1;
-  aoa = CreateFileW(L"AOA1:", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
+  aoa = open_aoa();
   if (aoa == INVALID_HANDLE_VALUE) {
     if (!told++) LOGE("[usb] the driver AOA1: cannot be opened, error %u. Without it no phone can be reached by cable", GetLastError());
     return 0;
@@ -92,8 +97,12 @@ static DWORD keep_car_out(void *unused)
     else if (k == 2) {
       static aoap_device r;
       DWORD got = 0;
-      if (control(RESULT, 0, 0, &r, sizeof r, &got)) { answer = (int)r.type; LOG("[usb] the driver has asked the phone to switch over: answer %d (0 is good), vendor %04x product %04x", r.type, r.vendor, r.product); }
-      else LOG("[usb] the driver has asked the phone to switch over, but does not tell how it went, error %u", GetLastError());
+      lock_in(&driver_lk);
+      int ok = control(RESULT, 0, 0, &r, sizeof r, &got);
+      DWORD e = GetLastError();
+      lock_out(&driver_lk);
+      if (ok) { answer = (int)r.type; LOG("[usb] the driver has asked the phone to switch over: answer %d (0 is good), vendor %04x product %04x", r.type, r.vendor, r.product); }
+      else LOG("[usb] the driver has asked the phone to switch over, but does not tell how it went, error %u", e);
     }
     else if (k != WAIT_TIMEOUT) Sleep(1000);
   }
@@ -374,6 +383,52 @@ static DWORD writer(void *unused)
 }
 void usb_wake(void) { if (wake) SetEvent(wake); }
 void usb_retry(void) { again = 1; }
+static volatile int resumed;
+void usb_resumed(void)
+{
+  if (!__atomic_load_n(&session_live, __ATOMIC_ACQUIRE)) __atomic_store_n(&resumed, 1, __ATOMIC_RELEASE);
+}
+
+static void reset_accessory(void)
+{
+  DWORD on = 1;
+  int r = control(RESET_PORT, &on, 4, 0, 0, 0);
+  LOG("[usb] reset of the accessory: %d, error %u", r, GetLastError());
+}
+
+/* An adapter left in the socket can be missing both from DUM and from the first handle on AOA1:. Try a fresh one while the reader is idle.
+ * With no connection, only the driver's own description of an Android accessory with data justifies a reset, once. Leave the driver's list
+ * alone: a phone on that list need not be the one in the socket. The ordinary search picks up whatever comes back. */
+static void look_again(int *reset)
+{
+  HANDLE fresh = open_aoa();
+  if (fresh == INVALID_HANDLE_VALUE) { LOGE("[usb] cannot open AOA1: again, error %u", GetLastError()); return; }
+  DWORD connected = 0, got = 0;
+  if (!DeviceIoControl(fresh, CONNECTED, 0, 0, &connected, 4, &got, 0) || connected > 1 || cable()) {
+    CloseHandle(fresh);
+    return;
+  }
+  lock_in(&driver_lk);
+  HANDLE old = aoa;
+  aoa = fresh;
+  lock_out(&driver_lk);
+  CloseHandle(old);
+  if (connected) { LOG("[usb] the fresh handle on AOA1: sees an accessory"); return; }
+  BYTE info[INFO_SIZE] = { 0 };
+  if (!control(DEVICE_INFO, 0, 0, info, sizeof info, &got) || got < 0x46 || got > sizeof info) {
+    LOG("[usb] the fresh handle on AOA1: sees no accessory");
+    return;
+  }
+  WORD vendor, product;
+  memcpy(&vendor, info + 0x42, 2); memcpy(&product, info + 0x44, 2);
+  LOG("[usb] no connection on AOA1: but vendor %04x product %04x", vendor, product);
+  if (*reset || vendor != 0x18D1 || (product != 0x2D00 && product != 0x2D01 && product != 0x2D04 && product != 0x2D05)) return;
+  plugged p;
+  look(&p);
+  if (p.there || cable() || !g_set.take_over) return;
+  *reset = 1;
+  reset_accessory();
+}
 
 /* The car's own app takes this reset for a phone being unplugged and empties the driver's list, and then nobody asks the phone when it is back. So one that
  * this app has not switched over itself is learned from that list while it is still there: await_accessory() puts it on again. */
@@ -381,15 +436,13 @@ static int reconnect(void)
 {
   static aoap_device was[20];
   plugged beside;
-  DWORD on = 1;
   int now_quick = quick();
   if (now_quick) {
     look(&beside);                                     /* the accessory itself is not among these */
     if (registered(was, 20) == 1 && was[0].vendor && was[0].serial[0]) to_register(was[0].vendor, was[0].serial);
     answer = -1;
   }
-  int r = control(RESET_PORT, &on, 4, 0, 0, 0);
-  LOG("[usb] reset of the accessory: %d, error %u", r, GetLastError());
+  reset_accessory();
   for (int i = 0; i < 300 && cable(); i++) Sleep(10);
   if (await_accessory(10000, 0, now_quick ? &beside : 0)) return 1;
   LOGE("[usb] the phone has not come back by itself");
@@ -587,6 +640,10 @@ static DWORD reader(void *unused)
     for (int i = 0; i < 10 && !__atomic_load_n(&page_up, __ATOMIC_ACQUIRE); i++) Sleep(25);
   }
   if (!quick()) Sleep(1500);                           /* the unit's libraries set themselves up while the window comes up */
+  static const u32 at[] = { 4000, 12000, 30000 };      /* while waiting for a phone, from the time the page is up */
+  enum { LOOKS = sizeof at / sizeof *at };
+  int probe = 0, reset = 0;
+  u32 started = GetTickCount();
   open_driver();
   LOG("[usb] at the start: %s", cable() ? "a phone is connected as an accessory" : "no accessory");
   registered(known, 20);
@@ -601,7 +658,9 @@ static DWORD reader(void *unused)
     }
     if (aoa == INVALID_HANDLE_VALUE) open_driver();
     if (aoa != INVALID_HANDLE_VALUE) keep_car_out_start();
+    if (__atomic_exchange_n(&resumed, 0, __ATOMIC_ACQ_REL)) { started = GetTickCount(); probe = reset = 0; }
     if (cable()) {
+      probe = LOOKS;
       if (!mine) for (int i = 0; i < (switched ? 50 : 25) && attached == mark; i++) Sleep(10);      /* the event comes a moment after the state */
       switched = 0;
       if (!mine && attached == mark && held_by_service()) { mine = 1; LOG("[usb] this phone was kept for the app while it was closed: the car's own Android Auto has not had it"); }
@@ -671,7 +730,16 @@ static DWORD reader(void *unused)
       }
       away = !now.there && before.there && tries >= 2;
     }
-    if (again) { again = 0; held = 0; air_at = 0; tries = 0; since = GetTickCount(); LOG("[usb] looking again"); registered(known, 20); listed = 0; }
+    if (again) {
+      again = 0; held = 0; air_at = 0; tries = 0; since = GetTickCount(); LOG("[usb] looking again"); registered(known, 20); listed = 0;
+      started = since - at[0]; probe = reset = 0;       /* the first look at once */
+    }
+    if (!before.there && quick() && g_set.take_over && aoa != INVALID_HANDLE_VALUE && probe < LOOKS &&
+        GetTickCount() - started >= at[probe] && !__atomic_load_n(&writing, __ATOMIC_SEQ_CST)) {
+      probe++;
+      look_again(&reset);
+      continue;
+    }
     /* no cable: a phone that has come by itself, or one that waits on the Wi-Fi network? */
     if (g_set.wireless && net_guest()) {
       by_air = 1;
@@ -746,6 +814,7 @@ void usb_start(void)
 {
   wake = CreateEventW(0, 0, 0, 0);
   lock_init(&box_lk);
+  lock_init(&driver_lk);
   ui_link(0, "Starting", "");
   thread_start("usb reader", reader, 0, 256 * 1024, 240);
 }

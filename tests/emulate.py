@@ -346,6 +346,7 @@ class Usb:                                             # aoap.dll and the bus, a
     unheard, reset_at, talk_at = 0, 0, 0                # when an event nobody waits for goes to the car's app; when the accessory was last reset, and read from
     empties = False                                    # the car's app empties the driver's list when an accessory is reset, too (seen in the logs of 26 to 29 December)
     beside = None                                      # a phone in the other socket, DUM3:, which the driver does not care for: a reset does nothing
+    opens, stale, hidden, info = 0, set(), False, None  # an adapter left in the socket: an old handle sees nothing, or only AOA1: can name it
 
 
 class Dipo:                                            # the car's own CarPlay, which knows what plays; and the unit's audio manager
@@ -603,11 +604,13 @@ def on_call(_uc, at, _size, _):
     # files
     elif n == "CreateFileW":
         name, w, how = wstr(arg(0)), arg(1) & 0x40000000, arg(4)
-        if name == "AOA1:": r = handle("aoa") if not missing & {"AOA1:"} else 0xFFFFFFFF; last_error = 2 if r == 0xFFFFFFFF else 0
+        if name == "AOA1:":
+            r = handle("aoa") if not missing & {"AOA1:"} else 0xFFFFFFFF; last_error = 2 if r == 0xFFFFFFFF else 0
+            Usb.opens += 1
         elif name == "DTD1:": r = handle("dtd") if "DTD1:" not in Plane.fails else 0xFFFFFFFF; last_error = 55
         elif name in ("VDP1:", "CPM1:"): r = handle(name) if unit30 and unit30.open(name) else 0xFFFFFFFF; last_error = 0 if r != 0xFFFFFFFF else 55
         elif name.startswith("DUM"):
-            there = name == "DUM%d:" % Usb.place and Usb.there and not Usb.connected and not Usb.back_at and not Usb.enum_at
+            there = name == "DUM%d:" % Usb.place and Usb.there and not Usb.connected and not Usb.back_at and not Usb.enum_at and not Usb.hidden
             r = handle("dum") if there else handle("beside") if name == "DUM3:" and Usb.beside else 0xFFFFFFFF; last_error = 0 if r != 0xFFFFFFFF else 55
         else:
             p = real(name)
@@ -1109,6 +1112,13 @@ def attach():
 
 def aoa_control(_h, code, inp, _n, out, out_n, got):
     global last_error
+    if _h in Usb.stale:
+        if code == 0x80002024: w32(out, 0); return 1
+        last_error = 6; return 0
+    if files[_h] == "aoa" and code == 0x0022200C and Usb.info:
+        vid, pid, size = Usb.info
+        b = bytearray(0x352); struct.pack_into("<HH", b, 0x42, vid, pid)
+        uc.mem_write(out, bytes(b)); w32(got, size); return 1
     if files[_h] in ("dum", "beside"):
         if code == 0x0022200C:
             assert out_n == 0x352; vid, pid, serial = Usb.ident if files[_h] == "dum" else Usb.beside; b = bytearray(0x352); b[0x42:0x46] = struct.pack("<HH", vid, pid); b[0x4C] = 1
@@ -2134,7 +2144,8 @@ def story_185():
 
 def story_186():
     """an IHU 3.0 keeps the waits it was tried with"""
-    missing.add("libomxr_core.dll"); Usb.stock = True; start(); place(4); advance(4000); check("nothing before the page", "before the page is up" not in the_log())
+    missing.add("libomxr_core.dll"); Usb.stock = True; start(); place(4); advance(8000); check("nothing before the page", "before the page is up" not in the_log())
+    check("the driver is opened just once on a 3.0", Usb.opens == 1)
     p = new_phone(); plug(p); t = now; until(lambda: Usb.resets, 20000); check("the car gets its four seconds (%d ms)" % (now - t), 4000 <= now - t <= 5600, now - t)
     check("then it is ours", until(lambda: Usb.connected, 5000) and session(Usb.phone), the_log()[-1500:])
 
@@ -4719,6 +4730,56 @@ def story_254():
     Box.away = p.silent = True; n = Usb.accessory_resets; ok = until(lambda: Usb.accessory_resets == n + 2, 90000); unplug(); advance(15000)
     Box.away, n = "mute", Box.mute; plug(new_phone(), "ZY22ABCDE", 0x22B8); ok = ok and until(lambda: Box.mute > n, 30000); n = resets_in(180000)
     check("taken out during a reset, and later another one that says nothing: tried once more, as any phone, and left in peace", ok and n == 1, (ok, n, the_log()[-600:]))
+
+
+def story_255():
+    """an adapter is there already, with no event and no word of it on the first handle"""
+    start(); place(4); advance(500)
+    Usb.stale = {h for h, f in files.items() if f == "aoa"}
+    p = new_phone(); plug(p); Usb.enum_at = 0; Usb.connected = True; Usb.known = [known_phone()]
+    advance(2000); check("waiting on the first handle", Usb.stale and Usb.opens == 1 and props["head"] == "Connect your phone")
+    check("found on the next one, up to pictures", session(p, 20000) and Usb.opens == 2, the_log()[-1200:])
+    advance(16000); check("the old handle is closed, the new one stays", not Usb.stale.intersection(files) and Usb.opens == 2 and props.get("stage") == 6)
+
+
+def story_256():
+    """there is no DUM and the driver says no connection, but it can still name an Android accessory"""
+    p = new_phone(); plug(p); Usb.enum_at = 0; Usb.hidden = True; Usb.info = (0x18D1, 0x2D00, 0x352); Usb.known = [known_phone()]
+    start(); place(4); advance(2500); check("the driver gets time to start", not Usb.accessory_resets)
+    check("one reset of the accessory brings it back", session(p, 20000) and Usb.accessory_resets == 1 and not Usb.resets, the_log()[-1200:])
+
+
+def story_257():
+    """a list entry, a hub, an audio device and an incomplete answer never call for a reset"""
+    global clock_ahead
+    Usb.known = [known_phone()]; Usb.info = (0x0424, 0x2530, 0x352)
+    start(); place(4); advance(8000); Usb.info = (0x18D1, 0x2D02, 0x352); advance(10000); Usb.info = (0x18D1, 0x2D00, 0x44); advance(20000)
+    check("three looks, no reset, just one open handle", Usb.opens == 4 and not Usb.accessory_resets and list(files.values()).count("aoa") == 1, Usb.opens)
+    advance(150000); check("no more by itself", Usb.opens == 4)
+    clock_ahead += 7200; advance(8000); check("one more after sleep", Usb.opens == 5 and not Usb.accessory_resets, Usb.opens)
+    emit("command(int,int)", 1, 0); advance(1500); check("Try again looks at once", Usb.opens == 6 and not Usb.accessory_resets, Usb.opens)
+
+
+def story_258():
+    """a silent accessory gets just one reset, and a phone can still turn up later"""
+    p = new_phone(); plug(p); Usb.enum_at = 0; Usb.hidden = True; Usb.info = (0x18D1, 0x2D01, 0x352)
+    start(); place(4); advance(45000); check("one reset only", Usb.accessory_resets == 1 and not Usb.resets, Usb.accessory_resets)
+    Usb.hidden = False; Usb.info = None; check("the usual search still finds the phone", session(p), the_log()[-1200:])
+
+
+def story_259():
+    """the adapter is left to the car when take_over is off"""
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w").write("take_over = 0\n")
+    Usb.info = (0x18D1, 0x2D00, 0x352); start(); place(4); advance(8000); emit("command(int,int)", 1, 0); advance(35000)
+    check("no fresh handle or reset", Usb.opens == 1 and not Usb.accessory_resets)
+
+
+def story_260():
+    """the driver refuses a second handle while the first is open"""
+    start(); place(4); advance(1000); old = {h for h, f in files.items() if f == "aoa"}
+    missing.add("AOA1:"); advance(5000)
+    check("the first handle is kept", old and old.issubset(files) and Usb.opens == 2, Usb.opens)
+    p = new_phone(); plug(p); check("a phone on the cable still works", session(p) and Usb.opens == 2, the_log()[-1200:])
 
 
 try:

@@ -467,6 +467,7 @@ private:
     tick = t; clock = c;
     if (!woke) return;
     LOG("[view] %d s by the ticks and %d s by the clock have gone by at once", ticks_gone, clock_gone);
+    usb_resumed();
     startedByCar("the unit has slept");
   }
 
