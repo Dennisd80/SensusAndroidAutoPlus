@@ -637,7 +637,8 @@ static DWORD reader(void *unused)
         if (pause) { LOG("[usb] it has failed %d times in a row: asked again in %u s", failed, pause / 1000); ui_link(1, "It did not work", "The phone or its adapter is not ready. It is asked again by itself, or at once with Try again."); }
         else {
           LOG("[usb] waiting for the button or for the phone to be plugged in again");
-          if (failed && (worked || refusing)) ui_link(1, "It did not work", "The phone or its adapter is not ready. Press Try again, or plug it in again.");
+          if (failed && worked) ui_link(1, "It did not work", "The phone or its adapter is not ready. Press Try again, or plug it in again.");
+          else if (failed && session_refused()) ui_link(1, "It did not work", "The phone or adapter refused the connection. It may not accept the certificate. Check the log.");
         }
         while (cable() && !again && !(pause && GetTickCount() - from >= pause)) { Sleep(200); took_check(); }
         if (!pause || again) failed = 0;

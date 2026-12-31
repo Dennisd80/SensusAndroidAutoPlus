@@ -3157,7 +3157,8 @@ def story_221():
     check("its phone is there: connected, with no button and nothing taken out", ok and session(Usb.phone), (Usb.phone.stage, props["head"], props["detail"])); drive(Usb.phone)
     unplug(); advance(4000); Box.away = True; plug(new_phone()); n, m = resets_in(330000), resets_in(180000)
     check("another one that never has a phone: asked seven times more, then left in peace", (n, m) == (7, 0) and "waiting for the button" in the_log(), (n, m, the_log()[-600:]))
-    left_alone()
+    check("a persistent refusal before the first connection: check the certificate and the log (#39)",
+          "may not accept the certificate" in props["detail"] and "log" in props["detail"] and "by itself" not in props["detail"], props["detail"])
     unplug(); Box.away, n = "mute", Box.mute; Air.gateway, Air.server = "192.168.43.1", True; ok = until(lambda: Box.mute > n and not Air.open, 90000); Air.server = False
     plug(new_phone()); ok = ok and until(lambda: Box.mute > n + 1, 30000); n = resets_in(180000)
     check("one that says nothing, over Wi-Fi and then on the cable, is not taken for the adapter of before", ok and n == 0, (ok, n, the_log()[-600:]))
