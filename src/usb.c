@@ -524,7 +524,7 @@ static int talk(void)                                  /* 1: the connection brok
           kept - kept_then, now - wrote_at, w ? "one is under way" : "none is under way");
       if (!by_air) { int a = control(READ_TIMEOUT, &ms, 4, 0, 0, 0), c = control(READ_RETURN, &one, 4, 0, 0, 0); if (hushed == 1) LOG("[link] the driver is told again how to read: %d %d", a, c); }
     }
-    if (now - tick >= 100) { tick = now; session_tick(); took_check(); }
+    if (now - tick >= 100) { tick = now; session_tick(); took_check(); if (!by_air) behind_wired(); }
     /* a new start: the phone is told, and gets half a second to say goodbye */
     if (again && !leaving) { again = 0; leaving = 1; left = now; LOG("[usb] a new start is wanted"); session_bye(); }
     if (leaving && now - left > 500) session_drop("started again");
@@ -537,6 +537,16 @@ static int talk(void)                                  /* 1: the connection brok
   if (!leaving) { tally_tell(GetTickCount() - told_at); box_tell(); }
   LOG("[link] the session is over, %u bytes were read", bytes);
   return broke;
+}
+
+/* A phone whose Android Auto starts anew goes from the cable, and is an accessory again 4 to 8 s later (eleven times in a car). Over Wi-Fi it answers at once, but only until then: that made two
+ * new connections of one, and each time Waze had to be told anew to guide. So one that was on the cable a moment ago is waited for there first */
+#define CABLE_BACK 9000
+static u32 cable_gone;                                 /* when it went; 0: it did not, or was waited for long enough */
+static int cable_comes(void)
+{
+  if (cable_gone && (int)(GetTickCount() - cable_gone) >= CABLE_BACK) { cable_gone = 0; LOG("[usb] it does not come back on the cable: Wi-Fi is looked at too"); }
+  return cable_gone != 0;
 }
 
 static DWORD reader(void *unused)
@@ -577,6 +587,7 @@ static DWORD reader(void *unused)
   if (!quick()) Sleep(1500);                           /* the unit's libraries set themselves up while the window comes up */
   open_driver();
   LOG("[usb] at the start: %s", cable() ? "a phone is connected as an accessory" : "no accessory");
+  if (!cable() && behind_cable()) cable_gone = GetTickCount() | 1;      /* the app or its stand-in had it there a moment ago */
   registered(known, 20);
   took_before();
   thread_start("usb writer", writer, 0, 0, 245);
@@ -605,7 +616,7 @@ static DWORD reader(void *unused)
         /* to the car's app that was a phone being unplugged: it puts its picture and the decoder away by itself, and gets the time for it */
         while (old_unit() && cable() && GetTickCount() - asked < LET_GO) Sleep(100);
       }
-      mine = 1; mark = attached; listed = 1; now_is(PHONE_OURS);
+      mine = 1; mark = attached; listed = 1; now_is(PHONE_OURS); cable_gone = 0;
       ui_link(1, "Phone connected", "");
       u32 began = GetTickCount();
       stuck = 0;
@@ -616,7 +627,7 @@ static DWORD reader(void *unused)
       if (GetTickCount() - began > 60000) failed = 0;  /* it went well for long: the next failure is a first one again */
       failed = stage == AA_FAILED || stuck ? failed + 1 : 0;
       LOG("[usb] kept from the car's own Android Auto so far: %u connections, %u times data", attached, kept);
-      if (!cable()) { mine = 0; now_is(PHONE_NONE); tries = 0; since = GetTickCount(); looked = since - 500; memset(&before, 0, sizeof before); continue; }     /* what is there now is judged anew */
+      if (!cable()) { cable_gone = GetTickCount() | 1; mine = 0; now_is(PHONE_NONE); tries = 0; since = GetTickCount(); looked = since - 500; memset(&before, 0, sizeof before); continue; }     /* what is there now is judged anew */
       if (!crossed) crossings = 0;
       if (crossed && burnt) { ask_for_plug(); mine = 0; since = GetTickCount(); continue; }
       if (crossed) took(1);
@@ -644,7 +655,7 @@ static DWORD reader(void *unused)
       }
       away = !now.there && before.there && tries >= 2;
     }
-    if (again) { again = 0; held = 0; air_at = 0; tries = 0; since = GetTickCount(); LOG("[usb] looking again"); registered(known, 20); listed = 0; }
+    if (again) { again = 0; held = 0; air_at = 0; cable_gone = 0; tries = 0; since = GetTickCount(); LOG("[usb] looking again"); registered(known, 20); listed = 0; }
     /* no cable: a phone that has come by itself, or one that waits on the Wi-Fi network? */
     if (g_set.wireless && net_guest()) {
       by_air = 1;
@@ -664,7 +675,7 @@ static DWORD reader(void *unused)
       continue;
     }
     if (told_until && (int)(GetTickCount() - told_until) > 10000) { told_until = 0; told = 0; }
-    if (g_set.wireless && !held && (!before.there || tries >= 2) && GetTickCount() - air_at > 3000) {
+    if (g_set.wireless && !held && (!before.there || tries >= 2) && GetTickCount() - air_at > 3000 && !cable_comes()) {
       told = 0;
       if (net_find(air, sizeof air)) {
         __atomic_store_n(&by_air, 1, __ATOMIC_RELEASE);
@@ -687,7 +698,8 @@ static DWORD reader(void *unused)
     if (!before.there) {
       if (!listed) { listed = 1; list_devices(); }
       if (GetTickCount() - seen_list > 30000) { seen_list = GetTickCount(); registered(known, 20); }
-      if (!told) ui_link(0, "Connect your phone", g_set.wireless && net_comes(come, sizeof come, why_not, sizeof why_not) == 3 ? why_not : g_set.wireless && air[0] ? air : aoa == INVALID_HANDLE_VALUE ? "The unit's USB driver for phones cannot be opened: only Wi-Fi is possible."
+      if (!told) ui_link(0, "Connect your phone", g_set.wireless && cable_gone && !net_waits() ? "It was on the cable a moment ago: it is waited for there first, then on Wi-Fi."
+              : g_set.wireless && net_comes(come, sizeof come, why_not, sizeof why_not) == 3 ? why_not : g_set.wireless && air[0] ? air : aoa == INVALID_HANDLE_VALUE ? "The unit's USB driver for phones cannot be opened: only Wi-Fi is possible."
               : g_set.wireless && net_comes(come, sizeof come, why_not, sizeof why_not) == 2 ? why_not
               : g_set.wireless && net_waits() && !g_set.hotspot[0] ? "Plug it in and unlock it. Without a cable: first type in the address of the car's hotspot, under Settings."
               : g_set.wireless && net_waits() ? "It connects by itself once the car has it in Bluetooth and gets its internet from it. Or plug it in and unlock it."

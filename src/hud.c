@@ -633,9 +633,10 @@ int hud_trouble(void)
   return absent ? HUD_ABSENT : HUD_FINE;
 }
 
+int hud_line(void) { return g_set.hud_guidance && !old_unit() && hud_trouble() == HUD_FINE; }      /* 1: the car draws a line of its own over the lower edge of the map for as long as a turn of ours is shown, with words in it or black */
 int hud_band(void)
 {
-  if (!g_set.hud_guidance || old_unit() || hud_trouble() != HUD_FINE) return BAND_NOTHING;      /* then the car has no such line */
+  if (!hud_line()) return BAND_NOTHING;
   if (g_set.map != MAP_LIVE || !g_set.display) return BAND_TURN;      /* no map that has the turn: it is the only place for it */
   return g_set.hud_band == BAND_ARRIVAL && g_set.map_song && session_map_low() ? BAND_NOTHING : g_set.hud_band;      /* with a song below the map the phone's own arrival is above that, and to be seen */
 }

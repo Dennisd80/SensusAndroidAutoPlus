@@ -580,7 +580,10 @@ def on_call(_uc, at, _size, _):
             r = handle("dum") if there else handle("beside") if name == "DUM3:" and Usb.beside else 0xFFFFFFFF; last_error = 0 if r != 0xFFFFFFFF else 55
         else:
             p = real(name)
-            try: r = handle(open(p, "rb" if not w else "r+b" if how == 4 and os.path.exists(p) else "w+b"))
+            try:
+                if w and os.path.basename(p) in held_files: held_files[os.path.basename(p)] += 1; raise PermissionError
+                r = handle(open(p, "rb" if not w else "r+b" if how == 4 and os.path.exists(p) else "w+b"))
+            except PermissionError: r, last_error = 0xFFFFFFFF, 32
             except OSError: r, last_error = 0xFFFFFFFF, 2
     elif n == "ReadFile":
         f = files[arg(0)]
@@ -1190,6 +1193,7 @@ SHARED = os.path.join(UNIT, "HDD3", "homebrew", "logs", "AAProdigy")
 
 
 shared, maps = {}, {}
+held_files = {}                                         # by name: another program has it open, so it cannot be written; how often that was tried
 
 
 def unit_memory(name, n):
@@ -1527,7 +1531,7 @@ def story_7():
     n = Air.tried; advance(20000); check("which stays there, and the phone is left in peace", "Stop head unit server" in props["detail"] and Air.tried == n, props["detail"])
     Air.silent = False; Air.open = False; emit("command(int,int)", 1, 0); ok = until(lambda: Air.open, 8000); check("after that it goes on", ok and session(Air.phone))
     Air.open = Air.server = False; advance(5000); p = new_phone(); plug(p); check("a cable goes first when there is one", until(lambda: Usb.connected) and session(p))
-    unplug(); Air.blocked = True; advance(9000); check("a firewall is named", "firewall" in the_log() and Air.urls[:2] == ["https://192.168.43.1:443/", "http://192.168.43.1:5277/"], Air.urls)
+    unplug(); Air.blocked = True; advance(18000); check("a firewall is named", "firewall" in the_log() and Air.urls[:2] == ["https://192.168.43.1:443/", "http://192.168.43.1:5277/"], Air.urls)
     Air.blocked = False; Air.open = Air.server = False; Air.urls = []
     Air.gateway, Air.server_ip, Air.hop2, Air.server = "198.18.32.1", "10.60.134.80", "10.60.134.80", True   # a module: its gateway is all the unit sees; the phone is two hops out, at an address no guess would find
     check("a module hides the phone: the unit discovers it two hops out", until(lambda: Air.open, 9000) and session(Air.phone), the_log()[-800:])
@@ -4135,14 +4139,24 @@ def story_417():
 
 
 def story_418():
-    """Music switched while the phone is connected: its map goes above the song at once, without a new connection. HOW=mute: a phone that does not answer; gone: one that breaks off over it"""
-    how = os.environ.get("HOW", ""); Plane.goes = True; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\nmap_card = 1\r\nmap_song = 0\r\ndefaults = 2\r\n"); start(); place(4); advance(1500)
+    """Music switched while the phone is connected. A phone that is told version 1.6, as it comes, breaks off when it hears of other edges: it is connected anew once, and only for a song that has no
+    room yet. HOW=told, mute, gone: with our own card, so with 4.3, its map goes above the song at once, without a new connection; mute: a phone that does not answer; gone: one that breaks off over it"""
+    how = os.environ.get("HOW", ""); Plane.goes = True; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\nmap_card = %d\r\nmap_song = 0\r\ndefaults = 3\r\n" % (not how)); start(); place(4); advance(1500)
     offer = lambda p: unpb(dict(unpb(one(p.services[11][1], 4)))[11]); told = lambda p: [unpb(one(m, 1)) for c, _, k, m in p.got if (c, k) == (11, 0x8009)]; edges = lambda a: [dict(unpb(v)) for n, v in a if n in (2, 3)]; rest = lambda a: [m for m in a if m[0] not in (2, 3)]
-    on, off = {1: 44, 2: 212, 3: 96, 4: 96}, {1: 44, 2: 72, 3: 80, 4: 80}; music = lambda v: emit("command(int,int)", 26, v)
-    p = new_phone(); plug(p); check("a picture", session(p)); check("the whole map, without a song", edges(offer(p)) == [off] * 2, offer(p)); music(1); advance(300); check("the map does not run yet: nothing is told", not told(p)); n = map_up(p); check("the live map is there", Plane.whose() == "ours" and n >= 40, (Plane.whose(), n)); advance(1500)
+    on, off = {1: 120 if how else 44, 2: 212, 3: 96, 4: 96}, {1: 140 if how else 44, 2: 72, 3: 80, 4: 80}; music = lambda v: emit("command(int,int)", 26, v)
+    p = new_phone(); plug(p); check("a picture", session(p)); check("the whole map, without a song", edges(offer(p)) == [off] * 2, offer(p))
+    if how: music(1); advance(300); check("the map does not run yet: nothing is told", not told(p))
+    n = map_up(p); check("the live map is there", Plane.whose() == "ours" and n >= 40, (Plane.whose(), n)); advance(1500)
+    if not how:
+        music(1)
+        ok = until(lambda: Usb.phone is not p and Usb.connected, 20000); q = Usb.phone; check("1.6: connected anew by itself, and the old connection hears nothing of it", ok and session(q) and p.asked == 6 and not told(p), (p.asked, told(p))); check("with the map above the song", edges(offer(q)) == [on] * 2 and until(lambda: props.get("songRoom") == 1, 2000), offer(q)); map_up(q)
+        for v in (0, 1, 0, 1, 0): music(v); advance(2000)
+        advance(9000); check("away and back, more than once: it has the room already, so nothing happens to it", Usb.phone is q and q.stage == "encrypted" and not told(q), told(q)); n = map_up(q); check("the map goes on", Plane.whose() == "ours" and n >= 38, n)
+        unplug(); advance(2500); q = new_phone(); plug(q); check("the next connection begins with what is chosen now", session(q) and edges(offer(q)) == [off] * 2, offer(q)); unplug(); advance(2500); return
     if how == "gone":
         p.message(0, 15, pb((1, 1))); ok = until(lambda: Usb.phone is not p and Usb.connected, 20000); q = Usb.phone; check("the phone breaks off right after it: connected again by itself", ok and session(q)); check("with the map above the song", edges(offer(q)) == [on] * 2, offer(q)); map_up(q); advance(1500)
-        music(0); advance(1500); check("the song goes: this phone is left in peace", not told(q) and Usb.phone is q); music(1); ok = until(lambda: Usb.phone is not q and Usb.connected, 20000); check("it comes back: connected anew, without asking the phone", ok and not told(q) and session(Usb.phone)); unplug(); advance(2500); return
+        music(0); advance(1500); check("the song goes: this phone is left in peace", not told(q) and Usb.phone is q); music(1); advance(9000); check("it comes back: there is room for it already", not told(q) and Usb.phone is q)
+        music(0); unplug(); advance(2500); p = new_phone(); plug(p); check("a new connection: the whole map", session(p) and edges(offer(p)) == [off] * 2, offer(p)); map_up(p); advance(1500); music(1); ok = until(lambda: Usb.phone is not p and Usb.connected, 20000); check("the song comes: connected anew, without asking the phone", ok and not told(p) and session(Usb.phone)); unplug(); advance(2500); return
     a = told(p); check("once it runs the phone is told of the other edges", len(a) == 1 and edges(a[0]) == [on] * 2, a); check("all else is as at the connection, the theme and the card too", rest(a[0]) == rest(offer(p)) and {m[0] for m in rest(a[0])} == {1, 4, 5}, (a, offer(p)))
     if how == "mute":
         check("not known to be higher yet", not props.get("songRoom")); ok = until(lambda: Usb.phone is not p and Usb.connected, 20000); check("no answer: connected anew by itself", ok and session(Usb.phone)); check("with the map above the song", edges(offer(Usb.phone)) == [on] * 2 and until(lambda: props.get("songRoom") == 1, 2000)); unplug(); advance(2500); return
@@ -4182,20 +4196,22 @@ def story_420():
 
 
 def story_421():
-    """the car's own line below the live map, for each choice: what stands in it, and what the phone is told to keep free for it. The windscreen has the same with all of them"""
+    """the car's own line below the live map, for each choice: what stands in it, and what the phone is told to keep free for it, at the next connection: this one, with 1.6, hears nothing of it and stays.
+    The windscreen has the same with all of them"""
     Plane.goes = True; Turns.make(); Hud.kind = 5; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\nmap_card = 0\r\nmap_song = 0\r\ndefaults = 2\r\nhud_queue = 1\r\n"); told_speed(); start(); place(4); advance(1500)
     offer = lambda p: unpb(dict(unpb(one(p.services[11][1], 4)))[11]); told = lambda p: [unpb(one(m, 1)) for c, _, k, m in p.got if (c, k) == (11, 0x8009)]; below = lambda a: [dict(unpb(v))[2] for n, v in a if n in (2, 3)]
-    p = new_phone(); plug(p); check("a picture", session(p)); check("the turn is the phone's to draw from now on, whatever was chosen for it: 1.6, and no room kept for a card of ours", p.asked == 6 and [dict(unpb(v))[1] for n, v in offer(p) if n == 2] == [44] and below(offer(p)) == [72, 72], (p.asked, offer(p)))
+    p = new_phone(); plug(p); check("a picture", session(p)); check("the turn is the phone's to draw from now on, whatever was chosen for it: 1.6, and no room kept for a card of ours", p.asked == 6 and [dict(unpb(v))[1] for n, v in offer(p) if n == 2] == [44] and below(offer(p)) == [110, 110], (p.asked, offer(p)))
     def way(at="19:34", far="5,2"): p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8006, pb((1, pb((1, pb((1, 7))), (2, pb((1, "X"))))))); p.message(9, 0x8007, pb((1, pb((1, pb((1, 300), (2, "300"), (3, 1))), (2, 30))), (2, pb((1, pb((1, 5200), (2, far), (3, 3))), (2, at), (3, 420)))))
     left = (1, 12, 6, 0, 1); hud = lambda: (Turns.arrow(), Turns.text()); whole = (left, "300m X"); pick = lambda v, ms=4500: (Turns.seen.clear(), emit("command(int,int)", 43, v), advance(1200), p.message(11, 0x800A, b""), advance(ms))
     n = map_up(p); check("the live map is there", Plane.whose() == "ours" and n >= 30, (Plane.whose(), n)); way(); advance(26000); check("as it comes: the turn on the windscreen, and nothing in the line", hud() == whole and Turns.screen[3:] == (None, "", "") and Turns.ids == 10, Turns.screen)
     pick(1); check("left out: only what is for the windscreen is sent, after all of it was taken away", hud() == whole and Turns.ids == 3 and Turns.seen[0][1] is None and not told(p), (Turns.screen, Turns.ids, Turns.seen[:2], told(p)))
-    pick(2); check("the arrival, and the map goes down so far that the phone's own is below the line", hud() == whole and Turns.screen[3:] == (None, "19:34", "5,2 km") and Turns.ids == 10 and [below(a) for a in told(p)] == [[60, 60]], (Turns.screen, told(p)))
+    pick(2); check("the arrival", hud() == whole and Turns.screen[3:] == (None, "19:34", "5,2 km") and Turns.ids == 10 and not told(p), (Turns.screen, told(p)))
     n = Turns.got.count(0x0D); way("19:36", "5,1"); advance(700); check("it goes along, and no picture is drawn for it", Turns.screen[3:] == (None, "19:36", "5,1 km") and Turns.got.count(0x0D) == n, Turns.screen)
-    emit("command(int,int)", 26, 1); advance(300); p.message(11, 0x800A, b""); advance(4500); check("a song below the map: the phone's arrival is above that, so the line is empty", hud() == whole and Turns.screen[3:] == (None, "", "") and [dict(unpb(v)) for n, v in told(p)[-1] if n in (2, 3)] == [{1: 44, 2: 212, 3: 96, 4: 96}] * 2, (Turns.screen, told(p))); emit("command(int,int)", 26, 0); advance(1200); p.message(11, 0x800A, b""); advance(4500); check("without it, as before", Turns.screen[3:] == (None, "19:36", "5,1 km") and below(told(p)[-1]) == [60, 60], (Turns.screen, told(p)))
-    pick(3); check("the turn, and the phone's arrival above it", hud() == whole and Turns.screen[3:] == (left, "300 m", "X") and below(told(p)[-1]) == [110, 110], (Turns.screen, told(p))); check("kept", "hud_band = 3" in open(os.path.join(DATA, "settings.txt")).read() and "map_card = 1" in open(os.path.join(DATA, "settings.txt")).read()); n = map_up(p); check("all on one connection, and the map goes on", Usb.phone is p and Plane.whose() == "ours" and n >= 30, n)
-    pick(0); check("and nothing again", hud() == whole and Turns.screen[3:] == (None, "", "") and below(told(p)[-1]) == [72, 72], (Turns.screen, told(p))); emit("command(int,int)", 42, 0); advance(12000); check("the test: the line has what belongs to its step, whatever is chosen", hud() == ((1, 12, 6, 0, 1), "100m Test 2") and Turns.ids == 3, (Turns.screen, Turns.ids)); advance(27000); check("and then it is as it was chosen", hud() == whole and Turns.ids == 10 and Turns.screen[3:] == (None, "", ""), Turns.screen)
-    emit("command(int,int)", 43, 2); unplug(); advance(2500); q = new_phone(); plug(q); check("a new connection: told of it at once", session(q) and below(offer(q)) == [60, 60], offer(q)); emit("command(int,int)", 29, 0); advance(500); map_up(q); advance(1500); check("without the head-up display there is no such line", below(told(q)[-1]) == [72, 72], told(q)); b_ = re.findall(r"\[busy\] in hundredths of one processor of four: (.*); all of ours (\d+), the unit with us (\d+)", the_log()); check("what each of our threads takes, every half minute", len(b_) >= 2 and "car 10, driver display 10, sound 10" in b_[-1][0] and "window 20" in b_[-1][0] and b_[-1][2] == "115" and int(b_[-1][1]) == sum(int(x.split()[-1]) for x in b_[-1][0].split(", ")), b_[-2:]); check("no picture dropped that was in use, no card of ours, and no street in the log", not Turns.lost and "shown by us" not in the_log() and "300m X" not in the_log()); unplug(); advance(2500)
+    pick(3); check("the turn, and the phone's arrival above it", hud() == whole and Turns.screen[3:] == (left, "300 m", "X"), Turns.screen); check("kept", "hud_band = 3" in open(os.path.join(DATA, "settings.txt")).read() and "map_card = 1" in open(os.path.join(DATA, "settings.txt")).read()); n = map_up(p); check("all on one connection, which hears nothing of it, and the map goes on", Usb.phone is p and p.stage == "encrypted" and not told(p) and Plane.whose() == "ours" and n >= 30, n)
+    pick(0); check("and nothing again", hud() == whole and Turns.screen[3:] == (None, "", "") and not told(p), (Turns.screen, told(p))); emit("command(int,int)", 42, 0); advance(12000); check("the test: the line has what belongs to its step, whatever is chosen", hud() == ((1, 12, 6, 0, 1), "100m Test 2") and Turns.ids == 3, (Turns.screen, Turns.ids)); advance(27000); check("and then it is as it was chosen", hud() == whole and Turns.ids == 10 and Turns.screen[3:] == (None, "", ""), Turns.screen)
+    emit("command(int,int)", 43, 2); unplug(); advance(2500); p = new_phone(); plug(p); check("a new connection is told of it: the map goes down so far that the phone's own arrival is below the line", session(p) and below(offer(p)) == [60, 60], offer(p)); map_up(p); way("19:36", "5,1"); advance(12000); check("and the line has it", Turns.screen[3:] == (None, "19:36", "5,1 km"), Turns.screen)
+    emit("command(int,int)", 26, 1); ok = until(lambda: Usb.phone is not p and Usb.connected, 20000); p = Usb.phone; ok = ok and session(p); map_up(p); way("19:36", "5,1"); advance(12000); check("a song below the map, after one new connection: the phone's arrival is above that, so the line is empty", ok and hud() == whole and Turns.screen[3:] == (None, "", "") and [dict(unpb(v)) for n, v in offer(p) if n in (2, 3)] == [{1: 44, 2: 212, 3: 96, 4: 96}] * 2, (Turns.screen, offer(p)))
+    emit("command(int,int)", 26, 0); advance(5000); check("without it, as before, on the same connection", Usb.phone is p and not told(p) and Turns.screen[3:] == (None, "19:36", "5,1 km"), (Turns.screen, told(p))); emit("command(int,int)", 29, 0); advance(500); unplug(); advance(2500); q = new_phone(); plug(q); check("without the head-up display there is no such line", session(q) and below(offer(q)) == [72, 72], offer(q)); map_up(q); advance(1500); b_ = re.findall(r"\[busy\] in hundredths of one processor of four: (.*); all of ours (\d+), the unit with us (\d+)", the_log()); check("what each of our threads takes, every half minute", len(b_) >= 2 and "car 10, driver display 10, sound 10" in b_[-1][0] and "window 20" in b_[-1][0] and b_[-1][2] == "115" and int(b_[-1][1]) == sum(int(x.split()[-1]) for x in b_[-1][0].split(", ")), b_[-2:]); check("no picture dropped that was in use, no card of ours, and no street in the log", not Turns.lost and "shown by us" not in the_log() and "300m X" not in the_log()); unplug(); advance(2500)
 
 
 def story_422():
@@ -4697,6 +4713,22 @@ def story_214():
         if day == 2: h0 = lives()
     check("no memory is lost from day to day: %d kB more" % ((lives() - h0) >> 10), lives() - h0 < 64 << 10)
     check("one decoder at a time, each given back", [x[0] for x in Decoder.log].count("freed") >= 7, [x for x in Decoder.log if x[0] != "picture"][-8:])
+
+
+def story_436():
+    """a phone whose Android Auto starts anew goes from the cable for some seconds, while its head unit server would answer over Wi-Fi at once: it is waited for on the cable first. APP=1: it was with the
+    stand-in until the app was opened. And settings.txt, open in another program just when something is changed"""
+    app = os.environ.get("APP"); path = os.path.join(DATA, "settings.txt")
+    if app:
+        Air.gateway, Air.server = "192.168.43.1", True; Behind.at = alloc(64); shared["AAProdigy_behind"] = Behind.at; w32(Behind.at + 28, int(now) | 1); start(); t0 = now; place(4); ok = until(lambda: Air.open, 20000)
+        check("the stand-in had it on the cable: Wi-Fi only after nine seconds, and then it comes", ok and session(Air.phone) and 7000 < now - t0 < 15000, now - t0); check("a phone on Wi-Fi is not told as one on the cable", now - u32(Behind.at + 28) > 7000); return
+    Usb.there = False; p = new_phone(); plug(p); start(); place(4); check("on the cable", until(lambda: Usb.connected, 9000) and session(p) and not Air.open, props["head"]); Air.gateway, Air.server = "192.168.43.1", True; advance(3000)
+    unplug(); n = Air.tried; advance(2000); check("it goes from the cable: Wi-Fi is left alone, and the page says why", Air.tried == n and not Air.open and "waited for there first" in props["detail"], (Air.tried - n, props["detail"])); advance(5000); check("seven seconds later too", Air.tried == n and not Air.open)
+    q = new_phone(); plug(q); check("it comes back: one new connection, on the cable", until(lambda: Usb.connected, 6000) and session(q) and Air.tried == n and "over Wi-Fi" not in the_log(), Air.tried - n); advance(3000)
+    unplug(); t0 = now; ok = until(lambda: Air.open, 20000); check("it does not come back: then Wi-Fi, after nine seconds", ok and session(Air.phone) and 8500 < now - t0 < 14000, now - t0); advance(1500)
+    held_files["settings.txt"] = 0; emit("command(int,int)", 43, 2); advance(3000); tries = held_files.pop("settings.txt"); text = lambda: open(path).read() if os.path.exists(path) else ""
+    check("the file is held: tried again, and said once", "hud_band = 2" not in text() and 3 <= tries <= 12 and the_log().count("cannot be saved, error 32") == 1, (tries, the_log().count("cannot be saved"))); advance(1200); check("free again: written by itself", "hud_band = 2" in text(), text()[-300:])
+    n = os.stat(path).st_mtime_ns; advance(3000); check("once", os.stat(path).st_mtime_ns == n)
 
 
 def story_215():

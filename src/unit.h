@@ -99,6 +99,7 @@ extern settings g_set;
 enum { BAND_NOTHING, BAND_LEFT_OUT, BAND_ARRIVAL, BAND_TURN };
 void settings_load(void);
 void settings_save(void);
+void settings_again(void);
 extern int settings_frozen;
 extern volatile u32 settings_taken;                    /* how often settings came from a stick */
 int settings_text(const char *text, u32 n);            /* takes over what is in it; how many lines were understood */
@@ -112,11 +113,13 @@ typedef struct {                                       /* memory both have; it i
   volatile int held;                                   /* the app holds behind_open() */
   volatile u32 hud;                                    /* 1: the app has a turn on the head-up display */
   volatile u32 with;                                   /* how the phone came that had the live map: WITH_... of together.h */
+  volatile u32 wire;                                   /* when either of the two last had a phone on the cable, which `with` does not tell: a phone's own hotspot counts as a cable there. 0: never */
 } behind_area;
 #define BEHIND_EXE L"AAProdigyBehind.exe"
 behind_area *behind_shared(void);
 HANDLE behind_open(void);                              /* a mutex the app holds for as long as it lives; the unit gives it free, however the app ends */
 HANDLE behind_leave(void);                             /* the event that ends it */
+void behind_wired(void); int behind_cable(void);       /* a phone is on the cable; 1: one was, a moment ago, with the app or with the stand-in */
 void behind_make_way(void);                            /* the app opens: a stand-in gives back the phone and the display first */
 void behind_start(void);                               /* a new one waits for the end of this app */
 int session_live_map(int *night);                      /* 1: up, and with the live map */
@@ -355,6 +358,7 @@ int  hud_test_left(void);                              /* the seconds that it ha
 void hud_end(void);
 enum { HUD_FINE, HUD_HELD, HUD_DEAF, HUD_NONE, HUD_ABSENT };
 int  hud_trouble(void);                                /* why there is nothing on the head-up display though the setting asks for it. HELD: a run ended badly with it, DEAF: the car's program does not answer; both until the setting is chosen anew. NONE: the car says it has none, ABSENT: its queue is not there (yet) */
+int  hud_line(void);                                   /* 1: the car draws a line of its own over the lower edge of the live map while a turn of ours is shown */
 int  hud_band(void);                                   /* BAND_...: what is in the car's line below the map now, or would be while the phone guides */
 void hud_clear(void);                                  /* for the stand-in: takes away what the app left there */
 int  car_speed_kmh(void);                              /* -1: not known */

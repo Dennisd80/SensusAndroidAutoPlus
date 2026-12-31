@@ -28,6 +28,9 @@ HANDLE behind_leave(void)
   return e;
 }
 
+void behind_wired(void) { behind_area *a = behind_shared(); if (a) a->wire = GetTickCount() | 1; }
+int behind_cable(void) { behind_area *a = behind_shared(); u32 at = a ? a->wire : 0; return at && (int)(GetTickCount() - at) < 10000; }
+
 void behind_make_way(void)
 {
   behind_area *a = behind_shared();

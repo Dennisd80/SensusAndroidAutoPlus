@@ -22,9 +22,10 @@ static u32 runs_at;
 static const char *volatile plain_why;                 /* session_plain_sound */
 static struct { int on, in, step, x, y; } pinch;       /* session_map_pinch: whether the phone knows of fingers there, which way, how far it is (0: none under way), and around which point */
 typedef struct { int x, top, below; } edges;
-static edges edge[2], edges_told;                      /* what is covered of the live map: without a song below it, and with one; and what the phone was told last */
+static edges edge[2], edges_told, edges_set;           /* what is covered of the live map: without a song below it, and with one; what the phone was told last; and what is chosen now, which it may not have heard yet */
 static int band_low[4];                                /* without a song, for each BAND_ of the car's own line: so many rows below are to be kept free instead, 0: as in edge */
-static int song_room, song_told, edge_trouble;         /* there is room for a song at all; the phone keeps its map above it; a phone went right after other edges: from then on it is connected anew for them */
+static int song_room, song_told, edge_trouble;         /* there is room for a song at all; the phone keeps its map above it; a phone went right after other edges: from then on it is connected anew for them. From the start so where it is told version 1.6, see session_open */
+static int edge_silent;                                /* the same, for this connection */
 static u32 edge_at, edge_wait;                         /* when it was told last; and since when its answer is waited for, 0: it is not */
 static u32 far_at;                                     /* when the phone last said how far it is */
 
@@ -84,10 +85,11 @@ static void show_stage(int stage, const char *why)
   else fmt(d, sizeof d, "%s", why);
   ui_link(1, "It did not work", d);
 out:
-  if (stage >= AA_ENDED && edge_at && GetTickCount() - edge_at < 4000 && !has(why, "unplugged") && !has(why, "started again")) {
-    LOGE("[session] the phone went right after it was told of other edges for its map: it is connected again, and from now on that is the way");
+  if (stage >= AA_ENDED && edge_at && GetTickCount() - edge_at < 4000 && !has(why, "started again")) {
+    int comes = has(why, "unplugged");                 /* its Android Auto has started anew: on the cable it comes back by itself, seen in a car */
+    LOGE("[session] the phone went right after it was told of other edges for its map: it %s, and from now on that is the way", comes ? "comes back with them" : "is connected again");
     edge_trouble = 1; edge_at = 0;
-    usb_retry();
+    if (!comes) usb_retry();
   }
   if (stage == AA_VERSION) dim_cover(0, 0);            /* the last song belongs to the last session */
   lock_in(&ui_lk);
@@ -286,7 +288,7 @@ static int of_picture(int rows, int ph, int dh)        /* rows of the plane from
   return rows > 0 ? rows * ph / dh : 0;
 }
 
-static edges with_band(edges e) { int low = band_low[hud_band()]; if (low) e.below = low; return e; }
+static edges with_band(edges e) { int low = hud_line() ? band_low[hud_band()] : 0; if (low) e.below = low; return e; }
 
 void session_open(int wireless)
 {
@@ -327,7 +329,7 @@ void session_open(int wireless)
     if (c.map_edge_top + c.map_edge_y > 400) { c.map_edge_top = 44; c.map_edge_y = 72; }
     LOG("[session] the live map: %d dpi; the phone is told that %d points at each side, %d above and %d below are covered on the driver display (area %d)", c.map_dpi, c.map_edge_x, c.map_edge_top, c.map_edge_y, g_set.live_area);
     t_ours = g_set.map_card != 1 && !turn_refused;
-    int pw = g_set.live_w, ph = g_set.live_h, coded_w = 0, coded_h = 0, card = STRIP_Y + STRIP_H + 6, tight = 120, under = H_PLANE - SONG_Y + 6, high = H_PLANE;      /* card: the lowest that leaves our card out, in rows of the plane. With a song below the map less than that, tight: what is left is high enough to drive by. under: what the song takes */
+    int pw = g_set.live_w, ph = g_set.live_h, coded_w = 0, coded_h = 0, card = STRIP_Y + STRIP_H + 6, tight = 120, under = H_PLANE - SONG_Y + 6, high = H_PLANE, line = 110, at_line = 60;      /* card: the lowest that leaves our card out, in rows of the plane. With a song below the map less than that, tight: what is left is high enough to drive by. under: what the song takes. line, at_line: see band_low */
     if (g_set.live_area == 3 && (g_set.live_w || g_set.live_h)) {      /* "Custom": a picture of another size, for a driver display that shows more than the car's own theme does */
       for (int k = 2; k <= 8 && pw >= 200 && ph >= 200 && !aa_map_coded(pw, ph, 0, 0); k++) {      /* larger than a phone sends, as a display of 2400x700: the same shape, a half, a third... of it */
         if (!aa_map_coded(g_set.live_w / k, g_set.live_h / k, 0, 0)) continue;
@@ -345,14 +347,15 @@ void session_open(int wireless)
         if (g_set.live_edge_y < 0) c.map_edge_y = c.map_edge_y * ph / dh;
         if (c.map_edge_x > pw * 2 / 5) c.map_edge_x = pw * 2 / 5;
         if (c.map_edge_top + c.map_edge_y > ph * 4 / 5) c.map_edge_top = c.map_edge_y = 0;
-        card = of_picture(card, ph, dh); tight = of_picture(tight, ph, dh); under = of_picture(under, ph, dh); high = ph;
+        card = of_picture(card, ph, dh); tight = of_picture(tight, ph, dh); under = of_picture(under, ph, dh); line = of_picture(line, ph, dh); at_line = of_picture(at_line, ph, dh); high = ph;
         LOG("[session] the live map is asked for in %dx%d, the middle of a picture of %dx%d, and shown as %dx%d on the plane of 640x480 (%s); covered: %d at each side, %d above, %d below", pw, ph, coded_w, coded_h, dw, dh, g_set.live_fill ? "all of it, whatever its shape" : "in its own shape", c.map_edge_x, c.map_edge_top, c.map_edge_y);
       }
     }
-    /* The car's own line for the next turn (hud.c) covers the plane from row 374 on (on photographs), and both apps draw the arrival along the lower edge, some 45 rows high. With the turn in
-     * that line the arrival has to be above it. With the arrival in it the phone's own is to be under it all, and its upper rim stuck out by eight rows. With nothing in it, it is not there */
+    /* The car's own line for the next turn (hud.c) covers the plane from row 374 on (on photographs), and both apps draw the arrival along the lower edge, some 45 rows high. That has to be
+     * above it, with the turn in the line and with nothing in it: then it is there all the same, and black (photographs of hud13). With the arrival in it the phone's own is to be under it
+     * all, and its upper rim stuck out by eight rows */
     int usual = !g_set.live_area && g_set.live_edge_y < 0;
-    band_low[BAND_TURN] = usual ? 110 : 0; band_low[BAND_ARRIVAL] = usual ? 60 : 0;
+    band_low[BAND_TURN] = band_low[BAND_NOTHING] = band_low[BAND_LEFT_OUT] = usual ? line : 0; band_low[BAND_ARRIVAL] = usual ? at_line : 0;
     for (int i = 0; i < 2; i++) {                      /* without the song and with it: Music may be switched while the phone is connected */
       int least = i ? tight : card;
       e[i].x = i && !g_set.live_area && g_set.live_edge_x < 0 ? 96 : c.map_edge_x;      /* what the phone writes in the lower corners is with a song where the gauges are widest: with 80 the last letter of "Google Maps" was cut (on photographs of an IHU 3.0) */
@@ -392,7 +395,8 @@ void session_open(int wireless)
   lock_in(&lk);
   by_air = wireless;
   used_w = uw; used_h = uh; crop_x = cx; crop_y = cy; part_h = uh * part / 10000 & ~1;
-  edge[0] = e[0]; edge[1] = e[1]; edges_told = told; song_room = wide && fits; song_told = song; edge_at = edge_wait = 0;
+  edge_silent = edge_trouble || c.protocol < 43;       /* seen in a car: a phone with version 1.6 broke off at each of eleven such messages, and with 4.3 it took both that came. At the next connection it hears of them in any case */
+  edge[0] = e[0]; edge[1] = e[1]; edges_told = edges_set = told; song_room = wide && fits; song_told = song; edge_at = edge_wait = 0;
   map_ours = ours_map; map_over = 0; map_quiet = 0; turn_ours = t_ours;
   __atomic_store_n(&map_pic, c.map_pic_w << 16 | c.map_pic_h, __ATOMIC_RELEASE);
   __atomic_store_n(&map_wide, wide, __ATOMIC_RELEASE);
@@ -512,8 +516,8 @@ void session_show(void)                                /* back, after the user h
 }
 
 /* Music on the live map switched on or off while the phone is connected, or something else chosen for the car's own line below it: the phone is told how much of its map is covered
- * from now on, and lays it out anew at once. One that does not answer, or that went over it before, is connected anew instead, as each new connection begins with the right edges.
- * Only for a song that comes: else the map is no more than a little higher or lower than it could be. */
+ * from now on, and lays it out anew at once. One that does not answer, or that is not to be told while it is connected (edge_silent), is connected anew instead, as each new connection
+ * begins with the right edges. Only for a song that comes and has no room yet: else the map is no more than a little higher or lower than it could be until then. */
 static void map_edges(u32 now)
 {
   int want = song_room && g_set.map_song;
@@ -528,10 +532,16 @@ static void map_edges(u32 now)
     return;
   }
   edges e = want ? edge[1] : with_band(edge[0]);
-  if ((want == song_told && e.below == edges_told.below) || (edge_at && now - edge_at < 1000)) return;
-  if (edge_trouble) { int comes = want && !song_told; song_told = want; edges_told = e; if (comes) { LOG("[session] the phone is connected anew, for a map above the song"); usb_retry(); } return; }
+  if ((want == song_told && e.below == edges_set.below) || (edge_at && now - edge_at < 1000)) return;
+  if (edge_silent) {
+    int comes = want && !song_told && (edges_told.below < e.below || edges_told.x < e.x);
+    song_told = want; edges_set = e;
+    if (comes) { LOG("[session] the phone is connected anew, for a map above the song"); usb_retry(); }
+    else LOG("[session] %d rows covered below the live map instead of %d: the phone hears of it with the next connection", e.below, edges_told.below);
+    return;
+  }
   if (!aa_map_edges(core, e.x, e.top, e.below)) return;
-  song_told = want; edges_told = e; edge_at = edge_wait = now | 1;
+  song_told = want; edges_told = edges_set = e; edge_at = edge_wait = now | 1;
 }
 
 void session_tick(void)
