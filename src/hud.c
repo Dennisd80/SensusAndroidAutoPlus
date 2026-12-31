@@ -10,33 +10,36 @@
  *   - a "guide" (0x000E000D) has a picture drawn, under a key of ours. That takes it up to half a second, more under load;
  *   - an "area" (0x000E0004) shows words, and the picture of a key. It is passed on only once that picture is there. What was passed on last stays on
  *     the displays, without end, until another one comes.
- * So for each new turn a picture is drawn under a new key, and shown some seconds later; the old one is dropped a moment after that.
+ * So for each new turn a picture is drawn under a new key, and shown when the car says that it is there; the old one is dropped a moment after that.
  *
  * What is different here from the original:
- *   - the arrow is there however far the turn is, and straight on has one too. There it came on near the turn, and in a car the middle of the head-up
- *     display was empty for most of the way;
- *   - while the picture of a new turn is being drawn, for 2 s, the head-up display has its words, without an arrow. There the old arrow stayed, for 3.5 s, and for good if
- *     the new picture never came. No arrow is better than the wrong one. 1.8 s was enough in an IHU 3.0, which is slower: github.com/SchMic2333834/SensusAndroidAutoPlus;
+ *   - hud_seconds before a turn its words and its arrow are put on the displays, both at once, as the arrow is drawn while the turn is still far off. With 0 they are there all the way, and straight on
+ *     has an arrow too. That a turn is shown only when it is near is after pull request 60 of aaayd's (cozalp, GPL-3.0). His pictures ahead, and those of pull request 61 (Michael Schlatter Tao, GPL-3.0),
+ *     are for the same end;
+ *   - while the picture of a new turn is being drawn the head-up display has its words, without an arrow. There the old arrow stayed, for 3.5 s, and for good if the new picture never came. No arrow is
+ *     better than the wrong one. When the picture is there is read from the queue, which is cozalp's find (see HUD_TOO_SOON); a car that does not tell has it after 2 s. 1.8 s was enough in an
+ *     IHU 3.0, which is slower: github.com/SchMic2333834/SensusAndroidAutoPlus;
  *   - the lanes, if the phone tells them (Google Maps does, Waze did not), are below the arrow. They often come later than the turn: then the arrow stays while a picture
  *     with both is drawn. The original has the numbers for it, seen in a car, but draws none; in 3.8.3 they are drawn, and there the numbers for another kind of
  *     head-up display are from. The setting hud_lanes = 0 leaves them out;
  *   - what is shown is taken away when the app closes, and by the stand-in (behind/main.c) when the unit has ended the app;
  *   - the keys start higher in each run: one that was used before would show the picture of then;
- *   - the arrows that come most are drawn while there is nothing else to do, and the pictures of the last turns are kept: so a turn whose arrow is among them has it at once, for the 2 s
- *     that its own picture takes. The car has room for 20; only up to a key can they be dropped, so the oldest go first;
+ *   - the arrows that come most are drawn while there is nothing else to do, and the pictures of the last turns are kept: so a turn whose arrow is among them has it at once, while
+ *     its own picture is drawn. The car has room for 20; only up to a key can they be dropped, so the oldest go first;
  *   - a roundabout has the arrow of its real exit. Waze does not say where that is, only that one comes and then when to leave it. The picture
  *     that comes with the older messages does not tell it either: it is Android Auto's own for any roundabout, the same one each time, an arrow to the right. But the card
  *     that Waze draws on the live map does show the real way out, and there it is read (round_read). Until that has been the same twice, or if it is not beyond doubt, there is a word for it, and the
  *     arrow to the side once one is in it. The top of the map is kept beside the log twice for each such roundabout, so that it can be seen on a PC whether it was read right;
  *   - the driver display shows the same turn in a line of its own below the live map, where the map has it already. The head-up display's text and arrow are other items of the message than that
- *     line's (Elliot Nash, docs/04 of sensus-hud-research), so the line can be left empty, or have the arrival. That the head-up display then stays as it is, nobody has seen yet: hud_band;
+ *     line's (Elliot Nash, docs/04 of sensus-hud-research), so the line can be left empty, or have the arrival. Pull request 61 has the like of it for an IHU 3.0
+ *     ("HUD only"). That the head-up display then stays as it is, nobody has seen in a 3.2 yet: hud_band;
  *   - where there is no arrow, the frame has no key at all. There, and here up to hud4, the key of the last turn stayed, with its arrow off the head-up display only:
  *     the driver display went on showing it beside the new words, in a car for two minutes, over two roundabouts of Waze;
  *   - a mark on the disk (hudqueue.try; hud.try is that of the other way in 3.8.x, which says nothing about this one) until something has been shown for some seconds: after a run that ended before that, all of this is left alone until
  *     the setting is chosen anew;
  *   - the car is asked first whether it has a head-up display;
  *   - nothing is written in the first five seconds of a connection, while the picture and the live map start: a unit that restarts then has another reason;
- *   - a test arrow for a car that stands, for 30 s, from the settings page, with or without a phone. */
+ *   - a test for a car that stands, from the settings page, with or without a phone: four steps of 9 s, one for each way of hud_band. */
 #include "unit.h"
 #include "round.h"
 
@@ -214,6 +217,9 @@ static int hud_open(void)
   LOG("[hud] attached to DimManager's turn-by-turn channel");
   return 1;
 }
+
+#define DRAWN_WORD 0x00008000u
+static int word_there(void) { return q_ready && LD(OFF_SYNC) == 0 && LD(OFF_DATA) == DRAWN_WORD; }      /* the last thing that went through the queue is the car's word for "drawn" */
 
 static int deaf;                                       /* how many calls in a row were not even looked at */
 static int q_take(void) { DWORD k = WaitForSingleObject(q_mtx, 2000); return k == 0 || k == 0x80 /* WAIT_ABANDONED: ours too, and it must be given back */; }
@@ -522,8 +528,13 @@ static void lanes_of(glyph *g, const char *s)
   memset(g->open, 0, sizeof g->open); memset(g->take, 0, sizeof g->take); memset(g->best, 0, sizeof g->best);
 }
 
-/* We hear that a message was read, never whether it was passed on to the display. So the waits are long */
-#define HUD_SWITCH_MS  2000u                           /* from the drawing of a picture to its showing */
+/* We hear that a message was read, never whether it was passed on to the display. But when DIMManager has drawn a picture, a message of the one word 0x00008000 passes through this same queue: found
+ * by cozalp in a V60 of 2021 with an IHU 3.2 (pull request 60 of aaayd's), 0.26 to 1.7 s after the picture was asked for, as a rule 0.64 s. So a picture is shown when that comes, and nothing is sent
+ * before, as each message of ours writes over it. It comes for other pictures too, once a minute there. A picture that is shown too soon does no harm: what is there stays, and it is asked for again soon */
+#define HUD_TOO_SOON    200u                           /* no picture is drawn as fast as that: the word was for another one */
+#define HUD_GUESS_MS    900u                           /* and then it is shown after so long */
+#define HUD_SWITCH_MS  2000u                           /* without the word: from the drawing of a picture to its showing */
+#define HUD_QUICK_MS   2400u                           /* for so long after a picture was first shown the same is said in each round */
 #define HUD_REAP_MS    5500u                           /* and from there to the end of old ones, so that a picture may come 7.5 s late before anything is lost */
 #define HUD_REFRESH_MS  700u                           /* the same once more, while the picture may be late; and after that */
 #define HUD_CALM_MS    1500u
@@ -532,7 +543,7 @@ static void lanes_of(glyph *g, const char *s)
 #define HUD_FULL         14u                           /* so many pictures there, and the older ones are dropped, up to the newest HUD_NEWEST: the car keeps 20 */
 #define HUD_NEWEST        6u
 #define HUD_MOST         18u                           /* never more */
-#define HUD_TEST_MS   36000u                           /* the drawing of the picture, and 30 s of it */
+#define HUD_STEP_MS    9000u                           /* one of the four steps of the test */
 #define HUD_END_GRACE  3000u                           /* the phone may stop guiding for a moment, as when it looks for another way */
 
 /* ---- the mark, as in guide.c ---- */
@@ -642,44 +653,74 @@ void hud_clear(void)
   }
 }
 
-static volatile DWORD test_at;                         /* since when the test arrow is asked for; 0: it is not */
-static volatile int test_way;
+static volatile DWORD test_at;                         /* since when the test is asked for; 0: it is not */
+/* One touch for all: the four things that the car's own line below the map can have, one after the other in the order of the settings page, each with its number and an arrow of its own on the windscreen.
+ * So one look in a car that stands says at which number that line was gone and the arrow was there */
 void hud_test(void)
 {
   if (!g_set.hud_guidance) return;
   hud_dare(); hud_start();                             /* asked for by hand: a try that ended badly is forgotten */
-  test_way = test_way % 3 + 1;                         /* right, left, and a roundabout that is left to the left. Up to hud6 that one came twice, in steps of 30 degrees (aaayd's) and of 22.5: in a car those of 30 are right */
   __atomic_store_n(&test_at, GetTickCount() | 1, __ATOMIC_RELEASE);
-  LOG("[hud] test arrow %d is asked for", test_way);
+  LOG("[hud] the test is asked for: four steps of %u s", HUD_STEP_MS / 1000);
 }
-static int testing(ui_state *u, DWORD now)
+static const char *band_name(int b) { return b == BAND_TURN ? "the turn" : b == BAND_ARRIVAL ? "the arrival" : b == BAND_LEFT_OUT ? "nothing (left out)" : "nothing (sent empty)"; }
+static int testing(ui_state *u, DWORD now)             /* 1 to 4: the step it is at; 0: no test */
 {
+  static int told;
   DWORD at = __atomic_load_n(&test_at, __ATOMIC_ACQUIRE);
   if (!at || closing) return 0;
   if (!g_set.hud_guidance) { __atomic_store_n(&test_at, 0, __ATOMIC_RELEASE); return 0; }      /* switched off: the test is over too */
-  if ((int)(now - at) >= (int)HUD_TEST_MS) { __atomic_compare_exchange_n(&test_at, &at, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE); LOG("[hud] the test arrow has had its time"); return 0; }
-  static const char *const name[4] = { "", "Test right", "Test left", "Test rotonde" };
-  int way = test_way;
-  u->stage = AA_RUNNING; u->guiding = 1; u->leaving = 0; u->sign = way == 1 ? AA_SIGN_RIGHT : way == 2 ? AA_SIGN_LEFT : AA_SIGN_ROUND_RIGHT; u->exit = 0; u->exit_angle = way > 2 ? 270 : 0; u->distance_m = 100;
-  fmt(u->lanes, sizeof u->lanes, "%s", way == 1 ? "4 1 F" : way == 2 ? "E 1 5" : "");      /* three lanes: to the left, straight on, to the right; the one to take is lit */
-  fmt(u->distance, sizeof u->distance, "100 m"); fmt(u->turn, sizeof u->turn, "%s", name[way]);
-  return 1;
+  int step = (int)(now - at) < 0 ? 1 : (int)((now - at) / HUD_STEP_MS) + 1;
+  if (step > 4) { told = 0; __atomic_compare_exchange_n(&test_at, &at, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE); LOG("[hud] the test has had its time"); return 0; }
+  static const char *const what[5] = { "", "to the right", "to the left", "a roundabout, left at three quarters", "straight on" };
+  if (step != told) { told = step; LOG("[hud] test %d of 4: the car's own line has %s; the arrow is %s", step, band_name(step - 1), what[step]); }
+  u->stage = AA_RUNNING; u->guiding = 1; u->leaving = 0; u->sign = step == 1 ? AA_SIGN_RIGHT : step == 2 ? AA_SIGN_LEFT : step == 3 ? AA_SIGN_ROUND_RIGHT : AA_SIGN_STRAIGHT; u->exit = 0; u->exit_angle = step == 3 ? 270 : 0; u->distance_m = 100; u->seconds = 0;
+  fmt(u->lanes, sizeof u->lanes, "%s", step == 1 ? "4 1 F" : step == 2 ? "E 1 5" : "");      /* three lanes: to the left, straight on, to the right; the one to take is lit */
+  fmt(u->distance, sizeof u->distance, "100 m"); fmt(u->turn, sizeof u->turn, "Test %d", step);
+  if (!u->arrival[0]) fmt(u->arrival, sizeof u->arrival, "12:34 \xC2\xB7 5,6 km");
+  return step;
 }
 
 /* ---- the pictures that the car has of ours: those with a key from floor + 1 to top. Which one is under a key is remembered for the last twenty ---- */
-static struct { glyph g; DWORD at; } pic[20];
+static struct { glyph g; DWORD at, ms; } pic[20];      /* ms: after so many the car said that it is drawn, 0: it has not (yet), 1: something was said too soon */
 static DWORD top, floor_, drawn_at;                    /* drawn_at: when the last one was asked for */
 static int draw(const glyph *g, DWORD now)             /* asks for one, under the next key. 1: the message was taken */
 {
   if (top - floor_ >= HUD_MOST || !hud_guide(g, top + 1)) return 0;
   top++; drawn_at = now;
-  pic[top % 20].g = *g; pic[top % 20].at = now;
+  pic[top % 20].g = *g; pic[top % 20].at = GetTickCount(); pic[top % 20].ms = 0;
   return 1;
 }
-static DWORD drawn(const glyph *g, DWORD now)          /* the key of the newest one with this arrow, whatever its lanes, that has had the time to be drawn. 0: none */
+static int there(DWORD k, DWORD now)                   /* has it been drawn, as far as is known? */
 {
-  for (DWORD k = top; k > floor_; k--) if (same_arrow(&pic[k % 20].g, g) && now - pic[k % 20].at >= HUD_SWITCH_MS) return k;
+  DWORD ms = pic[k % 20].ms;
+  return ms > 1 || now - pic[k % 20].at >= (ms ? HUD_GUESS_MS : HUD_SWITCH_MS);
+}
+static int same_glyph(DWORD k, const glyph *g) { return !memcmp(&pic[k % 20].g, g, sizeof *g); }
+static DWORD drawn(const glyph *g, DWORD now)          /* the key of the newest one that is there with this arrow, if possible with these lanes. 0: none */
+{
+  for (int any = 0; any < 2; any++)
+    for (DWORD k = top; k > floor_; k--) if ((any ? same_arrow(&pic[k % 20].g, g) : same_glyph(k, g)) && there(k, now)) return k;
   return 0;
+}
+static DWORD asked_for(const glyph *g) { DWORD k = top; while (k > floor_ && !same_glyph(k, g)) k--; return k > floor_ ? k : 0; }
+static u32 words_heard, words_missed;                  /* pictures that the car told of, and that it did not */
+static void listen(void)                               /* has the car said that the newest picture is drawn? */
+{
+  if (top == floor_ || pic[top % 20].ms || !word_there()) return;
+  DWORD ms = GetTickCount() - pic[top % 20].at;
+  pic[top % 20].ms = ms < HUD_TOO_SOON ? 1 : ms;
+  if (ms >= HUD_TOO_SOON) words_heard++;
+  LOG("[hud] the car says that picture %u is drawn, after %u ms%s", top - HUD_ROUTE, ms, ms < HUD_TOO_SOON ? ": too soon to be this one" : "");
+}
+static void rest(void)                                 /* between two rounds. While a picture is being drawn the queue is looked at, no more than that, and the round begins as soon as it is */
+{
+  for (int n = 0; n < 7; n++) {
+    if (top == floor_ || pic[top % 20].ms || GetTickCount() - pic[top % 20].at >= HUD_SWITCH_MS) { Sleep(300 - 40 * n); return; }
+    Sleep(40);
+    listen();
+    if (pic[top % 20].ms > 1) return;
+  }
 }
 static int drop(DWORD upto)                            /* all of them up to this key: the car knows no other way */
 {
@@ -701,40 +742,68 @@ static void draw_ahead(DWORD now)                      /* one of those that come
   }
 }
 
+/* hud_seconds: a turn is on the displays only when it is near, by the seconds that the phone reckons or by the metres of those at 50 km/h, whichever says so first. Then the car's own line lies over
+ * the map only shortly before each turn. This too is cozalp's (pull request 60). Once it is there it stays until the turn is much farther away than that, as when the next one follows soon.
+ * 1: near, 0: not, -1: the phone has not said yet how far it is */
+static int near_now(const ui_state *u, DWORD now, int shown)
+{
+  static DWORD unknown;
+  int s = g_set.hud_seconds;
+  if (!s) return 1;
+  if (u->distance_m < 0 && u->seconds <= 0) {
+    if (!unknown) unknown = now | 1;
+    return (int)(now - unknown) < 600 ? -1 : 1;
+  }
+  unknown = 0;
+  if (shown) s = 2 * s + 10;
+  return (u->seconds > 0 && u->seconds <= s) || (u->distance_m >= 0 && u->distance_m <= 14 * s);
+}
+
 static DWORD hud_thread(void *unused)
 {
   static ui_state u;
   static char road[176];
   glyph g, was;
-  int active = 0, arrow = 0, had = -1, had_exit = 0, stays = 0, pending = 0, ending = 0, kind = -1, ready = 0, missing = 0;      /* stays: the arrow on the head-up display is right already, while its picture is drawn anew. pending: picture `next` is to be shown */
-  DWORD next = 0, next_at = 0, frame_at = 0, switch_at = 0, end_at = 0, good = 0, ran_at = 0;
+  int active = 0, arrow = 0, had = -1, had_exit = 0, stays = 0, pending = 0, ending = 0, kind = -1, ready = 0, missing = 0, proved = 0;      /* stays: the arrow on the head-up display is right already, while its picture is drawn anew. pending: picture `next` is to be shown. proved: something has been on the displays in this run */
+  DWORD next = 0, frame_at = 0, switch_at = 0, end_at = 0, good = 0, ran_at = 0, on_at = 0;
   (void)unused;
   memset(&was, 0, sizeof was);
   top = floor_ = HUD_ROUTE + GetTickCount() / 1000;    /* above the keys of the runs before */
   deaf = 0;
 
-  for (u32 i = 0; ; i++, Sleep(300)) {
+  for (u32 i = 0; ; i++, rest()) {
     session_ui(&u);
     DWORD now = GetTickCount();
+    listen();
+    if (good > 1 && (int)(now - good) > 8000) { good = 1; mark(0); }      /* it has been there for a while, and all goes on. `| 1` may put these a moment ahead of now: up to hud4 the mark went at once then */
     if (u.stage != AA_RUNNING) ran_at = 0; else if (!ran_at) ran_at = (i ? now : now - HUD_SETTLE_MS) | 1;      /* a thread that finds it running was switched on by hand, in the middle of it */
-    int way = card_way(&u, now), test = testing(&u, now), band = hud_band();
+    int way = card_way(&u, now), test = testing(&u, now), band = test ? test - 1 : hud_band();
     int guides = g_set.hud_guidance && !closing && u.stage == AA_RUNNING && u.guiding && (test || active || (int)(now - ran_at) >= (int)HUD_SETTLE_MS), anew = active && band != cm_band;      /* anew: something else is chosen for the car's own line. What was there would stay */
+    int close = guides && !test ? near_now(&u, now, active) : 1;
 
-    if (!guides || anew) {
-      if (!active) continue;
-      if (!anew && g_set.hud_guidance && !closing && u.stage == AA_RUNNING) {      /* only a moment, perhaps. Not when the phone has gone or the setting is off */
+    if (!guides) {
+      if (!active && top == floor_) { ending = 0; continue; }
+      if (g_set.hud_guidance && !closing && u.stage == AA_RUNNING) {      /* only a moment, perhaps. Not when the phone has gone or the setting is off */
         if (!ending) { ending = 1; end_at = now; }
         if (now - end_at < HUD_END_GRACE) continue;
       }
-      if (hud_deactivate()) {
-        LOG("[hud] nothing of ours is on the displays any more");
-        active = pending = ending = 0; had = -1; cm_kind = cm_lanes = 0; cm_dist[0] = cm_road[0] = cm_when[0] = cm_left[0] = 0;
-        if (!anew) drop(top);                          /* the next route begins with new ones */
-        showing(0);
-        if (good != 1) { good = 0; mark(0); }
-      }                                                /* else again with the next round */
-      else if (deaf >= 3) { LOGE("[hud] DIMManager does not answer: given up"); state = 2; return 0; }
-      if (!anew || active) continue;
+    } else if (close < 0) continue;                    /* a moment more */
+    if (active && (!guides || anew || !close)) {
+      if (!hud_deactivate()) {                         /* again with the next round */
+        if (deaf >= 3) { LOGE("[hud] DIMManager does not answer: given up"); state = 2; return 0; }
+        continue;
+      }
+      if (guides && !anew) LOG("[hud] the next turn is far off, %d m, %d s: nothing of ours is on the displays until it is near", u.distance_m, u.seconds);
+      else LOG("[hud] nothing of ours is on the displays any more");
+      active = pending = 0; had = -1; cm_kind = cm_lanes = 0; cm_dist[0] = cm_road[0] = cm_when[0] = cm_left[0] = 0;
+      showing(0);
+    }
+    if (!guides) {
+      if (!drop(top) && deaf >= 3) { LOGE("[hud] DIMManager does not answer: given up"); state = 2; return 0; }      /* the next route begins with new ones */
+      if (good != 1) { good = 0; mark(0); }
+      ending = 0;
+      if (words_heard + words_missed) LOG("[hud] in this run the car told of %u pictures that they were drawn, and %u were shown without that", words_heard, words_missed);
+      continue;
     }
     ending = 0;
 
@@ -747,7 +816,9 @@ static DWORD hud_thread(void *unused)
       absent = !hud_open();
       if (absent) { if (!missing++) LOG("[hud] the car's queue for turns is not there (yet)"); continue; }
       ready = 1;
-      mark(1);
+      mark(1); good = now | 1;
+      if (hud_deactivate()) hud_delete_route(floor_);  /* what a run before this one may have left, on the displays and of pictures: there is room for 20 */
+      LOG("[hud] a turn is shown %s; the car's own line has %s", g_set.hud_seconds ? "when it is near" : "from far on", band_name(band));
     }
     if (deaf >= 5) { LOGE("[hud] DIMManager does not answer: given up, until the setting is chosen anew"); hold = 1; state = 2; return 0; }
 
@@ -766,15 +837,23 @@ static DWORD hud_thread(void *unused)
     int other = band == BAND_ARRIVAL && (!str_eq(left, cm_left) || (long)strlen(cm_when) != (long)(dot - u.arrival) || memcmp(cm_when, u.arrival, (size_t)(dot - u.arrival)));
     fmt(cm_left, sizeof cm_left, "%s", left); fmt(cm_when, sizeof cm_when, "%s", u.arrival); cm_when[dot - u.arrival] = 0;
 
+    if (!close) {                                      /* far off: nothing is shown, and its arrow is drawn already */
+      if (turning && !asked_for(&g)) {
+        if (top - floor_ >= HUD_MOST) drop(top - HUD_NEWEST);
+        if (draw(&g, now)) LOG("[hud] picture %u is drawn ahead for the next turn, %d m, %d s: sign %d, angle %d, symbol %u, route %u, lanes %u", top - HUD_ROUTE, u.distance_m, u.seconds, u.sign, read ? way : u.exit_angle, g.symbol, g.route, g.lanes);
+      } else if (now - drawn_at >= HUD_AHEAD_MS) { if (top - floor_ >= HUD_FULL) drop(top - HUD_NEWEST); else draw_ahead(now); }
+      continue;
+    }
+
     if (!active) {                                     /* words first: they need no picture */
+      if (!proved) { proved = 1; mark(1); }
       showing(1);
       cm_band = band;
       int r = hud_commit(0, 0, u.distance, road);
-      LOG("[hud] the displays are asked for our words, in the car's own line %s: %s", band == BAND_TURN ? "too" : band == BAND_ARRIVAL ? "the arrival" : band == BAND_LEFT_OUT ? "nothing (left out)" : "nothing", r ? "taken" : "not taken, again soon");
+      LOG("[hud] the displays are asked for our words, %d m and %d s before the turn, with %s in the car's own line: %s", u.distance_m, u.seconds, band_name(band), r ? "taken" : "not taken, again soon");
       if (!r) { if (deaf >= 5) continue; showing(0); continue; }
-      active = 1; had = -1; frame_at = switch_at = now; good = now | 1;
+      active = 1; had = -1; frame_at = switch_at = on_at = now; good = now | 1;
     }
-    if (good > 1 && (int)(now - good) > 8000) { good = 1; mark(0); }      /* it has been there for a while, and all goes on. `| 1` may put these a moment ahead of now: up to hud4 the mark went at once then */
 
     if (had < 0 || turning != arrow || (turning && memcmp(&g, &was, sizeof g)) || u.exit != had_exit) {      /* another turn */
       LOG("[hud] sign %d%s, exit %d, angle %d%s: symbol %u, route %u, lanes %u (%s); %d m, %d km/h%s", u.sign, u.leaving ? ", the way out" : "", u.exit, read ? way : u.exit_angle, read ? " from straight on, read from the card" : "", g.symbol, g.route, g.lanes, u.lanes, u.distance_m, car_speed_kmh(), turning ? "" : ", no arrow");
@@ -784,16 +863,21 @@ static DWORD hud_thread(void *unused)
           if (!cm_kind || cm_seq < floor_ + HUD_NEWEST) { stays = pending = cm_lanes = 0; hud_commit(0, cm_seq, u.distance, road); }
           if (!drop(cm_kind ? cm_seq - 1 : top)) continue;
         }
-        int r = draw(&g, now);
-        DWORD k = stays ? 0 : drawn(&g, now);
-        if (r) { pending = 1; next = top; next_at = now; }
+        DWORD k = drawn(&g, now);
+        if (stays && k && !same_glyph(k, &g)) k = 0;
+        int fresh = k && same_glyph(k, &g) && pic[k % 20].ms > 1 && (int)(pic[k % 20].at - on_at) >= 0;      /* just this one is there, by the car's own word, and nothing was taken off the displays since: it need not be drawn again */
         if (k) {                                       /* the car has this arrow already */
-          if (cm_kind == 1 && !same_arrow(&pic[cm_seq % 20].g, &g)) hud_between(u.distance, road);      /* or so we think: were it not there, the last turn's would stay */
-          cm_lanes = !pic[k % 20].g.lanes ? 0 : memcmp(&pic[k % 20].g, &g, sizeof g) ? 2 : test ? 3 : 1;
+          if (!stays && cm_kind == 1 && !same_arrow(&pic[cm_seq % 20].g, &g)) hud_between(u.distance, road);      /* or so we think: were it not there, the last turn's would stay */
+          cm_lanes = !pic[k % 20].g.lanes ? 0 : !same_glyph(k, &g) ? 2 : test ? 3 : 1;
           hud_commit(1, k, u.distance, road); stays = 1; switch_at = now;
+          LOG("[hud] picture %u is there already, and shown at once", k - HUD_ROUTE);
         } else hud_meanwhile(stays, u.distance, road);
-        if (r) LOG("[hud] picture %u is being drawn%s", top - HUD_ROUTE, k ? ", the same arrow is there meanwhile" : "");
-        else { LOG("[hud] the picture was not asked for: again soon"); pending = 0; if (!stays || k) had = -1; continue; }
+        pending = 0;
+        if (!fresh) {                                  /* the last of what is sent: the next message in the queue is the car's word that it is drawn */
+          if (!draw(&g, now)) { LOG("[hud] the picture was not asked for: again soon"); if (!stays || k) had = -1; continue; }
+          pending = 1; next = top;
+          LOG("[hud] picture %u is being drawn", top - HUD_ROUTE);
+        }
       } else {
         pending = cm_lanes = 0; switch_at = now;
         hud_commit(0, cm_seq, u.distance, road);       /* no key: nothing of the last turn is left, on neither display */
@@ -804,15 +888,17 @@ static DWORD hud_thread(void *unused)
 
     other |= !str_eq(u.distance, cm_dist) || !str_eq(road, cm_road);
     if (pending) {
-      if (now - next_at >= HUD_SWITCH_MS) {
+      if (there(next, now)) {
+        DWORD ms = pic[next % 20].ms;
         cm_lanes = !was.lanes ? 0 : test ? 3 : 1;
         int r = hud_commit(1, next, u.distance, road);
-        LOG("[hud] picture %u is shown: %d", next - HUD_ROUTE, r);
+        if (ms <= 1) words_missed++;
+        LOG("[hud] picture %u is shown %u ms after it was asked for, %s: %d", next - HUD_ROUTE, GetTickCount() - pic[next % 20].at, ms > 1 ? "as the car said that it is drawn" : "without a word from the car", r);
         pending = 0; switch_at = frame_at = now;
-      } else if (now - frame_at >= HUD_REFRESH_MS) { hud_meanwhile(stays, u.distance, road); frame_at = now; }
-      continue;
+      }
+      continue;                                        /* nothing else is sent meanwhile: it would hide the car's word */
     }
-    if (other || now - frame_at >= (now - switch_at < HUD_REAP_MS ? HUD_REFRESH_MS : HUD_CALM_MS)) { hud_commit(cm_kind, cm_seq, u.distance, road); frame_at = now; }      /* again and again: the picture may be late */
+    if (other || (cm_kind && now - switch_at < HUD_QUICK_MS) || now - frame_at >= (now - switch_at < HUD_REAP_MS ? HUD_REFRESH_MS : HUD_CALM_MS)) { hud_commit(cm_kind, cm_seq, u.distance, road); frame_at = now; }      /* again and again: the picture may be late */
     else if (top - floor_ >= HUD_FULL && now - switch_at >= HUD_REAP_MS) drop(cm_kind && cm_seq <= top - HUD_NEWEST ? cm_seq - 1 : top - HUD_NEWEST);      /* never in the round that changes what is shown, and never what is */
     else if (top - floor_ < HUD_FULL && now - switch_at >= HUD_AHEAD_MS && now - drawn_at >= HUD_AHEAD_MS) draw_ahead(now);
   }

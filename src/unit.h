@@ -86,6 +86,9 @@ typedef struct {
   int live_touch;                                      /* 1: a test. The phone is told that the driver display takes fingers, and Map zoom on the settings page sends a pinch. settings.txt only */
   int hud_band;                                        /* with hud_guidance and a live map: what the car's own line below that map has, see BAND_NOTHING */
   int map_fps;                                         /* so many pictures of the live map a second are asked of the phone, evenly: it sends 30, and each has to be decoded and painted. 0: all of them. settings.txt only */
+  int keep_radio;                                      /* 1, as it comes: what the car played goes on when the app is opened, and the phone gets the sound when somebody asks for music (radio.c). 0: as in hud9. Not on an IHU 3.0 */
+  int hud_seconds;                                     /* with hud_guidance: a turn is on the displays from so many seconds before it on, by the phone's reckoning, or from the metres of that at 50 km/h, whichever is first. 0: always */
+  int usb_quick;                                       /* 1, as it comes: 3.8.12's quicker way to a phone on the cable. 0: as it was before. settings.txt only */
   int hud_lanes;                                       /* 1, as it comes: with hud_guidance, the lanes too, below the arrow on the head-up display. settings.txt only */
 } settings;
 extern settings g_set;
@@ -115,7 +118,8 @@ void behind_start(void);                               /* a new one waits for th
 int session_live_map(int *night);                      /* 1: up, and with the live map */
 
 /* ---- usb.c ---- */
-void usb_start(void);
+void usb_start(void);                                  /* looks for the phone, and does no more until usb_go(): the page and all that a session needs are there */
+void usb_go(void);
 void usb_end(void);                                    /* the app leaves */
 void usb_retry(void);                                  /* the user wants another try */
 void usb_wake(void);                                   /* there is something to send */
@@ -182,7 +186,7 @@ void session_screen(int ours);                         /* the picture can be see
 void session_part(int part);                           /* how much of its height, from the top, in 1/10000: the small view is wide, and the phone is asked to fit into it */
 
 enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
-typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, leaving /* 1: the turn is the way out of the roundabout one is in */, playing, exit, exit_angle, distance_m;      /* exit: of the roundabout, 0: none. exit_angle: the angle its exit is drawn at, 1..360, the phone's; 0: it gave none, and then no exit is named or drawn. distance_m: metres to the turn, -1: not known */
+typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, leaving /* 1: the turn is the way out of the roundabout one is in */, playing, exit, exit_angle, distance_m, seconds;      /* exit: of the roundabout, 0: none. exit_angle: the angle its exit is drawn at, 1..360, the phone's; 0: it gave none, and then no exit is named or drawn. distance_m: metres to the turn, -1: not known */
                  char head[80], detail[260], turn[170], distance[60], title[170], artist[170], album[170], phone[120], lanes[64], arrival[64] /* "19:34 · 5,2 km", see AA_EV_ARRIVAL */; } ui_state;
 void session_ui(ui_state *u);
 void ui_far(char *to, int cap, const ui_state *u);     /* how far, and the exit of a roundabout: "350 m, exit 2" */
@@ -234,6 +238,19 @@ void sound_way(int wireless);                          /* how much is kept in ha
 void sound_stream(int stream, int on);
 void sound_focus(int wish);                            /* the phone's: AA_EV_AUDIO_FOCUS */
 void sound_quiet(void);                                /* the session is over */
+void sound_user(void);                                 /* the user has just done something in the car that may start music: see keep_radio */
+void sound_runs(void);                                 /* the phone is connected */
+void sound_playing(int on);                            /* the phone says whether it plays */
+int  sound_claimed(void);                              /* the phone plays by right, or somebody has just asked for it */
+
+/* ---- radio.c: the car's source of sound, with keep_radio ---- */
+void radio_start(void);
+void radio_dare(void);
+void radio_opened(int on);                             /* the app is on the screen, or not */
+int  radio_knows(void);                                /* whose sound plays: 0 not known or not to be changed, 1 the phone's, 2 the car's */
+int  radio_unasked(void);                              /* 1: the sound came to us because the unit opened the app, and is being given back */
+int  radio_take(void);                                 /* 1: the car is asked to make this app its source */
+void radio_phone_plays(void);                          /* the phone was given the car's sound */
 extern volatile int sound_ours;
 void sound_mic(int on);                                /* the phone listens, or no longer */
 void mic_start(void);
@@ -241,6 +258,8 @@ void mic_open(int on);
 
 /* ---- car.c ---- */
 void car_start(void);
+void car_known_before(void);                           /* the stand-in has it from the app, and does not ask */
+int  car_known(void);                                  /* 1: day or night and the kind of the driver display have been asked for: a session can begin */
 void car_processes(int all);                           /* writes to the log what runs, and looks for the car's own Android Auto */
 extern volatile int car_stock_app;
 u32 car_process_id(const char *name);                  /* 0: it does not run, or more than once */
@@ -298,7 +317,7 @@ void guide_give_back(void);
 void hud_check(void);                                  /* at the start, as guide_check */
 void hud_dare(void);
 void hud_start(void);                                  /* if the setting asks for it; once */
-void hud_test(void);                                   /* an arrow for 30 s, for a car that stands */
+void hud_test(void);                                   /* four steps of 9 s, for a car that stands: an arrow each, and what the car's own line can have */
 void hud_end(void);
 enum { HUD_FINE, HUD_HELD, HUD_DEAF, HUD_NONE, HUD_ABSENT };
 int  hud_trouble(void);                                /* why there is nothing on the head-up display though the setting asks for it. HELD: a run ended badly with it, DEAF: the car's program does not answer; both until the setting is chosen anew. NONE: the car says it has none, ABSENT: its queue is not there (yet) */

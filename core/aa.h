@@ -21,7 +21,7 @@ enum aa_event {
   AA_EV_AUDIO_FOCUS,                                   /* a: 1 gain, 2 for a moment, 3 for a moment and others may go on softly, 4 release */
   AA_EV_MIC,                                           /* a: 1 open, 0 close */
   AA_EV_TURN,                                          /* a: aa_sign, b: 1 the phone guides, 0 it does not, 3: it guides, and this is the way out of a roundabout that one is in, text: what to do, or the street */
-  AA_EV_DISTANCE,                                      /* a: metres to there. text: how far it is, "350 m" */
+  AA_EV_DISTANCE,                                      /* a: metres to there, -1: not known. b: seconds to there, as the phone reckons, 0: not told. text: how far it is, "350 m" */
   AA_EV_SONG,                                          /* a: 0 the title, 1 who plays it, 2 the album, text */
   AA_EV_PLAYING,                                       /* a: 1 it plays, 0 it does not */
   AA_EV_MAP,                                           /* a: 1 the small map starts, 0 it stops */

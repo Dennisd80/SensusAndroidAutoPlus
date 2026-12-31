@@ -39,6 +39,15 @@ typedef struct { DWORD size, module, process, global_usage, process_usage; BYTE 
 static HANDLE (*snapshot)(DWORD, DWORD);
 static BOOL (*snapshot_close)(HANDLE), (*first)(HANDLE, void *), (*next)(HANDLE, void *), (*mod_first)(HANDLE, void *), (*mod_next)(HANDLE, void *);
 
+static void tools(void)                                /* of toolhelp.dll; whoever comes first, and twice does no harm */
+{
+  HANDLE th = dll_load("toolhelp.dll");
+  snapshot_close = dll_function(th, "CloseToolhelp32Snapshot");
+  first = dll_function(th, "Process32First"); next = dll_function(th, "Process32Next");
+  mod_first = dll_function(th, "Module32First"); mod_next = dll_function(th, "Module32Next");
+  __atomic_store_n(&snapshot, dll_function(th, "CreateToolhelp32Snapshot"), __ATOMIC_RELEASE);
+}
+
 static int alike(const wchar_t *a, const char *b)
 {
   for (; *a && *b; a++, b++) if ((*a | 32) != (*b | 32)) return 0;
@@ -68,6 +77,7 @@ u32 car_process_id(const char *name)
 {
   process_entry p;
   u32 id = 0, many = 0;
+  if (!__atomic_load_n(&snapshot, __ATOMIC_ACQUIRE)) tools();
   HANDLE (*snap)(DWORD, DWORD) = __atomic_load_n(&snapshot, __ATOMIC_ACQUIRE);
   if (!snap || !first || !next) return 0;
   HANDLE h = snap(2 | 0x40000000, 0);
@@ -76,6 +86,71 @@ u32 car_process_id(const char *name)
   if (first(h, &p)) do { if (alike(p.exe, name)) { id = p.id; many++; } p.size = sizeof p; } while (next(h, &p));
   if (snapshot_close) snapshot_close(h); else CloseHandle(h);
   return many == 1 ? id : 0;
+}
+
+/* ---- which DIMManager.exe the car has, for the log alone: the date in its file, and the CRC-32 of its code, in the file and as it runs. Two of the ways to the head-up display that others are
+ * making ask for just the build that they know (6b0dacab, of 2021-07-15: pull requests 50, by donaldchi, and 60, by cozalp, whose way to tell it this is). Only read, and nothing goes by it ---- */
+static u32 crc_more(u32 crc, const u8 *p, u32 n)
+{
+  crc = ~crc;
+  while (n--) { crc ^= *p++; for (int k = 0; k < 8; k++) crc = crc & 1 ? crc >> 1 ^ 0xEDB88320u : crc >> 1; }
+  return ~crc;
+}
+enum { DIM_CODE = 0x11000, DIM_BYTES = 0x82D70 };      /* where that code lies as it runs, and how much of it was summed there */
+static void dim_file(const wchar_t *path)
+{
+  static u8 part[4096];
+  DWORD got = 0;
+  u32 n = 0, pe = 0, stamp = 0, from = 0, size = 0, left = 0, sum = 0;
+  HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+  if (h == INVALID_HANDLE_VALUE) { LOG("[car] DIMManager's file %S cannot be read, error %u", path, GetLastError()); return; }
+  while (ReadFile(h, part, sizeof part, &got, 0) && got) {
+    if (!n) {                                          /* the header, and where the code lies in the file */
+      memcpy(&pe, part + 0x3C, 4);
+      if (got < 0x400 || part[0] != 'M' || part[1] != 'Z' || pe > 0x300 || memcmp(part + pe, "PE\0\0", 4)) break;
+      u32 first_part = pe + 24 + (part[pe + 20] | part[pe + 21] << 8);
+      memcpy(&stamp, part + pe + 8, 4);
+      if (first_part + 40 > 0x400) break;
+      memcpy(&size, part + first_part + 16, 4); memcpy(&from, part + first_part + 20, 4);
+      left = size < DIM_BYTES ? size : DIM_BYTES;
+    }
+    if (left && n + got > from) {
+      u32 a = n < from ? from - n : 0, k = got - a;
+      if (k > left) k = left;
+      sum = crc_more(sum, part + a, k);
+      left -= k;
+    }
+    n += got;
+    if (!left) break;
+  }
+  CloseHandle(h);
+  LOG("[car] DIMManager's file: %S, date %08x, %x bytes of code, sum %08x%s", path, stamp, size, sum, left ? " (not all of it)" : "");
+}
+static void dim_program(void)
+{
+  static u8 part[4096];
+  static wchar_t path[260];
+  HANDLE core = dll_load("coredll.dll");
+  HANDLE (*open)(DWORD, BOOL, DWORD) = dll_function(core, "OpenProcess");
+  BOOL (*peek)(HANDLE, const void *, void *, DWORD, DWORD *) = dll_function(core, "ReadProcessMemory");
+  u32 id = car_process_id("DIMManager.exe"), sum = 0, bad = 0, all = 0;
+  DWORD got = 0, e = 0;
+  HANDLE p = id && open && peek ? open(0x0410 /* to ask and to read */, 0, id) : 0;
+  if (p && !peek(p, (const void *)DIM_CODE, part, 4, &got)) { CloseHandle(p); p = 0; }
+  if (!p && id && open && peek) p = open(0x1F0FFF, 0, id);      /* as pull request 50 opens it */
+  if (!p) { LOG("[car] DIMManager.exe cannot be looked at: id %x, error %u", id, GetLastError()); return; }
+  for (u32 at = 0; at < DIM_BYTES; at += sizeof part) {
+    u32 n = DIM_BYTES - at < sizeof part ? DIM_BYTES - at : sizeof part;
+    all++;
+    if (!peek(p, (const void *)(size_t)(DIM_CODE + at), part, n, &got) || got != n) { bad++; e = GetLastError(); memset(part, 0, n); }
+    sum = crc_more(sum, part, n);
+    if (!(at >> 12 & 15)) Sleep(5);                    /* nobody waits for this */
+  }
+  if (bad) LOG("[car] DIMManager's code as it runs: %u of %u parts cannot be read, error %u", bad, all, e);
+  else LOG("[car] DIMManager's code as it runs: sum %08x%s", sum, sum == 0x6B0DACABu ? ", the build that others have tried" : ", not the build that others have tried (6b0dacab)");
+  path[0] = 0;
+  if (GetModuleFileNameW(p, path, 259) && path[0]) dim_file(path); else LOG("[car] DIMManager's file is not known, error %u", GetLastError());
+  CloseHandle(p);
 }
 
 static void modules(void)                              /* where our own DLLs lie: a crash gives only an address */
@@ -164,7 +239,10 @@ static int dark(int mode)
 }
 
 /* ---- the driver display: only read, the car's menu sets it ---- */
-static volatile int small_display, display_view = -1;
+static volatile int small_display, display_view = -1, first_known;
+static int doubt;                                      /* it said that it is the 8-inch one, but only once */
+int car_known(void) { return __atomic_load_n(&first_known, __ATOMIC_ACQUIRE); }
+void car_known_before(void) { first_known = 1; }
 int car_small_display(void) { return small_display; }
 int car_display_view(void) { return display_view; }
 
@@ -194,6 +272,7 @@ static void look_at_display(void)
   if (make && kind_of && drop) {
     make(setting); int k = kind_of(setting) & 0xFF; drop(setting);
     int small = k == 1 && kind == 1;
+    doubt = k == 1 && !small;
     if (k != kind) { kind = k; LOG("[car] the driver display is of kind %d", k); }
     if (small != small_display) {
       small_display = small;
@@ -251,11 +330,7 @@ static DWORD car_thread(void *unused)
   int night = -1;
   (void)unused;
   Sleep(1000);
-  HANDLE th = dll_load("toolhelp.dll");
-  snapshot_close = dll_function(th, "CloseToolhelp32Snapshot");
-  first = dll_function(th, "Process32First"); next = dll_function(th, "Process32Next");
-  mod_first = dll_function(th, "Module32First"); mod_next = dll_function(th, "Module32Next");
-  __atomic_store_n(&snapshot, dll_function(th, "CreateToolhelp32Snapshot"), __ATOMIC_RELEASE);
+  tools();
   car_processes(1);
   modules();
   void *(*info)(void) = qvi("?GetInstance@QVICIFHUInfo@@SAPAV1@XZ");
@@ -269,7 +344,10 @@ static DWORD car_thread(void *unused)
     if (n != night) { night = n; LOG("[car] Android Auto is told: %s%s", n ? "night" : "day", mode ? " (as set by hand)" : ""); session_night(n); }
     if (display && (g_set.car_position || g_set.hud_guidance) && !placing) { placing = 1; place_start(); }      /* only on a 3.2, and only once "Position: Car" or the head-up display is chosen: before that the car is not asked */
     if (display) look_at_display();
+    const int soon = doubt && !i;                      /* the first phone is told about its map: the second look comes sooner then */
+    if (!soon) __atomic_store_n(&first_known, 1, __ATOMIC_RELEASE);
     if (i % 3 == 2) processors();
+    if (display && i == 12 && g_set.hud_guidance) dim_program();
     if (i % 15 == 14) {
       DWORD m[8] = { 32 }, room[2] = { 0, 0 };
       GlobalMemoryStatus(m);
@@ -277,7 +355,7 @@ static DWORD car_thread(void *unused)
       LOGD("[car] memory in use %u%%, free %u of %u kB, address space free %u kB; disk free %u MB", m[1], m[3] >> 10, m[2] >> 10, m[7] >> 10, room[0] >> 20 | room[1] << 12);
       car_processes(0);
     }
-    Sleep(2000);
+    Sleep(soon ? 500 : 2000);
   }
   return 0;
 }

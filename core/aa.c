@@ -842,7 +842,8 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
       if (unit == 3 || unit == 5 || ((unit == 2 || unit == 4) && shown < 10000 && shown % 1000 >= 100)) fmt(d, sizeof d, "%d.%d %s", shown / 1000, shown % 1000 / 100, unit_name(unit));
       else fmt(d, sizeof d, "%d %s", shown / 1000, unit_name(unit));
     } else meters(d, sizeof d, m);
-    event(s, AA_EV_DISTANCE, m < 0 ? 0 : m, 0, d);
+    int left = (int)pb_get(p, n, 2, 0);
+    event(s, AA_EV_DISTANCE, m < 0 ? 0 : m, left > 0 ? left : 0, d);
   } else if (id == 0x8006) {                           /* the steps ahead: the first is the next */
     if (!inner(p, n, 1, &r)) return;
     int there = inner(r.data, r.len, 1, &q), what = there ? (int)pb_get(q.data, q.len, 1, 0) : 0;
@@ -865,8 +866,8 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
       far_text(d, sizeof d, &q);
       int m = (int)pb_get(q.data, q.len, 1, 0), left = (int)pb_get(r.data, r.len, 2, 0);
       /* Both apps tell 0 m now and then while the turn is far off, with the right number of seconds beside it, or as the first word about a new turn (logs of a car): then it is not known */
-      if (m > 0 || (left <= 5 && !s->step_new)) { s->step_new = 0; event(s, AA_EV_DISTANCE, m < 0 ? 0 : m, 0, d); }
-      else if (s->step_new) event(s, AA_EV_DISTANCE, -1, 0, "");      /* else what was told last about the same turn stays */
+      if (m > 0 || (left <= 5 && !s->step_new)) { s->step_new = 0; event(s, AA_EV_DISTANCE, m < 0 ? 0 : m, left > 0 ? left : 0, d); }
+      else if (s->step_new) event(s, AA_EV_DISTANCE, -1, left, "");      /* else what was told last about the same turn stays */
     }
     if (inner(p, n, 2, &r)) {                          /* the places ahead: the first is where the route goes to next */
       d[0] = 0;

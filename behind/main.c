@@ -24,6 +24,10 @@ void sound_way(int wireless) { (void)wireless; }
 void sound_stream(int s, int on) { (void)s; (void)on; }
 void sound_focus(int wish) { (void)wish; __atomic_store_n(&focus_asked, 1, __ATOMIC_RELEASE); }
 void sound_quiet(void) { focus_asked = 0; }
+void sound_user(void) {}
+void sound_runs(void) {}
+void sound_playing(int on) { (void)on; }
+int sound_claimed(void) { return 0; }
 void mic_open(int on) { (void)on; }
 void dim_turn_picture(const u8 *p, u32 n) { (void)p; (void)n; }
 void dim_cover(const u8 *p, u32 n) { (void)p; (void)n; }
@@ -120,6 +124,7 @@ int ihu_main(void)
     HANDLE h = CreateFileW(w, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
     if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
   }
+  radio_start();                                       /* what the car plays is kept, for when the app is opened again. It is not asked for anything here */
   plane_check();
   log_run();
   session_start();
@@ -130,7 +135,9 @@ int ihu_main(void)
   thread_start("answers", answers, 0, 0, 248);
   hud_check();
   hud_start();                                         /* the turns go on there too, while the radio is on */
+  car_known_before();
   usb_start();
+  usb_go();                                            /* there is no page to wait for */
   for (u32 ran = GetTickCount(); ; ) {
     if (WaitForSingleObject(gone, 200) == WAIT_OBJECT_0) leave("the app is opened again");
     if (update_waits()) leave("an update of the app waits");
