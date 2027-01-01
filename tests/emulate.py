@@ -4501,6 +4501,21 @@ def story_271():
     emit("command(int,int)", 25, 2); advance(300); check("off is kept", "map_card = 2" in text())
 
 
+def story_272(keep=2):
+    """Car audio: a car that was shut off while the phone played starts with this app as its source. It goes on with it: the radio of before is not asked for"""
+    u = Unit(0x92, "keep_radio = %d\r\ndefaults = 5\r\nlast_source = 17\r\nsource_ours = 1\r\n" % keep); text = lambda: open(os.path.join(DATA, "settings.txt")).read()
+    start(); place(4); advance(5000); check("setting %d: nothing is asked of the car, and the log says why" % keep, Dipo.sent == [] and Dipo.source == 0x92 and "when the car was shut off" in the_log(), Dipo.sent)
+    r = Radio.__new__(Radio); r.connect(); every.append(r.flow); a = r.wants(1); check("the phone that comes gets the sound and is heard, and the page shows it", a == GAIN and r.heard(500) > 400 and Dipo.sent == [] and props["carAudio"] == 1, (a, Dipo.sent, props.get("carAudio")))
+    u.plays(0x11); advance(1500); check("the radio is chosen: that is kept for the next start", "source_ours = 0" in text() and "last_source = 17" in text(), text())
+    every.remove(r.flow); unplug(); advance(1000); place(1); advance(1000); place(4); u.plays(0x92); a = u.follow(1); check("and the app opened after that gives the sound back, as before", a == 0x11, Dipo.sent)
+    advance(500); check("which is kept too", "source_ours = 0" in text(), text())
+
+
+def story_273():
+    """the same with Car audio: Stays on"""
+    story_272(1)
+
+
 def story_267():
     """protocol_plain = 1: 1.x is said, as from 3.5.0 to 3.8.22"""
     os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("defaults = 4\r\nmap_card = 1\r\nprotocol_plain = 1\r\n")
