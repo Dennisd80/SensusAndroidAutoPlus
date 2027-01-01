@@ -4459,6 +4459,19 @@ def story_270():
     check("and its picture is there at once", props["pages"] == 0 and props["projecting"] == 1 and "a phone connects: its picture comes" in the_log(), (props["pages"], props["projecting"])); check("closed", close())
 
 
+def story_271():
+    """turn by turn: Off, App or Ours. Off and Ours: the phone is asked to leave its card out of the live map. App: it is not, and draws it. (That ours is drawn: story 113)"""
+    def left_out(p): return [m for m in unpb(dict(unpb(one(p.services[11][1], 4)))[11]) if m[0] == 5]
+    text = lambda: open(os.path.join(DATA, "settings.txt")).read()
+    want_map(); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("map_card = 2\r\n"); s = make_30(); start(); place(4); advance(4000)
+    p = new_phone(); plug(p); check("up", session(p)); with_map(p); check("off: the phone is asked to leave its card out, and none is ours", props["turnCard"] == 2 and p.asked == 43 and left_out(p) == [(5, 5)] and "turn by turn is off" in the_log(), (props["turnCard"], p.asked, left_out(p)))
+    p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "\u00d6stergatan"), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); advance(2500); check("a turn comes: not shown by us", "shown by us" not in the_log())
+    emit("command(int,int)", 25, 1); unplug(); advance(3000); p = new_phone(); plug(p); check("the app's: up", session(p)); with_map(p)
+    check("the phone is not told to leave its card out, and draws it", props["turnCard"] == 1 and left_out(p) == [] and "map_card = 1" in text(), left_out(p))
+    emit("command(int,int)", 25, 0); unplug(); advance(3000); p = new_phone(); plug(p); check("ours: up", session(p)); with_map(p); check("left out again", props["turnCard"] == 0 and left_out(p) == [(5, 5)] and "map_card = 0" in text(), left_out(p))
+    emit("command(int,int)", 25, 2); advance(300); check("off is kept", "map_card = 2" in text())
+
+
 def story_267():
     """protocol_plain = 1: 1.x is said, as from 3.5.0 to 3.8.22"""
     os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("defaults = 4\r\nmap_card = 1\r\nprotocol_plain = 1\r\n")
