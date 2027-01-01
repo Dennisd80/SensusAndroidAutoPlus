@@ -514,6 +514,9 @@ private:
     if (net_air() != air_said) { air_said = net_air(); set("air", air_said); }
     if (!same(u.phone, said.phone)) set("phone", u.phone);
     if (u.stage != said.stage) set("stage", u.stage);
+    if (u.connected && !said.connected && pages) {      /* a phone that comes has its picture at once: in a car the pages stayed, green and connected, until a button was pressed */
+      pages = 0; set("pages", 0); LOG("[view] a phone connects: its picture comes, the pages are put away"); show();
+    }
     if (u.connected != said.connected) set("connected", u.connected);
     if (u.projecting != said.projecting) set("projecting", u.projecting);
     if (u.video_bad != said.video_bad) set("videoBad", u.video_bad);
