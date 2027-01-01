@@ -902,7 +902,7 @@ def on_call(_uc, at, _size, _):
     elif n == "FwpmSubLayerAdd0": assert uc.mem_read(arg(1) + 40, 2) == b"\xff\xff"
     elif n == "FwpmFilterAdd0":
         a, c = arg(1), u32(arg(1) + 84)
-        assert (u32(a + 24), u32(a + 80), u32(a + 88)) == (8, 2, 0x1002) and (u32(c + 20), u32(c + 24)) == (1, 6) and (u32(c + 28 + 20), u32(c + 28 + 24)) == (2, 5277), "the rule"
+        assert (u32(a + 24), u32(a + 80), u32(a + 88)) == (8, 2, 0x1002) and (u32(c + 20), u32(c + 24)) == (1, 6) and u32(c + 28 + 20) == 2 and u32(c + 28 + 24) in (5277, 7240, 8240, 9240, 9241, 9242, 9340, 9440), "the rule"      # the phone's port of Android Auto, or the seven of CarLife
         Air.rule = True; w32(arg(3), 9, 0)
     elif n == "?GetInstance@QVICIFStreamCore@@SAPAV1@XZ": r = 0x7000F200
     elif n.startswith("?SetOnEventCallback@QVICIFStreamCore"): assert current is gui; Air.cb = arg(1); r = 1
@@ -4493,6 +4493,15 @@ def story_272(keep=2):
 def story_273():
     """the same with Car audio: Stays on"""
     story_272(1)
+
+
+def story_274():
+    """Phone link: CarLife (PR 65). Without a phone on the Wi-Fi it looks, says so and leaves the cable alone; switched back, Android Auto is as before"""
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("carlife = 1\r\n"); text = lambda: open(os.path.join(DATA, "settings.txt")).read()
+    start(); place(4); advance(6000); check("it looks for a phone with CarLife, and the page knows the choice", "[cl] looking for a phone" in the_log() and props["carlife"] == 1, the_log()[-400:])
+    p = new_phone(); plug(p); advance(4000); check("a phone on the cable is not spoken to", p.stage == 0 or not session(p), p.stage)
+    emit("command(int,int)", 42, 0); advance(40000); check("switched back: kept", "carlife = 0" in text() and props["carlife"] == 0, text()[-200:])
+    unplug(); advance(1500); p = new_phone(); plug(p); check("and Android Auto connects as ever", session(p), p.stage)
 
 
 def story_267():
