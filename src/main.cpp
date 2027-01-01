@@ -38,6 +38,7 @@ extern "C" int ihu_main(void)
   settings_load();
   radio_start();                                           /* at once: what plays has to be seen before the unit gives us its sound */
   behind_make_way();                                       /* before anything looks at the marks on the disk: they may be the stand-in's */
+  lang_load();
   video_check();
   plane_check();
   log_run();

@@ -22,8 +22,8 @@ enum aa_event {
   AA_EV_MIC,                                           /* a: 1 open, 0 close */
   AA_EV_TURN,                                          /* a: aa_sign, b: 1 the phone guides, 0 it does not, 3: it guides, and this is the way out of a roundabout that one is in, text: what to do, or the street */
   AA_EV_DISTANCE,                                      /* a: metres to there, -1: not known. b: seconds to there, as the phone reckons, 0: not told. text: how far it is, "350 m" */
-  AA_EV_SONG,                                          /* a: 0 the title, 1 who plays it, 2 the album, text */
-  AA_EV_PLAYING,                                       /* a: 1 it plays, 0 it does not */
+  AA_EV_SONG,                                          /* a: 0 the title, 1 who plays it, 2 the album, text; 3 how long it is, b: in s, 0: not said. That one comes first */
+  AA_EV_PLAYING,                                       /* a: 1 it plays, 0 it does not, b: how far into the song it is, in s. Each second while it plays */
   AA_EV_MAP,                                           /* a: 1 the small map starts, 0 it stops */
   AA_EV_LANES,                                         /* text: the lanes before the next turn, from the left, a space between them. Of a lane each arrow, 1 to 9 (LaneShape:
                                                           straight, then left and right of slight, normal, sharp, U-turn; 0 unknown), and 'A' + this if it is one to take: "4 B1 B".
@@ -68,6 +68,7 @@ typedef struct {
   int map_beside;                                       /* 1: it runs beside the big picture, from the start and during a call too, told to the phone as it was seen to work on an IHU 3.0 */
   int map_ahead;                                        /* so many of its pictures may be on their way unanswered; 0: one */
   int map_theme;                                       /* 0: by day and night as the big picture, 1: light, 2: dark, whatever the hour: the driver display is dark all day */
+  int map_turn;                                        /* 1: we show the next turn of the small map, and the phone is to leave its card with it out */
   int map_edge_x, map_edge_top, map_edge_y;            /* what is covered on it at each side, above and below: the map goes there, signs and text do not */
   int map_touch;                                       /* 1: the phone is told that the driver display takes fingers, see aa_map_touch. A test */
   int silence;                                         /* ms without a word from the phone, nor an answer to a ping, until it is given up */
@@ -134,6 +135,7 @@ int aa_map_edges_taken(const aa *s);                   /* 1: and it has answered
 void aa_audio_focus(aa *s, int state, int by_itself);  /* AA_FOCUS_..., by_itself: not the answer to a wish of the phone */
 void aa_driving(aa *s, int bits);
 void aa_night(aa *s, int night);
+void aa_phone_bluetooth(aa *s, char out[18]);          /* the phone's address in Bluetooth, "": it has not asked for the car's. Not for a log */
 void aa_calls(aa *s);                                  /* with bluetooth_waits: a phone has been in the car's Bluetooth, so this one need not wait any more */
 void aa_location(aa *s, int lat_e7, int lon_e7);       /* where the car is, in degrees x 10^7 */
 void aa_mic(aa *s, const short *pcm, int samples);

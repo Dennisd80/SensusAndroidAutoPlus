@@ -28,6 +28,7 @@ typedef struct { DWORD type; WORD flags, vendor, product, language; wchar_t make
 typedef char size_check[sizeof(aoap_device) == 0x30C ? 1 : -1];
 
 static HANDLE aoa = INVALID_HANDLE_VALUE, wake, car_events[3];
+static lock driver_lk;                                 /* the listener asks for RESULT while the reader may change the handle */
 static aoap_device phone;                              /* what the driver was last told of; vendor 0: nothing yet */
 static volatile int answer = -1;                       /* the driver's word on the last switch-over: 0 done, others are its errors, -1 none yet */
 static volatile u32 attached, kept;                    /* how often the driver has told this app, and not the car's, of a phone and of its data */
@@ -53,11 +54,15 @@ static int control(DWORD code, void *in, DWORD in_n, void *out, DWORD out_n, DWO
 }
 static int cable(void) { DWORD v = 0; return aoa != INVALID_HANDLE_VALUE && control(CONNECTED, 0, 0, &v, 4, 0) && v == 1; }
 
+static HANDLE open_aoa(void)
+{
+  return CreateFileW(L"AOA1:", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
+}
 static int open_driver(void)
 {
   static int told;
   if (aoa != INVALID_HANDLE_VALUE) return 1;
-  aoa = CreateFileW(L"AOA1:", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
+  aoa = open_aoa();
   if (aoa == INVALID_HANDLE_VALUE) {
     if (!told++) LOGE("[usb] the driver AOA1: cannot be opened, error %u. Without it no phone can be reached by cable", GetLastError());
     return 0;
@@ -92,8 +97,12 @@ static DWORD keep_car_out(void *unused)
     else if (k == 2) {
       static aoap_device r;
       DWORD got = 0;
-      if (control(RESULT, 0, 0, &r, sizeof r, &got)) { answer = (int)r.type; LOG("[usb] the driver has asked the phone to switch over: answer %d (0 is good), vendor %04x product %04x", r.type, r.vendor, r.product); }
-      else LOG("[usb] the driver has asked the phone to switch over, but does not tell how it went, error %u", GetLastError());
+      lock_in(&driver_lk);
+      int ok = control(RESULT, 0, 0, &r, sizeof r, &got);
+      DWORD e = GetLastError();
+      lock_out(&driver_lk);
+      if (ok) { answer = (int)r.type; LOG("[usb] the driver has asked the phone to switch over: answer %d (0 is good), vendor %04x product %04x", r.type, r.vendor, r.product); }
+      else LOG("[usb] the driver has asked the phone to switch over, but does not tell how it went, error %u", e);
     }
     else if (k != WAIT_TIMEOUT) Sleep(1000);
   }
@@ -378,6 +387,52 @@ static DWORD writer(void *unused)
 }
 void usb_wake(void) { if (wake) SetEvent(wake); }
 void usb_retry(void) { again = 1; }
+static volatile int resumed;
+void usb_resumed(void)
+{
+  if (!__atomic_load_n(&session_live, __ATOMIC_ACQUIRE)) __atomic_store_n(&resumed, 1, __ATOMIC_RELEASE);
+}
+
+static void reset_accessory(void)
+{
+  DWORD on = 1;
+  int r = control(RESET_PORT, &on, 4, 0, 0, 0);
+  LOG("[usb] reset of the accessory: %d, error %u", r, GetLastError());
+}
+
+/* An adapter left in the socket can be missing both from DUM and from the first handle on AOA1:. Try a fresh one while the reader is idle.
+ * With no connection, only the driver's own description of an Android accessory with data justifies a reset, once. Leave the driver's list
+ * alone: a phone on that list need not be the one in the socket. The ordinary search picks up whatever comes back. */
+static void look_again(int *reset)
+{
+  HANDLE fresh = open_aoa();
+  if (fresh == INVALID_HANDLE_VALUE) { LOGE("[usb] cannot open AOA1: again, error %u", GetLastError()); return; }
+  DWORD connected = 0, got = 0;
+  if (!DeviceIoControl(fresh, CONNECTED, 0, 0, &connected, 4, &got, 0) || connected > 1 || cable()) {
+    CloseHandle(fresh);
+    return;
+  }
+  lock_in(&driver_lk);
+  HANDLE old = aoa;
+  aoa = fresh;
+  lock_out(&driver_lk);
+  CloseHandle(old);
+  if (connected) { LOG("[usb] the fresh handle on AOA1: sees an accessory"); return; }
+  BYTE info[INFO_SIZE] = { 0 };
+  if (!control(DEVICE_INFO, 0, 0, info, sizeof info, &got) || got < 0x46 || got > sizeof info) {
+    LOG("[usb] the fresh handle on AOA1: sees no accessory");
+    return;
+  }
+  WORD vendor, product;
+  memcpy(&vendor, info + 0x42, 2); memcpy(&product, info + 0x44, 2);
+  LOG("[usb] no connection on AOA1: but vendor %04x product %04x", vendor, product);
+  if (*reset || vendor != 0x18D1 || (product != 0x2D00 && product != 0x2D01 && product != 0x2D04 && product != 0x2D05)) return;
+  plugged p;
+  look(&p);
+  if (p.there || cable() || !g_set.take_over) return;
+  *reset = 1;
+  reset_accessory();
+}
 
 /* The car's own app takes this reset for a phone being unplugged and empties the driver's list, and then nobody asks the phone when it is back. So one that
  * this app has not switched over itself is learned from that list while it is still there: await_accessory() puts it on again. */
@@ -385,15 +440,13 @@ static int reconnect(void)
 {
   static aoap_device was[20];
   plugged beside;
-  DWORD on = 1;
   int now_quick = quick();
   if (now_quick) {
     look(&beside);                                     /* the accessory itself is not among these */
     if (registered(was, 20) == 1 && was[0].vendor && was[0].serial[0]) to_register(was[0].vendor, was[0].serial);
     answer = -1;
   }
-  int r = control(RESET_PORT, &on, 4, 0, 0, 0);
-  LOG("[usb] reset of the accessory: %d, error %u", r, GetLastError());
+  reset_accessory();
   for (int i = 0; i < 300 && cable(); i++) Sleep(10);
   if (await_accessory(10000, 0, now_quick ? &beside : 0)) return 1;
   LOGE("[usb] the phone has not come back by itself");
@@ -543,6 +596,17 @@ static int talk(void)                                  /* 1: the connection brok
   return broke;
 }
 
+/* How long one that has failed so often in a row is left alone before it is asked again, in ms. 0: until the user says so or it is plugged in anew, as for a phone
+ * that does not want us: that one says so with an alert of TLS, or says nothing. But a wireless adapter stays in the socket when its phone goes, and refuses with
+ * a status until it has it again (#57). One that has worked and refuses so is asked until it drops out. One of which only one of the two is true, seven times: its
+ * port is reset each time, and a phone may ask its user each time. */
+static u32 pause_after(int failed, int worked, int refusing)
+{
+  static const u32 s[] = { 10, 20, 40, 60 };
+  if (failed < 2 || !(worked || refusing) || (failed > 7 && !(worked && refusing))) return 0;
+  return 1000 * s[failed < 5 ? failed - 2 : 3];
+}
+
 /* A phone whose Android Auto starts anew goes from the cable, and is an accessory again 4 to 8 s later (eleven times in a car). Over Wi-Fi it answers at once, but only until then: that made two
  * new connections of one, and each time Waze had to be told anew to guide. So one that was on the cable a moment ago is waited for there first */
 #define CABLE_BACK 9000
@@ -568,6 +632,7 @@ static DWORD reader(void *unused)
   u32 since = 0, seen_list = 0, looked = 0, missed = 0, mark = 0;
   int mine = 0, crossings = 0, listed = 0;            /* mine: this connection was made while the car's app was kept out */
   int switched = 0;                                    /* it was just switched over: straight on to the session */
+  int worked = 0, refusing = 0;                        /* what is in the socket has had a session of more than a minute; it has refused with a status, in this row of failures */
   (void)unused;
   memset(&before, 0, sizeof before);
   /* The car's own Android Auto asks for the screen once it has a phone, and the unit closes this app when it gets it. So it is kept out from the
@@ -590,6 +655,10 @@ static DWORD reader(void *unused)
     for (int i = 0; i < 10 && !__atomic_load_n(&page_up, __ATOMIC_ACQUIRE); i++) Sleep(25);
   }
   if (!quick()) Sleep(1500);                           /* the unit's libraries set themselves up while the window comes up */
+  static const u32 at[] = { 4000, 12000, 30000 };      /* while waiting for a phone, from the time the page is up */
+  enum { LOOKS = sizeof at / sizeof *at };
+  int probe = 0, reset = 0;
+  u32 started = GetTickCount();
   open_driver();
   LOG("[usb] at the start: %s", cable() ? "a phone is connected as an accessory" : "no accessory");
   if (!cable() && behind_cable()) cable_gone = GetTickCount() | 1;      /* the app or its stand-in had it there a moment ago */
@@ -605,7 +674,9 @@ static DWORD reader(void *unused)
     }
     if (aoa == INVALID_HANDLE_VALUE) open_driver();
     if (aoa != INVALID_HANDLE_VALUE) keep_car_out_start();
+    if (__atomic_exchange_n(&resumed, 0, __ATOMIC_ACQ_REL)) { started = GetTickCount(); probe = reset = 0; }
     if (cable()) {
+      probe = LOOKS;
       if (!mine) for (int i = 0; i < (switched ? 50 : 25) && attached == mark; i++) Sleep(10);      /* the event comes a moment after the state */
       switched = 0;
       if (!mine && attached == mark && held_by_service()) { mine = 1; LOG("[usb] this phone was kept for the app while it was closed: the car's own Android Auto has not had it"); }
@@ -629,18 +700,31 @@ static DWORD reader(void *unused)
       talk();
       net_session(WITH_NOBODY);
       int stage = session_stage();
-      if (GetTickCount() - began > 60000) failed = 0;  /* it went well for long: the next failure is a first one again */
+      if (GetTickCount() - began > 60000) { failed = 0; worked = 1; }      /* it went well for long: the next failure is a first one again */
       failed = stage == AA_FAILED || stuck ? failed + 1 : 0;
+      refusing = failed && ((failed > 1 && refusing) || session_refused());      /* one that says nothing for once, while its phone is just coming, is still that adapter */
       LOG("[usb] kept from the car's own Android Auto so far: %u connections, %u times data", attached, kept);
-      if (!cable()) { cable_gone = GetTickCount() | 1; mine = 0; now_is(PHONE_NONE); tries = 0; since = GetTickCount(); looked = since - 500; memset(&before, 0, sizeof before); continue; }     /* what is there now is judged anew */
+      if (!cable()) { cable_gone = GetTickCount() | 1; mine = worked = 0; now_is(PHONE_NONE); tries = 0; since = GetTickCount(); looked = since - 500; memset(&before, 0, sizeof before); continue; }     /* what is there now is judged anew */
       if (!crossed) crossings = 0;
       if (crossed && burnt) { ask_for_plug(); mine = 0; since = GetTickCount(); continue; }
       if (crossed) took(1);
-      /* still there: once more by itself after a failure, otherwise when the user says so or the phone is plugged in anew */
+      /* still there: once more by itself after a failure, then as pause_after says, otherwise when the user says so or the phone is plugged in anew */
       if (crossed && crossings < 3) { crossings++; LOG("[usb] two programs on one phone: connected anew, %d of 3", crossings); Sleep(300); }
       else if (failed == 1) { Sleep(1500); }
-      else { LOG("[usb] waiting for the button or for the phone to be plugged in again"); while (cable() && !again) { Sleep(200); took_check(); } failed = 0; crossings = 0; }
-      again = 0;
+      else {
+        u32 pause = pause_after(failed, worked, refusing), from = GetTickCount();
+        if (pause) { LOG("[usb] it has failed %d times in a row: asked again in %u s", failed, pause / 1000); ui_link(1, "It did not work", "The phone or its adapter is not ready. It is asked again by itself, or at once with Try again."); }
+        else {
+          LOG("[usb] waiting for the button or for the phone to be plugged in again");
+          if (failed && worked) ui_link(1, "It did not work", "The phone or its adapter is not ready. Press Try again, or plug it in again.");
+          else if (failed && session_refused()) ui_link(1, "It did not work", "The phone or adapter refused the connection. It may not accept the certificate. Check the log.");
+        }
+        while (cable() && !again && !(pause && GetTickCount() - from >= pause)) { Sleep(200); took_check(); }
+        if (!pause || again) failed = 0;
+        if (!cable()) failed = worked = 0;
+        crossings = 0;
+      }
+      again = tries = 0;                               /* if the reset makes it an ordinary phone, it is switched over again, however often */
       if (cable()) { reconnect(); if (cable()) mark = attached; }
       continue;
     }
@@ -650,9 +734,11 @@ static DWORD reader(void *unused)
       looked = GetTickCount();
       look(&now);
       if (now.there) missed = looked;
+      else if (worked && looked - missed > 2500) failed = worked = 0;      /* taken out. Below this is not noticed of one that the driver has always switched over by itself: it was never seen here */
       if (!same(&now, &before) && (now.there || looked - missed > 2500)) {     /* a device that is being reset is away for a moment */
         if (now.there) LOG("[usb] found: vendor %04x product %04x at DUM%d:, serial number %s", now.vendor, now.product, now.at, now.serial[0] ? "yes" : "none");
         else { LOG("[usb] taken out"); failed = 0; }
+        if (worked && before.there) failed = worked = 0;      /* another one, put in while the one that has worked was being reset. With nothing seen before it is that one, for the first time as an ordinary phone */
         before = now; tries = 0; held = 0; since = GetTickCount();
       } else if (now.there) {
         before.at = now.at;
@@ -660,7 +746,16 @@ static DWORD reader(void *unused)
       }
       away = !now.there && before.there && tries >= 2;
     }
-    if (again) { again = 0; hung_up = 0; held = 0; air_at = 0; cable_gone = 0; tries = 0; since = GetTickCount(); LOG("[usb] looking again"); registered(known, 20); listed = 0; }
+    if (again) {
+      again = 0; hung_up = 0; held = 0; air_at = 0; cable_gone = 0; tries = 0; since = GetTickCount(); LOG("[usb] looking again"); registered(known, 20); listed = 0;
+      started = since - at[0]; probe = reset = 0;       /* the first look at once */
+    }
+    if (!before.there && quick() && g_set.take_over && aoa != INVALID_HANDLE_VALUE && probe < LOOKS &&
+        GetTickCount() - started >= at[probe] && !__atomic_load_n(&writing, __ATOMIC_SEQ_CST)) {
+      probe++;
+      look_again(&reset);
+      continue;
+    }
     /* no cable: a phone that has come by itself, or one that waits on the Wi-Fi network? */
     if (g_set.wireless && net_guest()) {
       by_air = 1;
@@ -692,13 +787,15 @@ static DWORD reader(void *unused)
       if (net_find(air, sizeof air)) {
         __atomic_store_n(&by_air, 1, __ATOMIC_RELEASE);
         ui_link(1, "Phone connected over Wi-Fi", "");
+        u32 began = GetTickCount();
         net_session(WITH_CABLE);                       /* not to be disturbed, see there */
         int broke = talk();
         net_session(WITH_NOBODY);
         net_close();
         __atomic_store_n(&by_air, 0, __ATOMIC_RELEASE);
         int stage = session_stage();
-        failed = stage == AA_FAILED ? failed + 1 : 0;
+        if (GetTickCount() - began > 60000) failed = 0;      /* as on the cable: a phone that was silent for a moment twice on a long drive is not given up */
+        failed = stage == AA_FAILED ? failed + 1 : 0; refusing = 0;
         if (failed >= 2 || session_silent() || (stage == AA_ENDED && !broke)) { held = 1; failed = 0; LOG("[net] waiting for the button"); }
         air_at = GetTickCount();
         told = 1;
@@ -745,6 +842,7 @@ void usb_start(void)
 {
   wake = CreateEventW(0, 0, 0, 0);
   lock_init(&box_lk);
+  lock_init(&driver_lk);
   ui_link(0, "Starting", "");
   thread_start("usb reader", reader, 0, 256 * 1024, 240);
 }

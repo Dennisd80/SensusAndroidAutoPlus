@@ -54,7 +54,7 @@ class Host(C.Structure):
 
 
 class Config(C.Structure):
-    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w map_pic_w map_pic_h map_beside map_ahead map_theme map_edge_x map_edge_top map_edge_y map_touch silence aac sound_ahead location turn_pictures touch_micros ui_theme".split()] + \
+    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w map_pic_w map_pic_h map_beside map_ahead map_theme map_turn map_edge_x map_edge_top map_edge_y map_touch silence aac sound_ahead location turn_pictures touch_micros ui_theme".split()] + \
                [("bluetooth", C.c_char * 20), ("bluetooth_waits", C.c_int), ("protocol", C.c_int), ("name", C.c_char * 40), ("version", C.c_char * 24), ("seed", C.c_ubyte * 32), ("wifi_address", C.c_char * 20), ("wifi_name", C.c_char * 36), ("wifi_key", C.c_char * 68), ("wifi_channel", C.c_int)]
 
 
@@ -248,6 +248,8 @@ def main():
         p = phone(trusts=trust)
         u.start(C.byref(u.config())); talk(u, p, chop=True)
         check("TLS with " + name, p.stage == "encrypted" and u.stage == CHANNELS and (not trust or p.peer is not None) and p.tls.version() == "TLSv1.2", (p.stage, u.stage, u.lines[-4:]))
+        said = [n for ch, control, mid, n in p.log if (ch, control, mid) == (0, False, 3)]
+        check("  its handshake is two messages, the hello and all the rest: a box refuses the rest in pieces", len(said) == 2, said)
     p = Phone(os.path.join(certs, "phone-zone.pem"), os.path.join(certs, "phone.key")); ident(read("unit-zone.pem"), read("unit.key"))
     u.start(C.byref(u.config(protocol=6))); talk(u, p, chop=True)
     check("a phone whose certificate has such dates, and ours too; version 1.6 asked for", p.stage == "encrypted" and u.stage == CHANNELS and p.asked == 6, (p.stage, u.stage, u.lines[-4:]))
@@ -378,7 +380,9 @@ def main():
     u.events.clear(); p.message(9, 0x8003, pb((1, 2))); talk(u, p); u.events[:] = [e for e in u.events if e[0] != ARRIVAL]; check("the end of the way", ev() == [(TURN, 0, 0, "")], ev())
     p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8007, pb(there("19:34", 5170, "5,2", 3, 415))); talk(u, p); check("and on a new one the same arrival is told again", [e[3] for e in ev() if e[0] == ARRIVAL] == ["19:34 \u00c2\u00b7 5,2 km"], ev()); p.message(9, 0x8003, pb((1, 2))); talk(u, p)
     u.events.clear(); p.message(10, 0x8003, pb((1, "Secret Song"), (2, "Secret Band"), (3, "Album"))); p.message(10, 0x8001, pb((1, 2), (2, "App"), (3, 12))); p.message(10, 0x8001, pb((1, 3))); talk(u, p)
-    check("the song", ev() == [(SONG, 0, 0, "Secret Song"), (SONG, 1, 0, "Secret Band"), (SONG, 2, 0, "Album"), (PLAYING, 1, 0, ""), (PLAYING, 0, 0, "")], ev())
+    check("the song", ev() == [(SONG, 3, 0, ""), (SONG, 0, 0, "Secret Song"), (SONG, 1, 0, "Secret Band"), (SONG, 2, 0, "Album"), (PLAYING, 1, 12, ""), (PLAYING, 0, 0, "")], ev())
+    u.events.clear(); p.message(10, 0x8003, pb((1, "Secret Song"), (6, 234))); p.message(10, 0x8001, pb((1, 3), (3, 2**40))); p.message(10, 0x8003, pb((1, "Secret Song"), (6, neg(-1)))); talk(u, p)
+    check("how long it is; and what is no time of a song is none", [e[2] for e in ev() if e[:2] == (SONG, 3) or e[0] == PLAYING] == [234, 0, 0], ev())
     art = rnd.randbytes(180000); u.covers.clear(); p.message(10, 0x8003, pb((1, "Secret Song"), (4, art), (6, 200))); p.message(10, 0x8003, pb((1, "Secret Song"))); talk(u, p)
     check("and its cover, or that it has none", u.covers == [art, b""], [len(x) for x in u.covers])
     private = ["Secret", "Main Street", "High Street", "Ring Road", "Pixel", "Home", "test phone"]
@@ -447,7 +451,8 @@ def main():
     t = told(protocol=43, ui_theme=3); check("ui_theme 3: automatic, and named", dict(unpb(dict(unpb(one(t.services[1][1], 4)))[11])).get(4) == 0)
     t = told(protocol=6, ui_theme=1); check("not for a phone that is asked for 1.6", 11 not in dict(unpb(one(t.services[1][1], 4))), t.services[1])
     before = told(bluetooth=b"00:11:22:33:44:55", hide_clock=1).told
-    live = dict(map_dpi=140, map_w=640, map_beside=1, map_ahead=2, map_edge_x=80, map_edge_top=140, map_edge_y=44)
+    live = dict(map_dpi=140, map_w=640, map_beside=1, map_ahead=2, map_edge_x=80, map_edge_top=140, map_edge_y=44, map_turn=1)
+    q = told(**{**live, "protocol": 43, "map_turn": 0}); check("unless the card is the phone's to draw: then only the clock is left out", one(unpb(dict(unpb(one(q.services[11][1], 4)))[11]), 5) == 1, q.services[11])
     p = told(protocol=43, hide_clock=1, **live); o, m = (dict(unpb(one(p.services[k][1], 4))) for k in (11, 1))
     sides = lambda k: tuple(dict(unpb(one(unpb(o[11]), k)))[i] for i in (1, 2, 3, 4))      # top, bottom, left, right
     check("4.3 is asked for, from which on the phone leaves its card out of the map", p.asked == 43 and one(unpb(o[11]), 5) == 5, (p.asked, o))

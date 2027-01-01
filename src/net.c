@@ -253,7 +253,7 @@ int net_find(char *text, int cap)
     if (told_e[k] != e) { told_e[k] = e; LOG("[net] network %d, port %d: %s, error %d", i + 1, PORT, meaning(e), e); }
     if (!text[0] || e == 10061) {
       if (e == 10061) fmt(text, cap, "The phone is on the Wi-Fi. On it, open Android Auto's settings, menu: Start head unit server.");
-      else fmt(text, cap, "Wi-Fi: %s (error %d).", meaning(e), e);
+      else fmt(text, cap, tr("Wi-Fi: %s (error %d)."), tr(meaning(e)), e);
     }
   }
   return 0;

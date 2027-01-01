@@ -4,7 +4,7 @@
 > **This is an unofficial fork of [aaayd/SensusAndroidAutoPlus](https://github.com/aaayd/SensusAndroidAutoPlus), and a trial version.** It is not made or supported by the makers of Android Auto+.
 > For normal use, take the original. Please do not report problems with this fork there.
 >
-> It is based on 3.8.19 (commit [`ac5bf82`](https://github.com/aaayd/SensusAndroidAutoPlus/commit/ac5bf82)); what the original has changed since then is not in it. It was made with an LLM too. Builds up to hud15 were tried in one car, a Volvo V60 of 2020 with an IHU 3.2; the present one, hud16, has been tested on a PC only.
+> It is based on the beta 3.8.30 (commit [`0e81976`](https://github.com/aaayd/SensusAndroidAutoPlus/commit/0e81976)); what the original has changed since then is not in it. It was made with an LLM too. Builds up to hud15 were tried in one car, a Volvo V60 of 2020 with an IHU 3.2; the later ones, hud16 and the present hud17, have been tested on a PC only.
 >
 > **Privacy:** at a roundabout this trial build keeps a gray picture of the top of the live map, with the name of the street, beside its log and on a USB stick that is in the car. While the car's own radio plays, the log also gets the texts of the radio, so which stations you hear. Look at both before you share your logs.
 
@@ -15,6 +15,8 @@ What is different here:
 - **Music on the live map** can be switched while the phone is connected; the phone is connected anew once if its map has no room for the song yet.
 - **Finding the station:** while the car's own radio plays, what the unit's programs ask each other is read along and goes to the log, to find how the car names its station and changes it (`src/station.c`). Nothing is written there.
 - **No phone over Bluetooth internet:** that way is too slow for pictures, so it is left out of the search.
+- **Car audio** comes as *Stays on* here; the original's *Car's own* can be chosen.
+- **Protocol 1.6** is asked of the phone unless `protocol_43 = 1`, so that it draws its own card with the next turn into the live map: the way out of a roundabout is read from that card.
 - **Volvo's own bar** below the live map can be left empty, or show the arrival or the next turn.
 - **The live map** gets 20 pictures a second unless set otherwise (`live_map_fps`).
 - **Logs**, and the pictures of the map named above, are also copied to a USB stick that is in the car.

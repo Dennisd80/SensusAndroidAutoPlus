@@ -1,4 +1,4 @@
-/* calls.c - the car's own address in Bluetooth, for telephone calls. IHU 3.1 and 3.2.
+/* calls.c - the car's own address in Bluetooth, for telephone calls. IHU 3.0, 3.1 and 3.2.
  *
  * The sound of a call goes from the phone to the car over Bluetooth, also with Android Auto on the cable. A phone that is told the car's address
  * connects for calls by itself, looks after that connection and sends calls there; one that is not told sends them where it can, which may be
@@ -26,6 +26,38 @@ static int since(u32 t) { return (int)(GetTickCount() - t); }
 
 const char *calls_car(void) { return __atomic_load_n(&is, __ATOMIC_ACQUIRE) ? car : 0; }
 int calls_met(void) { return met; }
+
+/* Whether a phone is in the car's Bluetooth for calls right now, and which: for the warning. BT.exe tells the one that is connected as the news are signed on for;
+ * if it says nothing twice, there is none. The address stays here, and is in no log. */
+static volatile int linked = -1, again, heard_now;
+static char linked_phone[13];
+static volatile u32 linked_seq;
+void calls_again(void) { __atomic_store_n(&again, 1, __ATOMIC_RELEASE); }
+static void link_is(int on, const char *phone)
+{
+  u32 s = __atomic_load_n(&linked_seq, __ATOMIC_RELAXED);
+  __atomic_store_n(&linked_seq, s + 1, __ATOMIC_RELEASE);
+  memset(linked_phone, 0, sizeof linked_phone);
+  if (on && phone) memcpy(linked_phone, phone, 12);
+  __atomic_store_n(&linked, on, __ATOMIC_RELEASE);
+  __atomic_store_n(&linked_seq, s + 2, __ATOMIC_RELEASE);
+}
+int calls_linked(const char *phone)
+{
+  char a[13], p[13];
+  int l = -1, k = 0;
+  for (int tries = 0; tries < 8; tries++) {
+    u32 s = __atomic_load_n(&linked_seq, __ATOMIC_ACQUIRE);
+    if (s & 1) { Sleep(0); continue; }
+    memcpy(a, linked_phone, 13); l = __atomic_load_n(&linked, __ATOMIC_ACQUIRE);
+    if (__atomic_load_n(&linked_seq, __ATOMIC_ACQUIRE) == s) break;
+    l = -1;
+  }
+  if (l != 1 || !phone || !a[0]) return l;
+  for (; *phone && k < 12; phone++) if (*phone != ':') p[k++] = *phone >= 'a' && *phone <= 'f' ? (char)(*phone - 32) : *phone;
+  if (k != 12 || *phone) return l;                     /* it has not said which it is: the one that is there counts */
+  return !memcmp(a, p, 12);
+}
 void calls_look(void) { look = 1; }
 int calls_line(void) { return own_line; }
 
@@ -80,9 +112,17 @@ void calls_hear(const u8 *b, u32 n)
     tell_car = 0;                                      /* not asked again */
     LOG("[calls] the car has told its address in Bluetooth: phones are told it");
   } else if (n >= 26 && at32(b) == 0x1140) {           /* BT.exe: which phone is connected. Its address and its name, which are passed over, then what it is connected for */
-    u32 o = 18, k;
-    for (int i = 0; i < 2 && o + 4 <= n; i++) { k = at32(b + o); o = k <= 1000 ? o + 4 + 2 * k : n; }
-    if (o + 4 > n || !(k = at32(b + o)) || met) return;
+    u32 o = 18, k, i = 0;
+    char v[13];
+    memset(v, 0, sizeof v);
+    if (at32(b + o) >= 12 && n >= o + 4 + 24) for (; i < 12 && !b[o + 5 + 2 * i]; i++) v[i] = b[o + 4 + 2 * i] >= 'a' && b[o + 4 + 2 * i] <= 'f' ? (char)(b[o + 4 + 2 * i] - 32) : (char)b[o + 4 + 2 * i];
+    for (int j = 0; j < 2 && o + 4 <= n; j++) { k = at32(b + o); o = k <= 1000 ? o + 4 + 2 * k : n; }
+    if (o + 4 > n) return;
+    k = at32(b + o);
+    __atomic_store_n(&heard_now, 1, __ATOMIC_RELEASE);
+    link_is(k & 1, i == 12 ? v : 0);
+    memset(v, 0, sizeof v);
+    if (!k || met) return;
     met = 1;
     LOG("[calls] the car has a phone in its Bluetooth, for: %x, calls: %s", k, k & 1 ? "yes" : "no");
   }
@@ -140,7 +180,7 @@ void calls_kept(void)                                  /* what an earlier run wa
 static DWORD asks(void *unused)
 {
   char t[24], tries = '0', v[24];
-  int left = 24, said = -1, told = -1;
+  int left = 24, said = -1, told = -1, silent = 0, was = -2;
   u32 at = 0, looked = 0, n;
   (void)unused;
   calls_kept();
@@ -166,15 +206,20 @@ static DWORD asks(void *unused)
       if (e != said) LOG("[calls] the car is asked for its address in Bluetooth: %d (0 is good)", e);
       said = e;
     }
-    if (!met && (!looked || since(looked) > (look ? ASKED : SELDOM))) {
+    if (__atomic_exchange_n(&again, 0, __ATOMIC_ACQ_REL) || (!met && (!looked || since(looked) > (look ? ASKED : SELDOM)))) {
       looked = GetTickCount() | 1; look = 0;
+      __atomic_store_n(&heard_now, 0, __ATOMIC_RELEASE);
       int e = tell();
       if (e != told) LOG("[calls] whether a phone is in its Bluetooth: %d (0 is good)", e);
       told = e;
-      if (!e) { wait(LISTENS); enough(); }
+      if (!e) {
+        wait(LISTENS); enough();
+        if (__atomic_load_n(&heard_now, __ATOMIC_ACQUIRE)) silent = 0; else if (++silent >= 2) link_is(0, 0);
+        int l = __atomic_load_n(&linked, __ATOMIC_ACQUIRE);
+        if (l != was) { was = l; if (l >= 0) LOG("[calls] a phone is connected to the car for calls: %s", l ? "yes" : "no"); }
+      }
     }
     if (first) { wchar_t w[320]; first = 0; file(w, L"calls.try"); DeleteFileW(w); }
-    if (!tell_car && met && !queue) break;             /* all is known, and nobody has to empty the queue */
     wait(500);
   }
   if (first) { wchar_t w[320]; file(w, L"calls.try"); DeleteFileW(w); }
@@ -184,8 +229,9 @@ static DWORD asks(void *unused)
 static HANDLE runs;
 void calls_start(void)
 {
-  if (old_unit()) { LOG("[calls] an IHU 3.0 is not asked for its address in Bluetooth: nobody has seen how it answers"); return; }
   if (str_eq(g_set.bluetooth, "off")) return;
+  /* An IHU 3.0 is asked as well, from 3.8.20: its own Android Auto asks the very same way (IPI_BT, the same library,
+   * the same answer 0x114D), and its BT.exe runs the same pairing sequence. Not yet seen in a 3.0 car, only on a PC. */
   runs = thread_start("calls", asks, 0, 65536, 252);
 }
 void calls_end(void) { ended = 1; if (runs) WaitForSingleObject(runs, 1000); }

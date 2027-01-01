@@ -246,6 +246,7 @@ static DWORD radio_thread(void *unused)
           __atomic_store_n(&playing, now, __ATOMIC_RELEASE);
           seen = now; seen_at = GetTickCount();
         }
+        __atomic_store_n(&took_at, 0, __ATOMIC_RELEASE);      /* what was asked for has come, or something else: the next wish is a new request, not one that is "on its way" */
       }
       if (seen && now == seen && now != CARPLAY && now != ANDROID_AUTO && (int)(GetTickCount() - seen_at) > SETTLED) { remember(now, 0); seen = 0; }
     }
