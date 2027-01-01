@@ -21,7 +21,7 @@ import sys
 import time
 
 from PIL import Image
-from unicorn import Uc, UcError, UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_THUMB
+from unicorn import Uc, UcError, UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_BLOCK, UC_MODE_THUMB
 from unicorn.arm_const import *
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -201,6 +201,7 @@ class Thread:
 def run(t, result=None):
     global current, stop
     current, stop = t, None
+    t.runs = getattr(t, "runs", 0) + 1                 # how often it was woken
     uc.context_restore(t.ctx)
     if result is not None: set_reg(R[0], result & 0xFFFFFFFF)
     try: uc.emu_start(t.pc, BACK)
@@ -1678,7 +1679,7 @@ def story_12():
     check("without it the log names those that are there", "a list of 17348 bytes with 1 programs: HMIMAIN" in the_log(), the_log()[-600:])
     for i, n in enumerate(("HMIMAIN", "TEL", "ANDROIDAUTOX", "DIPO", "ANDROID", "RADIO", "PLAYER", "ANDROIDAUTO", "BT")): program(i, n)
     advance(2500); check("and finds it by its name", "can be heard, program 7 of 9" in the_log(), the_log()[-600:])
-    hold(); check("held without a phone: nothing happens", "[wheel] no phone is connected" in the_log(), the_log()[-600:])
+    hold(); check("held without a phone: nothing happens", "the phone is asked" not in the_log(), the_log()[-600:])
     p = new_phone(); plug(p); check("a phone is connected", session(p), p.stage)
     hold(); check("held: the phone gets one long press of the search key", (p.holds, p.keys) == ([(84, 1)], []), (p.holds, p.keys, the_log()[-600:]))
     p.message(0, 17, pb((1, 1))); advance(100); hold(); check("not again while it listens", len(p.holds) == 1, p.holds)
@@ -4334,7 +4335,14 @@ def story_200():
     def hold(*seen, stays=3):
         for kind, wait in ((0, 800), (1, 600), (2, 300)): key(kind, kind in seen, stays); advance(wait)
         p.message(0, 17, pb((1, 1))); p.message(0, 17, pb((1, 2))); advance(500); n = len(p.holds); p.holds.clear(); return n
-    start(); place(4); advance(5000); p = new_phone(); plug(p); check("a phone is connected", session(p) and "can be heard" in the_log(), p.stage)
+    code = [0]; uc.hook_add(UC_HOOK_BLOCK, lambda uc, at, size, data: code.__setitem__(0, code[0] + size))      # from the start on: put in later it misses what has run already
+    def work(ms=1000):                                   # how often the busiest thread wakes in a second, and how many bytes of code all of them go through in one
+        before, was = {t: getattr(t, "runs", 0) for t in threads}, code[0]; advance(ms)
+        return max(getattr(t, "runs", 0) - before.get(t, 0) for t in threads) * 1000 // ms, (code[0] - was) * 1000 // ms
+    start(); place(4); advance(5000); tell(AA | 1); advance(100); a = work(); tell(AA | 2, 3, 2); advance(100); b = work()
+    check("no phone: the button means nothing, and nothing looks for it all the time", "can be heard" in the_log() and a[0] <= 60, a)
+    check("the button's last word, which stays there, makes no work", b[1] < 1.5 * a[1], (a, b))
+    p = new_phone(); plug(p); check("a phone is connected", session(p), p.stage); a = work(); check("with one the button is looked at every millisecond", a[0] >= 900, a)
     a = [hold(0, 1, 2, stays=ms) for ms in (3, 3, 3, 2, 2, 2)]; check("each hold asks the phone once, though its word stays for 2 or 3 ms only", a == [1] * 6, a)
     a = hold(1, 2); check("the press was not seen: the hold counts", a == 1 and "its press was not seen" in the_log(), a)
     a = hold(1); check("only the hold was seen", a == 1, a)
