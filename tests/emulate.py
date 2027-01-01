@@ -1521,6 +1521,11 @@ def story_4():
     s = struct.unpack("<%dh" % (len(Car.played.get(23, b"")) // 2), Car.played.get(23, b"")); n = sum(v == 8750 for v in s) / 2 / 48000      # 5000 at the voice volume as it comes, 175%
     check("on the second output, %.2f of 1.00 s" % n, .93 < n < 1.03 and not Car.played.get(5))
     check("which is given back", Car.log[-1] == ("gives", "OutputInfota"), Car.log[-3:])
+    # the car does not give the second output once: for a minute it is asked first, and then no more
+    Car.second_free = False; p.message(0, 18, pb((1, 3))); advance(600); a = p.last(0, 19); p.message(5, 0x8001, pb((1, 4), (2, 0))); advance(300); p.data(5, 5000000, struct.pack("<320h", *[1] * 320)); advance(1000)
+    check("the car does not give it: the phone is told", a == [(1, 7), (2, 0)] and p.last(0, 19) == [(1, 3), (2, 0)], (a, p.last(0, 19))); p.message(5, 0x8002); p.message(0, 18, pb((1, 4))); Car.second_free = True; advance(5000)
+    n = len(info()); p.message(0, 18, pb((1, 3))); advance(600); check("soon after that it is asked for first", p.last(0, 19) == [(1, 7), (2, 0)] and info()[n:] == ["asks"], info()[n:]); p.message(0, 18, pb((1, 4))); advance(60000)
+    n = len(info()); p.message(0, 18, pb((1, 3))); advance(10000); check("a minute later that is forgotten: no silence before something is said", p.last(0, 19) == [(1, 7), (2, 0)] and not info()[n:], info()[n:]); p.message(0, 18, pb((1, 4))); advance(5000)
     # spoken over the radio, and then the music is ours, without the phone having given the first back
     p.message(0, 18, pb((1, 3))); advance(600); given = Car.log.count(("gives", "OutputInfota")); Car.sound_free = True
     p.message(0, 18, pb((1, 1))); advance(1500); check("music, though the phone still may speak: the second output is not held", p.last(0, 19) == [(1, 1), (2, 0)] and Car.log.count(("gives", "OutputInfota")) == given, Car.log[-4:])

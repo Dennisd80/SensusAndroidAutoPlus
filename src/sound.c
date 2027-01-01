@@ -294,7 +294,8 @@ static int music_wanted;                               /* the phone has asked fo
 static int info_kept;
 /* While the second output is ours the car keeps the radio silent. A phone asks for it before it speaks and gives it back afterwards, and over a slow connection both come late: in a car the
  * radio was silent for 66, 22 and 187 s, for 4 s of speech in all. So a wish to speak over other sound is granted at once, and the car is asked when the speech is there */
-static int over, over_refused; static u32 over_end;    /* the phone may speak; the car did not give the output for it: from then on it is asked for first, as before; when the phone gave that back */
+static int over; static u32 over_refused, over_end;    /* the phone may speak; when the car did not give the output for it: for a minute it is asked for first, as before; when the phone gave that back */
+static int refused(void) { if (over_refused && (int)(GetTickCount() - over_refused) > 60000) over_refused = 0; return over_refused != 0; }
 static void second_output(void) { int r = ask_info(resources) & 0xFF; for (int i = 0; i < 12 && !info_ours; i++) Sleep(25); LOG("[sound] asked the car for its second output: %d, it is %s", r, info_ours ? "ours" : "not ours"); }
 static int speech_open, speech_held;                   /* the output is open for speech alone, without a wish for music; the phone has not given that sound back yet */
 
@@ -363,7 +364,7 @@ static void unasked_speech(void)
 static void wishes(void)
 {
   if (__atomic_exchange_n(&quiet, 0, __ATOMIC_ACQUIRE)) {                                         /* the session is over */
-    __atomic_store_n(&wish_new, 0, __ATOMIC_RELEASE); music_wanted = 0; speech_open = speech_held = 0; info_kept = 0; over = over_refused = 0; over_end = 0; returned = 0; told_state = 0; lost_at = 0; by_right = 0; resume = 0; borrowed = 0;
+    __atomic_store_n(&wish_new, 0, __ATOMIC_RELEASE); music_wanted = 0; speech_open = speech_held = 0; info_kept = 0; over = 0; over_refused = over_end = 0; returned = 0; told_state = 0; lost_at = 0; by_right = 0; resume = 0; borrowed = 0;
     for (int i = 0; i < AA_STREAMS; i++) { ring_set_out(&rings[i], ring_in(&rings[i])); rings[i].playing = rings[i].on = 0; rings[i].dry = 0; }
   }
   if (!sound_ours) __atomic_store_n(&by_right, 0, __ATOMIC_RELEASE);
@@ -414,7 +415,7 @@ static void wishes(void)
       if (!sound_ours) borrowed = 0;
       if (sound_ours) { speech_open = speech_held = 1; answer(w == 2 ? AA_FOCUS_GAIN_TRANSIENT : AA_FOCUS_GUIDANCE, 0); return; }
     }      /* heard on the car's own source for directions, over the radio */
-    if (w == 3 && g_set.radio_guidance && ask_info && !over_refused && !info_kept) { over = 1; answer(AA_FOCUS_GUIDANCE, 0); return; }
+    if (w == 3 && g_set.radio_guidance && ask_info && !refused() && !info_kept) { over = 1; answer(AA_FOCUS_GUIDANCE, 0); return; }
     if (g_set.radio_guidance && ask_info && !info_ours) second_output();
     info_kept = info_ours;
     answer(!info_ours ? AA_FOCUS_LOSS : w == 2 ? AA_FOCUS_GAIN_TRANSIENT : AA_FOCUS_GUIDANCE, 0);
@@ -507,9 +508,9 @@ static DWORD sound_thread(void *unused)
     if (!__atomic_load_n(&ready, __ATOMIC_ACQUIRE)) { if (__atomic_exchange_n(&wish_new, 0, __ATOMIC_ACQUIRE)) answer(AA_FOCUS_LOSS, 0); continue; }
     wishes(); unasked_speech();
     if (over_end && (int)(GetTickCount() - over_end) > 3000) over_end = 0;
-    if ((over || over_end) && !sound_ours && !info_ours && !info_guide && speaking() && !over_refused && voice_way == V_MIX) {
+    if ((over || over_end) && !sound_ours && !info_ours && !info_guide && speaking() && !refused() && voice_way == V_MIX) {
       second_output();
-      if (!info_ours) { over_refused = 1; over = 0; over_end = 0; answer(AA_FOCUS_LOSS, 0); }
+      if (!info_ours) { over_refused = GetTickCount() | 1; over = 0; over_end = 0; answer(AA_FOCUS_LOSS, 0); }
     }
     int music = sound_ours && (music_wanted || speech_open) && (by_right || speech_open || !radio_unasked()), second = !sound_ours && info_ours && !info_guide;
     if (failed > 5) { music = second = 0; }
