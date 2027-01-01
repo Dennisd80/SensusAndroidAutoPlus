@@ -22,7 +22,7 @@ enum cl_ev { CL_EV_STAGE,      /* a: cl_stage, text: why for ENDED/FAILED */
              CL_EV_AUTH,       /* a: 1 passed, 0 refused */
              CL_EV_AUDIO_FMT,  /* a: which (0 media, 1 directions, 2 voice), b: rate, text "rate/ch/bits" */
              CL_EV_SONG,       /* text: "title\tartist" from 0x10035, if it could be read */
-             CL_EV_PLAYING };  /* a: 1 music playing, 0 paused (0x10026 module 3) */
+             CL_EV_PLAYING };  /* a: 1 music playing, 0 paused: 0x10026 module 3, 0x30004, and what the car's keys 0x1f / 0x20 set */
 
 typedef struct {
   void *ctx;

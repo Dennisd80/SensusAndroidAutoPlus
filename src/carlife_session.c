@@ -285,9 +285,10 @@ int cl_key_in(int code)
   int plays = 0;
   lock_in(&lk);
   if (core) {
+    int key_plays = code == AA_KEY_PLAY || code == AA_KEY_PAUSE || code == AA_KEY_PLAY_PAUSE;
+    if (key_plays) playing_seen = 1;                   /* the key is answered below: the phone's own word on it need not ask a second time */
     cl_key(core, code);
     plays = (code == AA_KEY_PLAY || code == AA_KEY_PLAY_PAUSE) && cl_playing(core);
-    if (plays) playing_seen = 1;                       /* the phone's own word on it need not ask a second time */
   }
   lock_out(&lk);
   if (plays) ask_sound("play was pressed");            /* the phone asks for nothing: the car's sound is asked for here */
@@ -338,7 +339,7 @@ static void carlife_picture_size(int *pw, int *ph)
 static void reset_state(void)
 {
   active = 0; broken = 0; auth_refused = 0;
-  vw = vh = 0; video_on = 0; first_frame = 0; focus_asked = 0; playing_seen = 0; touch_id = -1;
+  vw = vh = 0; video_on = 0; first_frame = 0; focus_asked = 0; playing_seen = 1; touch_id = -1;      /* the phone's first word on playing is not "again": on_audio asks for the sound then */
   for (int i = 0; i < 3; i++) audio_on[i] = 0;
   for (int i = 0; i < CL_CHANNELS; i++) { sock[i] = NOSOCK; rx_len[i] = 0; }
   fail_why[0] = 0;

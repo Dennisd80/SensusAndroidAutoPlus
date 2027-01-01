@@ -432,12 +432,12 @@ static int probe_many(const u32 *ip, int count, u32 ms, u32 *hit)
 
 static int scan_subnet(u32 around, u32 *hit)
 {
-  u32 base = around & 0xFFFFFF00u;
   if (!is_private(around)) return 0;
+  u32 base = around & 0x00FFFFFFu;                     /* the address is in network order: the last number is the high byte */
   u32 batch[48];
   for (int first = 1; first <= 254; first += 48) {
     int n_ = 0;
-    for (int i = first; i <= 254 && i < first + 48; i++) batch[n_++] = base | (u32)i;
+    for (int i = first; i <= 254 && i < first + 48; i++) batch[n_++] = base | (u32)i << 24;
     if (probe_many(batch, n_, 350, hit)) return 1;
   }
   return 0;

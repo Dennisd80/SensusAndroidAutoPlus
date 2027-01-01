@@ -80,6 +80,18 @@ static void c_log(carlife *c, int level, const char *s) { if (c->h.log) c->h.log
 static void c_event(carlife *c, int ev, int a, int b, const char *t) { if (c->h.event) c->h.event(c->h.ctx, ev, a, b, t); }
 static u32 c_ms(carlife *c) { return c->h.ms ? c->h.ms(c->h.ctx) : 0; }
 
+/* What the phone's music does, as far as it is known (-1 unknown, 1 playing, 0 paused): every change is told to the
+ * session, also the one after the car had the phone paused (hard key 0x20) and the driver presses play on the phone,
+ * so that the sound is asked for again. A phone that plays is no longer paused by the car, whoever set it going. */
+static void set_music(carlife *c, int on)
+{
+  on = on != 0;
+  if (on) c->paused_by_car = 0;
+  if (c->music_running == on) return;
+  c->music_running = on;
+  c_event(c, CL_EV_PLAYING, on, 0, 0);
+}
+
 /* ---- protobuf helpers (the shared ones in util.c write; reading through pbr) ---- */
 typedef struct { u8 b[TEXT_CAP]; pbw w; } pbuf;
 static void pbi(pbuf *p) { pb_init(&p->w, p->b, sizeof p->b); }
@@ -345,10 +357,7 @@ static void handle_module_status(carlife *c, const u8 *p, u32 n)
     }
   }
   if (off) send_modules(c, off);
-  if (music >= 0 && music != c->music_running) {
-    c->music_running = music;
-    c_event(c, CL_EV_PLAYING, music, 0, 0);
-  }
+  if (music >= 0) set_music(c, music);
 }
 
 static void handle_media_info(carlife *c, const u8 *p, u32 n)
@@ -723,7 +732,7 @@ static void on_audio(carlife *c, int stream, u32 msgid, const u8 *body, u32 n)
   if (msgid == init_id) { audio_init(c, stream, body, n); return; }
   if (msgid == data_id) { audio_data(c, stream, body, n); return; }
   if (stream == 0 && (msgid == 0x30002 || msgid == 0x30003 || msgid == 0x30004)) {
-    c_event(c, CL_EV_PLAYING, msgid == 0x30004, 0, 0);
+    set_music(c, msgid == 0x30004);
     return;
   }
   if (msgid == 0x40002 || msgid == 0x50004 || msgid == 0x50006) return;      /* TTS end, VR stop / interrupt */
@@ -908,8 +917,8 @@ void cl_key(carlife *c, int aa_key)
   else if (aa_key == AA_KEY_PAUSE) code = 0x20;
   if (!code || !c->handshake_done) return;
   if (aa_key == AA_KEY_PLAY_PAUSE || aa_key == AA_KEY_PLAY || aa_key == AA_KEY_PAUSE) {
-    c->music_running = code == 0x1f;                    /* until 0x10026 says otherwise */
     c->paused_by_car = 0;                               /* the user said it, not the car */
+    set_music(c, code == 0x1f);                         /* until 0x10026 says otherwise */
   }
   send_hard_key(c, code);
 }
@@ -918,7 +927,8 @@ void cl_key(carlife *c, int aa_key)
 int cl_pause(carlife *c)
 {
   if (!c || !c->handshake_done || c->music_running <= 0) return 0;
-  c->music_running = 0; c->paused_by_car = 1;
+  c->paused_by_car = 1;
+  set_music(c, 0);
   send_hard_key(c, 0x20);
   c_log(c, 1, "[cl] the car took its sound: the phone is told to pause");
   return 1;
@@ -928,7 +938,8 @@ int cl_pause(carlife *c)
 int cl_play(carlife *c)
 {
   if (!c || !c->handshake_done || !c->paused_by_car) return 0;
-  c->paused_by_car = 0; c->music_running = 1;
+  c->paused_by_car = 0;
+  set_music(c, 1);
   send_hard_key(c, 0x1f);
   c_log(c, 1, "[cl] the car's sound is ours again: the phone is told to play");
   return 1;
