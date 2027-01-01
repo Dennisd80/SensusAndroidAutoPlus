@@ -4450,6 +4450,15 @@ def story_269():
     check("closed", close())
 
 
+def story_270():
+    """the pages are open and a phone connects afresh: its picture comes by itself, nobody has to press anything"""
+    start(); place(4); advance(4000); p = new_phone(); plug(p); check("a picture", session(p)); [(video(p, i), advance(33)) for i in range(1, 12)]; advance(300)
+    emit("command(int,int)", 13, 1); advance(600); check("the pages, the picture put away", props["pages"] == 1 and "picture put away" in the_log(), props["pages"])
+    unplug(); advance(3000); check("the phone goes: the pages stay", props["pages"] == 1 and props["connected"] == 0, (props["pages"], props["connected"]))
+    p = new_phone(); plug(p); check("it comes again", session(p)); [(video(p, i), advance(33)) for i in range(1, 12)]; advance(600)
+    check("and its picture is there at once", props["pages"] == 0 and props["projecting"] == 1 and "a phone connects: its picture comes" in the_log(), (props["pages"], props["projecting"])); check("closed", close())
+
+
 def story_267():
     """protocol_plain = 1: 1.x is said, as from 3.5.0 to 3.8.22"""
     os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("defaults = 4\r\nmap_card = 1\r\nprotocol_plain = 1\r\n")
