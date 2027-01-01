@@ -207,7 +207,6 @@ How to connect = 如何連線
 Close = 關閉
 
 ; CarLife+ (Xiaomi CarWith, OPPO Car+, vivo Jovi InCar, Baidu CarLife+)
-Phone link = 手機連結
 CarLife = CarLife
 CarLife is connected = CarLife 已連線
 Wi-Fi is not ready. = Wi-Fi 尚未就緒。

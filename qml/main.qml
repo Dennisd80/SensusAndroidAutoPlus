@@ -463,7 +463,6 @@ Item {
                     Column {
                         id: looks
                         y: 4; width: parent.width
-                        Choice { objectName: "phoneLink"; width: parent.width; height: rows.lineHeight; name: "Phone link"; values: [0, 1]; texts: ["Android Auto", "CarLife"]; now: plane.carlife; onPicked: plane.command(42, value) }
                         Choice { width: parent.width; height: rows.lineHeight; name: "Theme"; values: [0, 1, 2]; texts: ["Auto", "Light", "Dark"]; now: plane.night0; onPicked: plane.command(6, value) }
                         Choice { width: parent.width; height: rows.lineHeight; name: "Size"; values: [80, 100, 125, 0]; texts: ["Small", "Normal", "Large", plane.dpi > 0 ? plane.dpi + " dpi" : "DPI"]; now: plane.dpi > 0 ? 0 : plane.size; onPicked: plane.pickSize(value) }
                         Choice { width: parent.width; height: rows.lineHeight; name: "Resolution"; values: plane.fixedPicture !== 0 ? [720, 1080] : plane.oldUnit ? [480, 720, 1080] : [480, 720, 1080, 1280]; texts: plane.fixedPicture !== 0 ? ["720p", "1080p"] : ["480p", "720p", "1080p", "Portrait"]; now: plane.resolution; onPicked: { if (value !== now) { plane.command(3, value); plane.askAnew(); } } }
@@ -562,6 +561,7 @@ Item {
                 id: words
                 x: 28; y: 28; width: parent.width - 56; spacing: 24
                 Text { width: parent.width; color: plane.ink; font.pixelSize: 34; text: plane.asking === 4 ? plane.tr("How to connect") : plane.asking === 1 ? plane.tr("Size in dpi") : plane.asking === 3 ? plane.tr("This head unit lacks power") : plane.tr("Reconnect the phone?") }
+                Choice { objectName: "phoneLink"; visible: plane.asking === 4; width: 496; height: 64; values: [0, 1]; texts: ["Android Auto", "CarLife"]; now: plane.carlife; onPicked: plane.command(42, value) }      // which phone link: here, as neither page of settings has room for another line
                 Text { objectName: "homeWays"; visible: plane.asking === 4; width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 24; lineHeight: 1.15; textFormat: Text.PlainText
                        text: plane.carlife ? plane.tr("CarLife over Wi-Fi: join the car and the phone to the same Wi-Fi network (the phone's hotspot is easiest), then open CarLife, Car+ or CarWith on the phone and start the connection to this car.")
                            : (plane.wireless && plane.byItself ? "By cable: plug the phone in and unlock it." : plane.tr("By cable: plug the phone in and unlock it. It does not matter if it is plugged in already. While this app is open, the car's own Android Auto leaves the phone alone."))

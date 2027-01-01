@@ -33,7 +33,7 @@ has to be [unlocked once](docs/DETAILS.md#wi-fi-once-on-the-phone).
 
 On a phone without Google services, or where Android Auto is not available, the app can talk to a phone's CarLife instead: Xiaomi CarWith, OPPO Car+, vivo Jovi InCar or Baidu CarLife+. This is a second protocol beside Android Auto, written from scratch for this unit (`core/carlife.c`, `src/carlife_session.c`); Android Auto itself is unchanged.
 
-1. In the app's settings, set **Phone link** to **CarLife**.
+1. On the app's first page, tap **How to connect** and choose **CarLife** there.
 2. Put the car and the phone in the same Wi-Fi network: the car joins the phone's hotspot, or the phone joins the car's. The phone's hotspot is the usual way.
 3. On the phone open CarLife+ (or the CarLife plugin in CarWith) and start the wireless connection to this car. The head unit looks for port 7240 on the network, then connects to the seven CarLife ports.
 
