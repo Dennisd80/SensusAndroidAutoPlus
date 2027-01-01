@@ -29,6 +29,7 @@ static void mark(int on)
 void hud_check(void)                                   /* at the start, as guide_check */
 {
   wchar_t w[320];
+  hudq_check();
   marker(w);
   if (!ihu_file_exists(w)) return;
   hold = 1;
@@ -37,6 +38,7 @@ void hud_check(void)                                   /* at the start, as guide
 void hud_dare(void)                                    /* chosen anew: one more try, also if this run has given up already */
 {
   int given_up = 2;
+  hudq_dare();
   if (hold) { mark(0); hold = 0; }
   __atomic_compare_exchange_n(&state, &given_up, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
 }
@@ -124,7 +126,7 @@ static void turn_of(hud_turn *t, const ui_state *u)
   static u32 number;
   static char s[400];
   memset(t, 0, sizeof *t);
-  t->active = g_set.hud_guidance && !closing && u->stage == AA_RUNNING && u->guiding;
+  t->active = g_set.hud_guidance && !hud_queued() && !hudq_shows() && !closing && u->stage == AA_RUNNING && u->guiding;
   if (!t->active) return;
   t->arrow = hud_sign(t, u->sign, u->exit_angle);
   if (!t->arrow) t->symbol = t->direction = t->keep_left = t->link = t->plot = t->route = 0;
@@ -150,7 +152,7 @@ static int only_a_pause(const ui_state *u, u32 now)
   static int guiding, turn;                            /* turn: a turn is told, and not only the start of a route */
   static u32 since;
   if (u->guiding != guiding) { guiding = u->guiding; since = now; }
-  turn = g_set.hud_guidance && !closing && u->stage == AA_RUNNING && (guiding == 1 || (turn && now - since < PAUSE));
+  turn = g_set.hud_guidance && !hud_queued() && !closing && u->stage == AA_RUNNING && (guiding == 1 || (turn && now - since < PAUSE));
   return turn && guiding != 1;
 }
 
@@ -169,7 +171,7 @@ static void tell(const hud_turn *t)
 }
 
 /* ---- the car ---- */
-static int fitted(void)                                /* what the car's settings say, as DIMManager asks them: 2, 4 and 5 are head-up displays, 0 none, or not known yet */
+int hud_fitted(void)                                   /* what the car's settings say, as DIMManager asks them: 2, 4 and 5 are head-up displays, 0 none, or not known yet */
 {
   static u32 room[64];                                 /* an APS_SystemSetting has 108 bytes */
   static void *(*make)(void *);
@@ -569,8 +571,8 @@ static DWORD hud_thread(void *unused)
   for (u32 i = 0; ; i++, Sleep(200)) {
     session_ui(&u);
     if (!loaded) {
-      if (!g_set.hud_guidance || u.stage != AA_RUNNING || !u.guiding || i % 10) continue;
-      int k = fitted();
+      if (!g_set.hud_guidance || hud_queued() || u.stage != AA_RUNNING || !u.guiding || i % 10) continue;
+      int k = hud_fitted();
       if (k != kind) { kind = k; LOG("[hud] the car says head-up display %d%s", k, k == 2 || k == 4 || k == 5 ? "" : ": it has none, and nothing is touched"); }
       if (k != 2 && k != 4 && k != 5) continue;
       if (!load_it()) { leave(0); return 0; }
@@ -598,15 +600,19 @@ static DWORD hud_thread(void *unused)
 void hud_start(void)                                   /* only if the setting asks for it */
 {
   int none = 0;
-  if (!g_set.hud_guidance || hold) return;
+  hudq_start();
+  if (!g_set.hud_guidance || hold || hud_queued()) return;
   if (!__atomic_compare_exchange_n(&state, &none, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
   if (!thread_start("head-up display", hud_thread, 0, 0, 252)) __atomic_store_n(&state, 0, __ATOMIC_RELEASE);
 }
 
 void hud_end(void)                                     /* the app closes: what is shown is taken away. Without this the helper does it by itself after three seconds */
 {
+  hudq_end();
   if (!share || share->magic != HUD_MAGIC || __atomic_load_n(&state, __ATOMIC_ACQUIRE) != 1) return;
   closing = 1;                                         /* the thread tells the helper with its next round */
   for (int i = 0; i < 6 && share->shown; i++) Sleep(100);
   if (share->state == HUD_READY) mark(0);              /* closed in the first seconds: that is no crash */
 }
+
+int hud_helper_shows(void) { return share && share->magic == HUD_MAGIC && share->state == HUD_READY && share->shown; }
