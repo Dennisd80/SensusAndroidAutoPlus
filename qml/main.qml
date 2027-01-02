@@ -65,7 +65,7 @@ Item {
     property bool songThere: display > 0 && map === 3 && mapSong > 0
     property bool songNext: false                  // what the warning on a weak unit is about: the song alone
     function pickMaps(on) {
-        if (!on) command(songThere ? 27 : 12, songThere ? 1 : 0);
+        if (!on) command(12, 0);                   // off is the car's own again, whatever it shows there: until 3.8.33 a song below the map stayed, alone, as ours. Music alone is still its own switch
         else if (songThere) {
             command(27, 0);
             if (mapHeld) command(12, 3);           // tried again
