@@ -258,6 +258,7 @@ public:
     case 49: if (v < 0 || v > 3) return; if (v) g_set.station_list = v == 3 ? 2 : 1; tuner_pick(v); tellStation(); if (!v) return; break;      /* another list of stations; 0: the choice is open */
     case 50: tuner_go(v); tellStation(); return;       /* a station, touched in the list */
     case 51: if (v != 0 && v != 1) return; radioPage(v != 0); if (v && last.layoutState == 3) { done = true; onFull(); } return;      /* the page with the radio, over the phone's picture */
+    case 52: if (v != 0 && v != 1) return; g_set.station_logos = v; logos_start(1); tellLogos(); break;      /* the stations' logos from the internet */
     case 47: if (v < 0 || v > 3) return; g_set.station_bar = v; if (v != 3) tuner_dare(); break;      /* at once */
     case 48: g_set.map_station = v != 0; break;         /* as 26 */
     case 24: g_set.turn_pictures = v != 0; break;      /* roundabouts with the navigation app's own picture; at the next connection */
@@ -284,11 +285,10 @@ public:
   }
 
   /* The buttons for the next one and the one before are the radio's while FM or DAB plays beside this app, and else the phone's */
-  void keyed(int key)
+  bool radioHas(int key)
   {
     int way = key == AA_KEY_NEXT ? 1 : key == AA_KEY_PREVIOUS ? -1 : 0;
-    if (way && allowed && shown_now() && tuner_key(way, BY_QT)) return;
-    session_key(key);
+    return way && allowed && shown_now() && tuner_key(way, BY_QT);
   }
 
   /* The same buttons while the car's radio plays. In a V60 the unit's menu passes them on to the radio only once the radio's own page was open since the unit
@@ -325,9 +325,24 @@ public:
     if (!key) return false;
     if (k->isAutoRepeat()) return true;
     /* at times only the end of a press is told */
-    if (type == QEvent::KeyPress) { pressed = key; keyed(key); }
-    else { if (pressed != key) keyed(key); pressed = 0; }
+    if (type == QEvent::KeyPress) {
+      if (pressed) letGo("another one is pressed");
+      winds = false;
+      if (radioHas(key)) ;                             /* the radio's: a step, however long it is held */
+      else if (key != AA_KEY_NEXT && key != AA_KEY_PREVIOUS) session_key(key);      /* play, held, can mean the assistant to a phone: always a short press */
+      else { session_key_hold(key, 1); winds = true; }      /* held, next and previous wind: how long is for the phone to know */
+      pressed = key; pressed_at = GetTickCount();
+    } else if (pressed == key) letGo(0);
+    else { if (pressed) letGo("another one is let go"); if (!radioHas(key)) session_key(key); }
     return true;
+  }
+
+  /* why: it was not the car that told its end */
+  void letGo(const char *why)
+  {
+    u32 ms = GetTickCount() - pressed_at;
+    if (winds) { session_key_hold(pressed, 0); if (why || ms >= 500) LOG("[view] key %d was held for %u ms%s%s", pressed, ms, why ? ": " : "", why ? why : ""); }
+    pressed = 0; winds = false;
   }
 
   /* the car has started the app, or woken it: see fullByItself */
@@ -464,6 +479,7 @@ private:
     else if (!fast && quick) { killTimer(quick); quick = 0; }
     onPicture();
     session_touch_tick();
+    if (pressed && GetTickCount() - pressed_at > 20000) letGo("its end was not told");      /* else the phone would wind for ever */
     words_beat();
     wheelWatch();
     if (beats % 10 == 0) news();
@@ -615,8 +631,19 @@ private:
     view->quickWindow()->update();
   }
 
+  void tellLogos()
+  {
+    static char all[16000];
+    int stations = tuner_news(&codes_seen);
+    if (!(logos_news(&logos_seen) | stations)) return;
+    if (stations) logos_start(0);                      /* there may be some that it has not looked for */
+    int how = logos_state(all, sizeof all);
+    set("logosHere", all); set("logosState", how); view->quickWindow()->update();
+  }
+
   void tellStation()
   {
+    tellLogos();
     if (radio_page) tellPage();
     static char name[64], line[16], was_name[64], was_line[16];
     station_small(last.layoutState == 3);
@@ -633,12 +660,15 @@ private:
 
   void showSettings()
   {
-    set("stationBar", g_set.station_bar); set("mapStation", g_set.map_station);
+    set("stationBar", g_set.station_bar); set("logosWanted", g_set.station_logos); set("mapStation", g_set.map_station);
     set("songCover", g_set.song_cover);
     told_size = resolution(); told_taken = settings_taken;
     set("resolution", resolution()); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", plane_held() || (old_unit() && clusterout_held())); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full); set("transparency", g_set.card_transparency); set("picturesAhead", g_set.unacked); set("mapArea", g_set.live_area); set("voiceSource", g_set.guidance_source); set("voiceVolume", g_set.voice_volume); set("turnPictures", g_set.turn_pictures); set("carPosition", g_set.car_position); set("hudGuidance", g_set.hud_guidance); set("hudBand", g_set.hud_band); set("hudSeconds", g_set.hud_seconds); set("keepRadio", g_set.keep_radio); set("turnCard", g_set.map_card); set("oldUnit30", old_unit()); set("fixedPicture", video_plane()); set("mapWidth", g_set.live_w); set("mapHeight", g_set.live_h);
     set("version", APP_VERSION);
-    if (!words_said) { words_said = true; set("wording", lang_words()); }
+    if (!words_said) { words_said = true; set("wording", lang_words());
+      char at[320]; int i = 0;
+      for (; g_data[i] && i < 319; i++) at[i] = (char)g_data[i];      /* only English letters in it */
+      at[i] = 0; set("logosFolder", at); logos_start(0); }
     set("mapSong", g_set.map_song); set("songAlone", g_set.song_alone); set("mapZoom", (g_set.live_dpi * 100 + 70) / 140); set("mapTouch", g_set.live_touch); set("hotspot", g_set.hotspot); set("wirelessAuto", g_set.wireless_auto); set("callsQuiet", g_set.calls_quiet); set("voiceLater", guide_later()); set("micClaim", g_set.mic_claim); set("mapSmooth", g_set.map_smooth);
   }
 
@@ -669,7 +699,10 @@ private:
   int described;                                       /* the tile: 0 to be given, 1 what plays or the name, and the picture, 2 empty */
   unsigned told_keys, logs_seen;
   bool words_said = false;
-  int pressed;
+  int pressed;                                         /* the button that is down, 0: none */
+  u32 pressed_at = 0;
+  int logos_seen = 0, codes_seen = 0;
+  bool winds = false;                                  /* the phone was told that it went down, and is to hear of its end */
   bool touches;
   bool radio_page = false;
   int radio_gone = 0;

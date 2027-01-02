@@ -10,5 +10,6 @@ An unofficial fork of **Android Auto+ by aaayd**, with the next turn on the head
 
 - **The same number as Android Auto+:** if that is installed, this replaces it and deletes its settings.
 - **Buttons on the steering wheel:** after each start of the car, open Volvo's own FM or DAB page once, then open this app again. Only then do they change the station, and only in full screen.
+- **Logos of the stations:** off as it comes. Tap *Logos* on the radio page. The car then asks Google's address book and the broadcasters' servers for them. They see the internet address, and can tell from the stations roughly where the car is. What you listen to is not told.
 - **Head-up display:** off as it comes. Turn it on at *Settings, Driver display, Head-up display*. It may be wrong: follow the road. Use one navigation at a time, the phone's or the car's own.
-- **Logs** on a USB stick in the car can hold the names of streets and of radio stations. Look at them before you share them.
+- **Logs** on a USB stick in the car can hold the names of the radio stations you hear. Look at them before you share them.

@@ -92,6 +92,8 @@ typedef struct {
   int map_fps;                                         /* so many pictures of the live map a second are asked of the phone, evenly: it sends 30, and each has to be decoded and painted. 0: all of them. settings.txt only */
   int keep_radio;                                      /* "Car audio". 1, as it comes here, "Stays on": what the car played goes on when the app is opened, and the phone gets the sound when somebody asks for music (radio.c); speech goes over the radio. 2, "Car's own": as the car's own Android Auto: the radio goes on until the phone asks for the sound, then the car changes to this app, for speech too; the phone is told to play when the car chooses it again. 0: the phone gets it. Not on an IHU 3.0 */
   int station_bar;                                     /* 1, as it comes: while the car's radio plays there is a bar above the phone's picture with its station and two buttons, and a button on the wheel that the radio refuses changes the station too (tuner.c). 2: the bar is there for 20 s after a change. 0: no bar, the wheel works all the same. 3: the radio is never asked for anything */
+  int station_logos;                                   /* 1: the stations' logos are fetched from the internet, once, and shown; 0, as it comes: a letter */
+  int map_tops;                                        /* 1: at a roundabout of Waze the top of the live map is kept beside the log, for looking at it on a PC: it names streets. 0, as it comes. settings.txt only */
   int station_list;                                    /* what the buttons for the next station go by: 0, as it comes: the favourites of the band that plays, if there are two, else all of it; 1: all of the band; 2: the favourites of FM and DAB together. Chosen on the bar */
   int map_station;                                     /* 1: while the car's radio plays, its station stands below the live map, where map_song has the song. The phone keeps its map above that all the time, so its arrival is never covered */
   int hud_seconds;                                     /* with hud_guidance: a turn is on the displays from so many seconds before it on, by the phone's reckoning, or from the metres of that at 50 km/h, whichever is first. -1: by the car's speed. 0: always */
@@ -157,6 +159,16 @@ int firewall_permit(int port);
 int firewall_rule(int incoming, int protocol, int port);
 void firewall_service(void);                           /* the service: its rules are beside the app's */
 int permit_ask(const char *host);
+int net_web_open(const char *host, u32 *s, char *why, int cap);      /* 1: a connection to its port 443 */
+int net_web_send(u32 s, const u8 *p, u32 len);          /* -1: it is over, or ten seconds have gone by */
+int net_web_recv(u32 s, u8 *p, u32 len);
+void net_web_close(u32 s);
+void net_web_done(void);                               /* the leave for it is given back */
+void random_bytes(u8 *out, u32 n);                    /* session.c */
+/* ---- logos.c: the stations' logos from the internet, with station_logos ---- */
+void logos_start(int chosen);
+int  logos_news(int *was);                             /* 1: something has changed */
+int  logos_state(char *out, int cap);                  /* see there */
 int net_find(char *text, int cap);
 int net_open(void);
 int net_read(u8 *p, int cap, u32 ms);
@@ -202,6 +214,7 @@ void session_night(int night);
 int session_night_now(void);                           /* what it was told last */
 void session_location(int lat_e7, int lon_e7);         /* where the car is, in degrees x 10^7 */
 void session_key(int code);                            /* down and up */
+void session_key_hold(int code, int down);             /* one of the two: a button that is held. CarLife knows only short presses */
 int session_calls_missing(void);                       /* 1: a phone is on the cable for a while, and the car's Bluetooth does not have it for calls */
 int session_talking(void);                             /* 1: the phone's assistant is in a conversation */
 int session_voice(void);                               /* see aa_voice */
@@ -319,6 +332,8 @@ void tuner_button(int way);                            /* 1 the next station, -1
 enum { BY_WINDOWS = 1, BY_QT = 2, BY_RADIO = 4 };      /* who told of a button on the wheel or beside the knob */
 int  tuner_key(int way, int who);                      /* the same by such a button, which came as a key. 0: the car's radio does not play, and nothing is done */
 void tuner_pick(int list);                             /* 1 FM, 2 DAB, 3 the favourites: the buttons go by that from now on, and something of it plays. 0: only keeps the bar there */
+int  tuner_news(int *was);                             /* 1: something of the stations has changed */
+int  tuner_code(int i, u32 *code, u32 *khz, char *name, int cap);      /* of the i-th station that is known: its code in the air (0: not known), its frequency (0: DAB) and its name. 0: there are no more */
 int  tuner_lists(int *now);                            /* of which something is known, 1 FM, 2 DAB, 4 the favourites; now: 1, 2 or 3, what the buttons go by */
 void tuner_dare(void);                                 /* the setting was chosen anew */
 int  tuner_plays(char *name, int cap, char *line, int line_cap);      /* 1: the car's radio plays, and this is its station */

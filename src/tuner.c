@@ -24,7 +24,7 @@ enum { FM, DAB, BANDS };                               /* the car's number less 
 #define SHOWN 20000                                    /* with station_bar = 2 the bar is there so long after a change, and when the radio's turn comes */
 #define SAID 4000                                      /* so long the bar says that it did not work */
 
-typedef struct { u32 id, khz; int place; u8 missed; char name[55]; } station;      /* place: among the ones that the user has saved (favourites), -1: it is none */
+typedef struct { u32 id, khz; int place; u8 missed; char name[52]; u8 code[3]; } station;      /* code: its own in the air, PI with FM and SId with DAB; 0 in files up to hud27. place: among the ones that the user has saved (favourites), -1: it is none */
 static struct { u32 magic; u32 now[BANDS]; int count[BANDS], proved; station at[BANDS][MOST]; } s;      /* as it is in the file. now: what plays. proved: the radio has done it once */
 #define MAGIC 0x32415453u
 #define MAGIC_BEFORE 0x31415453u
@@ -112,7 +112,8 @@ void tuner_keep(void)                                  /* from the thread that r
   CloseHandle(f);
   saved_at = now | 1;
 }
-static void changed(int how) { if (how > dirty) dirty = how; dirty_at = GetTickCount(); }
+static volatile int told_news;
+static void changed(int how) { __atomic_add_fetch(&told_news, 1, __ATOMIC_RELEASE); if (how > dirty) dirty = how; dirty_at = GetTickCount(); }
 
 /* ---- a station as the radio tells it ---- */
 static u32 text(const u32 *m, u32 n, u32 at, char *to, int cap)      /* its length and 16-bit letters, filled up to four bytes. What comes after it, 0: this is no text */
@@ -135,16 +136,17 @@ static u32 text(const u32 *m, u32 n, u32 at, char *to, int cap)      /* its leng
 static u32 number(const char *t) { u32 v = 0; if (!*t) return 0; for (; *t; t++) { if (*t < '0' || *t > '9') return 0; v = v * 10 + (u32)(*t - '0'); } return v; }
 
 enum { NONE, PLAYS, LISTED, SAVED };
-/* Number, -1, band, what it is called in the air, its name; then, of one that plays, its long name; a word, three texts; of one in a list: 2, or 1 if the user has saved it, two words, when that was,
+/* Number, -1, band, its code in the air as a decimal number, its name; then, of one that plays, its long name; a word, three texts; of one in a list: 2, or 1 if the user has saved it, two words, when that was,
  * another number and its place among those (0, 1, 2, 3 were the four on a photograph of that page, from the top); its frequency; and more */
 static int read_station(const u32 *m, u32 n, station *o, int *band)
 {
-  char hz[16];
+  char hz[16] = "";
   if (n < 16 || !m[0] || m[0] > 0xFFFF || m[1] != 0xFFFFFFFFu || (m[2] != 2 && m[2] != 3)) return NONE;
   memset(o, 0, sizeof *o);
   o->id = m[0]; *band = (int)m[2] - 2;
-  u32 name = text(m, n, text(m, n, 3, 0, 0), o->name, sizeof o->name);
+  u32 name = text(m, n, text(m, n, 3, hz, sizeof hz), o->name, sizeof o->name), code = number(hz);
   if (!name) return NONE;
+  o->code[0] = (u8)code; o->code[1] = (u8)(code >> 8); o->code[2] = (u8)(code >> 16);
   for (int i = (int)strlen(o->name); i > 0 && o->name[i - 1] == ' '; i--) o->name[i - 1] = 0;
   u32 at = text(m, n, text(m, n, text(m, n, name + 1, 0, 0), 0, 0), 0, 0), day = at && at + 3 < n && (m[at] == 1 || m[at] == 2) ? text(m, n, at + 3, 0, 0) : 0;
   if (day && day + 2 < n && text(m, n, day + 2, hz, sizeof hz) && (o->khz = number(hz)) > 0) { int is = m[at] == 1 && m[day + 1] < 1000; o->place = is ? (int)m[day + 1] : -1; return is ? SAVED : LISTED; }
@@ -195,6 +197,7 @@ static void named(station *x, const station *o)
 {
   x->khz = o->khz;
   if (o->name[0] && !str_eq(x->name, o->name)) { memcpy(x->name, o->name, sizeof x->name); changed(1); }
+  if (memcmp(x->code, o->code, 3) && (o->code[0] | o->code[1] | o->code[2])) { memcpy(x->code, o->code, 3); changed(1); }
 }
 static void favourite(int b, const station *o)         /* or it is none any more */
 {
@@ -639,6 +642,23 @@ static void lists_when_due(int b)
   if (!off_we_go()) no_lists = 1;
 }
 void tuner_dare(void) { if (hold) mark(0); if (no_lists) { mark_as(L"tuner.list", 0); no_lists = 0; } hold = failed = 0; hidden[FM] = hidden[DAB] = 0; }
+
+int tuner_news(int *was) { int v = __atomic_load_n(&told_news, __ATOMIC_ACQUIRE); if (v == *was) return 0; *was = v; return 1; }
+int tuner_code(int i, u32 *code, u32 *khz, char *name, int cap)  /* the i-th of all that are known. 0: there are no more */
+{
+  int r = 0;
+  if (!__atomic_load_n(&lk_made, __ATOMIC_ACQUIRE)) return 0;
+  lock_in(&lk);
+  for (int b = 0; b < BANDS && !r; i -= s.count[b++]) if (i < s.count[b]) {
+    const station *x = &s.at[b][i];
+    *code = x->code[0] | (u32)x->code[1] << 8 | (u32)x->code[2] << 16;
+    *khz = b == FM ? x->khz : 0;
+    fmt(name, cap, "%s", x->name);
+    r = 1;
+  }
+  lock_out(&lk);
+  return r;
+}
 
 int tuner_plays(char *name, int cap, char *line, int line_cap)      /* 1: the car's radio plays this station: for the driver display. The frequency instead of a name that is not known */
 {
