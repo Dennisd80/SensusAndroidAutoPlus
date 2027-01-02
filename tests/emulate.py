@@ -1415,8 +1415,8 @@ def story_1():
     check("standing until the car speaks: it says nothing as long as it stands", drive() == [0], drive())
     tell_car(2, 3, 1, who=Car.hu); advance(100); tell_car(2, 1, 0, who=Car.hu); advance(100); check("driving, then standing", drive() == [0, 27, 0], drive())
     dark = lambda: one(unpb(one(p.last(3, 0x8003), 10)), 1)
-    Car.night = 1; advance(2500); check("night, by the value the unit has stored", dark() == 1)
-    Car.signal = 1; advance(2500); check("the car's signal says day: it counts for more than the stored value", dark() == 0)
+    Car.night = 1; advance(2500); check("night, by the value the unit has stored, and for the page with the radio too", dark() == 1 and props.get("dark", 1) == 1, props.get("dark"))
+    Car.signal = 1; advance(2500); check("the car's signal says day: it counts for more than the stored value, on that page too", dark() == 0 and props["dark"] == 0, (dark(), props.get("dark")))
     bars = lambda: [one(unpb(one(m, 1)), 4) for c, _, k, m in p.got if (c, k) == (1, 0x8009)]      # the theme for the phone's own bars and menus: 1 light, 2 dark
     Car.night = 0; Car.signal = 2; advance(14000); check("evening: the signal says night, the stored value never does", dark() == 1); advance(4000)
     check("its bars stay as they were when it connected: asked for another theme in a running picture, a phone said nothing more", 2 not in bars() and "the phone is asked to draw its bars" not in the_log(), bars())
@@ -1890,7 +1890,7 @@ def story_15():
     start(); place(4); advance(2500); check("without a phone it is not touched", not Dim.ready and not Dim.asked)
     p = new_phone(); plug(p); check("a phone is connected", session(p), p.stage); advance(1500); check("still nothing without a song", not Dim.asked)
     song("Secret Söng", "Secret Band", "Secret Album"); advance(1200)
-    check("a song without a cover", Dim.ready and last() == (["Android Auto+", "Secret Band", "Secret Album", "Secret Söng"], ""), last())
+    check("a song without a cover", Dim.ready and last() == (["AA+ HUD&Radio", "Secret Band", "Secret Album", "Secret Söng"], ""), last())
     art = cover("PNG", 256, 256); song("Two", "Secret Band", "Secret Album", art); advance(1200)
     check("one with a cover: the file the display reads is the phone's", last()[0][3] == "Two" and Dim.shown[-1][3] == art, last()); first = last()[1]; check("the page is told of that file too", props.get("cover") == first and first, props.get("cover"))
     art = cover("JPEG", 300, 300); song("Three", "Secret Band", "", art); advance(1200)
@@ -1931,11 +1931,11 @@ def story_15():
     p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); advance(900)
     # the switch
     emit("command(int,int)", 11, 1); advance(1200); check("set to music: the song again, at once", last()[0][3] == "Six" and Dim.shown[-1][3] == art and props["display"] == 1, last())
-    p.message(9, 0x8005, pb((1, 100))); advance(1200); check("and the turns stay away", last()[0][0] == "Android Auto+", last())
+    p.message(9, 0x8005, pb((1, 100))); advance(1200); check("and the turns stay away", last()[0][0] == "AA+ HUD&Radio", last())
     emit("command(int,int)", 11, 0); advance(5000); n = len(Dim.asked); check("off: cleared", last() == ([""] * 4, "") and "driver_display = 0" in open(os.path.join(DATA, "settings.txt")).read(), last())
     song("Seven", "Secret Band"); p.message(9, 0x8005, pb((1, 90))); advance(2000); check("and left alone", len(Dim.asked) == n)
     emit("command(int,int)", 11, 2); advance(1200); check("on again: the turn", last()[0] == ["Left, 90 m", "Main Street", "Secret Band", "Seven"], last())
-    p.message(9, 0x8003, pb((1, 2))); advance(1200); check("the way ends: the song", last() == (["Android Auto+", "Secret Band", "", "Seven"], ""), last())
+    p.message(9, 0x8003, pb((1, 2))); advance(1200); check("the way ends: the song", last() == (["AA+ HUD&Radio", "Secret Band", "", "Seven"], ""), last())
     # the car
     p.message(4, 0x8001, pb((1, 1), (2, 0))); p.message(0, 18, pb((1, 1))); advance(500); tell_car(6, 0); advance(4000); n = len(Dim.shown); tell_car(6, 1); advance(1500)
     check("after another source had the sound, it is told anew", len(Dim.shown) == n + 1 and last()[0][3] == "Seven", (len(Dim.shown) - n, last()))
@@ -1979,7 +1979,7 @@ def story_16():
     check("switched off, and it stays so: no word of it to the phone, and nothing started", props["map"] == 0 and 11 not in p.services and "map:" not in the_log() and "map_dpi" not in the_log())
     emit("command(int,int)", 12, 1); advance(300); check("the switch is kept", props["map"] == 1 and "driver_display_map = 1" in open(os.path.join(DATA, "settings.txt")).read())
     unplug(); advance(2500); p = new_phone(); plug(p); check("with the next connection it is offered", session(p) and 11 in p.services and focus() == [[(1, 1)]], focus())
-    song("One", "Band", "Album"); advance(1200); check("until it comes: the song", last() == (["Android Auto+", "Band", "Album", "One"], ""), last())
+    song("One", "Band", "Album"); advance(1200); check("until it comes: the song", last() == (["AA+ HUD&Radio", "Band", "Album", "One"], ""), last())
     p.message(11, 0x8001, pb((1, 0), (2, 0))); p.message(11, 1, black[0]); p.data(11, 0, black[1][0]); state["sent"] = 2; advance(2500)
     check("an empty one is not shown", last()[1] == "" and "nothing is drawn on it" in the_log() and p.acks.get(11) == 2, (last(), p.acks))
     p.message(4, 0x8001, pb((1, 1), (2, 0))); p.message(0, 18, pb((1, 1))); advance(500)                # the car shows us only while the sound is ours, and only then it is kept up to date
@@ -5244,21 +5244,51 @@ def story_450():
     check("a button in the small view: nothing is changed, as it may be any, and it is in the log", len(Tuner.asked) == k and "[press] 1 in the small view" in the_log() and "AMM asked 90009" in the_log(), [x for x in the_log().splitlines() if "[press]" in x])
 
 
+def story_455():
+    """the unit has just started, and its own page of the radio is never opened: the buttons as far as anybody tells of them. BAND=fm or dab"""
+    fm = os.environ.get("BAND", "dab") == "fm"; src = 0x11 if fm else 0x19
+    Tuner.make(); Tuner.lists = True; Tuner.fond = [0x166, 0xFA, 0x2CC, 0x1DA]; Tuner.now = {2: 0xFA, 3: 0x1CD}; Dipo.there, Dipo.source = True, src; amm = shared["UI_FUNCDB_QUEUE_FUNCTION_01"]
+    start(); place(4); advance(4500); Tuner.say("CurrentStationUpdated", "3,%d,%d,0" % ((2, 0xFA) if fm else (3, 0x1CD))); p = new_phone(); plug(p); check("a picture", session(p)); advance(8000)
+    check("the lists are known without that page", props["stationLists"] & (1 if fm else 2) and not Tuner.asked, (props["stationLists"], Tuner.asked))
+    order = [x[1] for x in sorted((Tuner.fond.index(x[0]), x[0]) for x in Tuner.fm if x[0] in Tuner.fond)] if fm else [x[0] for x in sorted(Tuner.dab, key=lambda x: x[2])]; at = [order.index(Tuner.now[2 if fm else 3])]
+    def steps(what, by, do, wait=1200):
+        n = len(p.keys); do(); advance(wait); at[0] = (at[0] + by) % 4; got = Tuner.asked[-1][2] if Tuner.asked else None; check(what, (got == order[at[0]] or not by and not Tuner.asked) and len(p.keys) == n, (got and hex(got), hex(order[at[0]]), len(p.keys) - n))
+    def amm_says(f=0x90009): Tuner.put(amm + 20, f); w32(amm + 8, 4); w32(amm + 16, 1); advance(5); w32(amm + 16, 0); advance(5)
+    def qt(way, ms=60): k = 0x01000083 if way > 0 else 0x01000082; window_event(6, k); advance(ms); window_event(7, k)
+    def win(way, ms=60): k = 0xB0 if way > 0 else 0xB1; keys_held.add(k); advance(ms); keys_held.discard(k); advance(25)
+    def radio(way): Tuner.wheel(2 if way > 0 else 1)
+    t0 = len(the_log()); asked = []
+    for i in range(8): asked.append(now); amm_says(); advance(811 + i)
+    steps("a button without a way, or louder and softer: nothing is changed, eight times", 0, lambda: None)
+    told = [float(x.split()[0]) * 1000 for x in the_log()[t0:].splitlines() if "a button about sound" in x]; check("what came in the half second after each is in the log", len(told) == 8 and all(b - a >= 495 for a, b in zip(asked, told)), [round(b - a) for a, b in zip(asked, told)])
+    steps("next, by Qt", 1, lambda: qt(1)); steps("and back", -1, lambda: qt(-1)); steps("by Windows", 1, lambda: win(1)); steps("by the radio", 1, lambda: radio(1))
+    both = {"Qt": qt, "Windows": win, "the radio": radio}
+    for a in both:
+        for b in both:
+            if a != b: steps("one press, by %s and then %s: one step" % (a, b), 1, lambda: (both[a](1), advance(60), both[b](1)))
+    steps("by all three, with AMM's word: one step", -1, lambda: (amm_says(), qt(-1), win(-1), radio(-1)))
+    steps("two quick presses by Qt: two steps", 2, lambda: (qt(1), advance(60), qt(1))); steps("and by the radio", -2, lambda: (radio(-1), advance(90), radio(-1)))
+    steps("two quick presses, each told twice: two steps", 2, lambda: (qt(1), advance(30), radio(1), advance(60), qt(1), advance(30), radio(1)))
+    steps("next and back at once: two presses", 0, lambda: (qt(1), advance(40), radio(-1))); steps("half a second apart, by two tellers: two presses", 2, lambda: (qt(1), advance(450), radio(1)))
+    k, n = len(Tuner.asked), len(p.keys); Dipo.source = 0x92; advance(1500); qt(1); advance(600); check("the phone's sound: the phone has the button", len(p.keys) > n and len(Tuner.asked) == k, (len(p.keys) - n, Tuner.asked[k:]))
+    Dipo.source = src; advance(1500); place(2); advance(800); n = len(p.keys); qt(1); advance(1000); check("this app is not on the screen: the radio is left alone", len(Tuner.asked) == k, Tuner.asked[k:]); unplug(); advance(2500)
+
+
 def story_453():
     """while the car's radio plays and this app is on the screen, a button on the wheel that Windows knows as a key changes the station, in the small view too. WITHOUT=1: a unit without that function"""
     without = os.environ.get("WITHOUT") == "1"; missing.update({"GetAsyncKeyState"} if without else set())
     Tuner.make(); Dipo.there, Dipo.source = True, 0x19; Tuner.now[3] = 0x1CD; start(); place(4); advance(4500); p = new_phone(); plug(p); check("a picture", session(p)); Tuner.page(3); last = lambda: Tuner.asked[-1][1:]; advance(1500)
     def press(k, ms=150): keys_held.add(k); advance(ms); keys_held.discard(k); advance(1000)
     k = len(Tuner.asked); press(0xB0)
+    check("the log says whether the unit has it", ("GetAsyncKeyState: " + ("this unit has none" if without else "there")) in the_log())
     if without: check("nothing happens, and nothing breaks", len(Tuner.asked) == k and props["projecting"] == 1); unplug(); advance(2500); return
     check("next: the next station", last() == (5, 0x1D5), Tuner.asked); press(0xB1); check("and back", last() == (5, 0x1CD), Tuner.asked); k = len(Tuner.asked)
-    press(0xB3); check("another key: only in the log", len(Tuner.asked) == k and "Windows knows the key b3 as down" in the_log() and "Windows knows the key b3 as up" in the_log())
     keys_held.add(0xB0); advance(140); keys_held.clear(); Tuner.wheel(2); advance(1500); check("told both ways: one step", len(Tuner.asked) == k + 1 and last() == (5, 0x1D5), Tuner.asked[k:])
     place(3); advance(1000); press(0xB0); check("in the small view too", last() == (5, 0x1CE), last()); k = len(Tuner.asked); place(2); advance(1000); press(0xB0); check("not on the screen: nothing", len(Tuner.asked) == k, Tuner.asked[k:])
     place(4); advance(1000); Dipo.source = 0x92; advance(1500); press(0xB0); check("the phone's sound: it is not for the radio", len(Tuner.asked) == k, Tuner.asked[k:]); n = len(p.keys); window_event(6, 0x01000083); advance(120); window_event(7, 0x01000083); advance(500); check("and as a key of the app it is the phone's", len(p.keys) > n)
     Dipo.source = 0x19; advance(1500)
-    for _ in range(70): keys_held.add(0xB3); advance(100); keys_held.clear(); advance(100)
-    check("the log does not fill up with them", the_log().count("Windows knows the key") == 100, the_log().count("Windows knows the key")); press(0xB1); check("and next and back still work", len(Tuner.asked) == k + 1, Tuner.asked[k:]); unplug(); advance(2500)
+    for _ in range(70): keys_held.add(0xB0); advance(20); keys_held.clear(); advance(20)
+    advance(1000); check("the log does not fill up with them", the_log().count("Windows knows the key") == 100, the_log().count("Windows knows the key")); k = len(Tuner.asked); press(0xB1); check("and next and back still work", len(Tuner.asked) == k + 1, Tuner.asked[k:]); unplug(); advance(2500)
 
 
 def story_454():
@@ -5308,8 +5338,8 @@ def story_451():
     Tuner.make(); Tuner.lists = True; Tuner.song = "Babydoll - Somebody"; Dipo.there, Dipo.source = True, 0x19; Tuner.now = {2: 0x109, 3: 0x1CD}; Tuner.more = [(0x120 + i, "D%02d" % i) for i in range(45)]
     start(); place(4); advance(4500); Tuner.say("CurrentStationUpdated", "3,3,%d,0" % 0x1CD); p = new_phone(); plug(p); check("a picture", session(p)); advance(9000); check("nothing is asked about the song without the page", Tuner.texts == 0); at = drawn.get("at"); p.got.clear()
     emit("command(int,int)", 51, 1); advance(1500); rows = [x.split("\t") for x in props["radioRows"].split("\n")]; check("the page: what plays, and its song", (props["radioPage"], props["radioName"], props["radioLine"], props["radioText"]) == (1, "538", "DAB", "Babydoll - Somebody"), [props[k] for k in ("radioPage", "radioName", "radioLine", "radioText")])
-    check("the favourites, in their order, and the one that plays", [x[1] for x in rows] == ["Qmusic", "Veronica", "538", "Joé"], rows); check("its number", props["radioNow"] == 0x20000 | 0x1CD and str(props["radioNow"]) in [x[0] for x in rows], props["radioNow"])
-    drawn.pop("at", None); p.picture() if hasattr(p, "picture") else None; advance(500); check("the phone's picture is not drawn", drawn.get("at") is None, drawn.get("at")); emit("command(int,int)", 49, 2); advance(1000); check("all of DAB", props["radioRows"].count("\n") == 48, props["radioRows"].count("\n"))
+    check("the favourites, in their order, and the one that plays", [x[1] for x in rows] == ["Qmusic", "Veronica", "538", "Joé"], rows); check("each with its star", all(x[3:] == ["1"] for x in rows), rows); check("its number", props["radioNow"] == 0x20000 | 0x1CD and str(props["radioNow"]) in [x[0] for x in rows], props["radioNow"])
+    drawn.pop("at", None); p.picture() if hasattr(p, "picture") else None; advance(500); check("the phone's picture is not drawn", drawn.get("at") is None, drawn.get("at")); emit("command(int,int)", 49, 2); advance(1000); check("all of DAB, of which three have a star or four", props["radioRows"].count("\n") == 48 and props["radioRows"].count("\t1") in (3, 4), (props["radioRows"].count("\n"), props["radioRows"].count("\t1")))
     Tuner.song = "Another one"; emit("command(int,int)", 50, 0x20000 | 0x125); advance(2500); check("a station is touched", Tuner.asked[-1][2] == 0x125 and props["radioName"] == "D05" and props["radioText"] == "Another one", (Tuner.asked[-1], props["radioName"], props["radioText"]))
     n = Tuner.texts; Tuner.song = "D05"; b = Tuner.text("Radio") + Tuner.text("TextInfoUpdated") + (0, 0); Tuner.put(Tuner.told + 16, *b); w32(Tuner.told + 4, 4 * len(b)); advance(1500); check("a new text: asked at once; only its own name: not shown", Tuner.texts > n and props["radioText"] == "", (Tuner.texts - n, props["radioText"])); n = Tuner.texts; advance(5000); check("and not again and again", Tuner.texts == n, Tuner.texts - n)
     told = [g for g in p.got if g[0] in (0x8008, 0x8009)] if p.got and isinstance(p.got[0], tuple) else p.got; emit("command(int,int)", 51, 0); advance(600); check("back: the picture is there again, in its place", props["radioPage"] == 0 and drawn.get("at") == at, (drawn.get("at"), at)); check("the phone was told nothing of it", "the pages, with" not in the_log() and the_log().count("video: screen focus") == 1, the_log().count("video: screen focus"))
@@ -5516,9 +5546,9 @@ def story_249():
     """closed to its tile, the app says there what plays (#28)"""
     def song(*texts): p.message(10, 0x8003, pb(*enumerate(texts, 1))); advance(2500)
     start(2); advance(2000); picture = tiles[-1][2]
-    check("no phone: the app's name and its picture", tiles[-1][:2] == ("Android Auto+", "") and picture.endswith("\\app\\tile_icon.png"), tiles)
+    check("no phone: the app's name and its picture", tiles[-1][:2] == ("AA+ HUD&Radio", "") and picture.endswith("\\app\\tile_icon.png"), tiles)
     place(4); advance(500); p = new_phone(); plug(p); check("up", session(p)); place(2); advance(2500)
-    check("a phone, and nothing plays: the name as well", tiles[-1] == ("Android Auto+", "", picture), tiles[-1]); place(4); advance(500); song("Secret Söng", "Secret Band")
+    check("a phone, and nothing plays: the name as well", tiles[-1] == ("AA+ HUD&Radio", "", picture), tiles[-1]); place(4); advance(500); song("Secret Söng", "Secret Band")
     check("open: nothing, as the unit would draw it over the app", tiles[-1] == ("", "", ""), tiles[-1])
     place(2); advance(500); check("closed: the title, and below it who plays it", tiles[-1] == ("Secret Söng", "Secret Band", picture), tiles[-1])
     n = len(tiles); song("Secret Söng", "Secret Band"); check("the same song again: the unit has nothing to draw", len(tiles) == n, tiles[n:])
@@ -5527,7 +5557,7 @@ def story_249():
     song("🎵" * 20, "Secret 🎸"); last = [t.encode("utf-16le", "surrogatepass").decode("utf-16le") for t in tiles[-1]]
     check("nor half a picture among the letters", last == ["🎵" * 15, "Secret 🎸", picture], last)
     song("Secret Three"); check("nobody named: the title alone", tiles[-1] == ("Secret Three", "", picture), tiles[-1])
-    unplug(); advance(3000); check("the phone is gone, and so is its song", tiles[-1] == ("Android Auto+", "", picture), tiles[-1])
+    unplug(); advance(3000); check("the phone is gone, and so is its song", tiles[-1] == ("AA+ HUD&Radio", "", picture), tiles[-1])
     check("no title in the log", "Secret" not in the_log())
 
 

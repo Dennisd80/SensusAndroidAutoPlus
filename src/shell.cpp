@@ -95,7 +95,7 @@ static bool tile_news(const ui_state &u)
 {
   bool other = false;
   tile_song = u.stage == AA_RUNNING && u.title[0];     /* the last song is known until the next session begins */
-  const char *line[2] = { tile_song ? u.title : "Android Auto+", tile_song ? u.artist : "" };
+  const char *line[2] = { tile_song ? u.title : "AA+ HUD&Radio", tile_song ? u.artist : "" };
   for (int i = 0; i < 2; i++) {
     char s[64] = { 0 };
     int n = 0;
@@ -283,32 +283,28 @@ public:
     session_touch(*(int *)a[1], *(int *)a[2], *(int *)a[3], *(int *)a[4]);
   }
 
-  void keyed(int key) { session_key(key); }
+  /* The buttons for the next one and the one before are the radio's while FM or DAB plays beside this app, and else the phone's */
+  void keyed(int key)
+  {
+    int way = key == AA_KEY_NEXT ? 1 : key == AA_KEY_PREVIOUS ? -1 : 0;
+    if (way && allowed && shown_now() && tuner_key(way, BY_QT)) return;
+    session_key(key);
+  }
 
-  /* The buttons on the wheel while the car's radio plays. The unit keeps them to itself then, and in a V60 its menu passes them on to the radio only once the
-   * radio's own page was open since the unit started (seen at each of eight starts). Asking the unit for them, requestSwitchHardkeySuppress, changed nothing in the
-   * car. So it is looked at whether Windows knows them as keys, as it would if the unit's menu gets them that way: nobody loses a press by it. NEXT and PREVIOUS
-   * are looked at every 20 ms, and the others, one part of them after the other, only to say in the log what there is. Not proven in a car */
+  /* The same buttons while the car's radio plays. In a V60 the unit's menu passes them on to the radio only once the radio's own page was open since the unit
+   * started (so at each start in the logs), and to this app's Qt only while this app is the source (all of 31 presses). Before that page only AMM hears that some
+   * button about sound was pressed: no way to tell which. So it is looked at whether Windows knows them as keys; in the first car it did not. Nobody loses a
+   * press by it. GetKeyState would not help: Windows CE has it for Shift, Ctrl and Alt only, and as this thread's own messages say, which Qt has anyway */
   void wheelWatch()
   {
-    enum { FIRST = 0x5B, LAST = 0xFE, PART = 41, NEXT = 0xB0, PREVIOUS = 0xB1 };
+    enum { NEXT = 0xB0, PREVIOUS = 0xB1 };
     if (!key_state || !allowed || !shown_now()) return;
     for (int k = 0; k < 2; k++) {
       bool down = (key_state(NEXT + k) & 0x8000) != 0;
       if (down == keys_down[k]) continue;
       keys_down[k] = down;
       if (keys_told < 100) { keys_told++; LOG("[wheel] Windows knows the key %x as %s", NEXT + k, down ? "down" : "up"); }
-      if (down) tuner_key(k ? -1 : 1);                 /* nothing unless the car's radio plays */
-    }
-    if (keys_told >= 100) return;
-    for (int k = 0; k < PART; k++) {
-      int vk = FIRST + keys_at;
-      if (++keys_at > LAST - FIRST) keys_at = 0;
-      if (vk == NEXT || vk == PREVIOUS) continue;
-      bool down = (key_state(vk) & 0x8000) != 0, was = keys_seen[(vk - FIRST) >> 5] >> ((vk - FIRST) & 31) & 1;
-      if (down == was) continue;
-      keys_seen[(vk - FIRST) >> 5] ^= 1u << ((vk - FIRST) & 31);
-      if (keys_told < 100) { keys_told++; LOG("[wheel] Windows knows the key %x as %s", vk, down ? "down" : "up"); }
+      if (down) tuner_key(k ? -1 : 1, BY_WINDOWS);     /* nothing unless the car's radio plays */
     }
   }
   bool shown_now() const { return last.layoutState == 3 || last.layoutState == 4; }
@@ -563,6 +559,8 @@ private:
     if (car_small_display() != small_said) { small_said = car_small_display(); set("smallDisplay", small_said); }
     static int room_said = 0;
     if (session_map_low() != room_said) { room_said = session_map_low(); set("songRoom", room_said); }
+    static int dark_said = 1;
+    if (session_night_now() != dark_said) { dark_said = session_night_now(); set("dark", dark_said); view->quickWindow()->update(); }
     static int hud_said = 0;
     if (hud_trouble() != hud_said) { hud_said = hud_trouble(); set("hudTrouble", hud_said); }
     if (car_display_view() != view_said) { view_said = car_display_view(); set("mapView", view_said); }
@@ -677,8 +675,7 @@ private:
   int radio_gone = 0;
   int told_list = 0, told_lists = 0;                   /* see tuner_lists */
   bool keys_down[2] = { false, false };                /* wheelWatch */
-  u32 keys_seen[6] = { 0, 0, 0, 0, 0, 0 };
-  int keys_at = 0, keys_told = 0;
+  int keys_told = 0;
   u32 will_at = 0;                                     /* when the unit said last that the place changes */
   int told_bar, told_band;                             /* the bar with the station, see tuner_bar */
   int told_radio;                                      /* whose sound plays, as the page has it */
@@ -748,6 +745,7 @@ AutoShell *shell_start(QQuickView *view)
 {
   HANDLE core = LoadLibraryW(L"coredll.dll");
   key_state = core ? (key_state_fn)GetProcAddressW(core, L"GetAsyncKeyState") : 0;
+  LOG("[wheel] GetAsyncKeyState: %s", key_state ? "there" : "this unit has none");
   QIVIBuiltInSystemUI *sysui = load_ivi() ? new (ihu_alloc(1024)) QIVIBuiltInSystemUI() : 0;
   shell_meta.d.superdata = qobject_meta_import;
   AutoShell *shell = new (ihu_alloc(sizeof(AutoShell) + 64)) AutoShell(view, sysui);

@@ -144,7 +144,7 @@ static void entire(u32 f, const u32 *m, u32 n, u32 bytes, int answer)
  * nothing. So all that is said from a third of a second before such a question until half a second after it goes to the log, for some presses in the small view and some in full screen, where the
  * radio is told which way, to be laid beside each other. Numbers that may be letters are left out, and nothing is told of the phone, the way and the networks but that they were asked */
 #define MOMENTS 256
-#define PRESSES(small) ((small) ? 10 : 4)              /* in one run */
+#define PRESSES 10                                     /* in one run, in each view */
 static struct { u32 at, w[9]; short who; u8 kind, n; char what[30]; } moment[MOMENTS];      /* kind: 0 asked, 1 answered, 2 told to the menu */
 static u32 moments, pressed;
 static volatile int small_view;
@@ -166,9 +166,9 @@ static void press_told(void)
   static char v[200];
   int small = small_view;
   u32 now = GetTickCount(), from = pressed - 330;
-  if (!pressed || now - pressed < 500) return;
+  if (!pressed || (int)(now - pressed) < 500) return;      /* `pressed` may be a millisecond ahead: it is never 0 */
   pressed = 0;
-  if (told[small] >= PRESSES(small)) return;
+  if (told[small] >= PRESSES) return;
   told[small]++;
   LOG("[press] %d in %s, a button about sound", told[small], small ? "the small view" : "full screen");
   for (u32 i = moments > MOMENTS ? moments - MOMENTS : 0; i < moments; i++) {

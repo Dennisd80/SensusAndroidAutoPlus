@@ -6,7 +6,7 @@ Item {
     id: me
     property int what: !plane.showing ? 0 : plane.guiding === 1 ? 1 : plane.songTitle !== "" ? 2 : 0
     property bool known: plane.sign > 0 && plane.sign < 17      // which turn it is: the phone does not always say
-    property string first: what === 1 ? (plane.distance !== "" ? plane.distance : plane.turn) : what === 2 ? plane.songTitle : "Android Auto+"
+    property string first: what === 1 ? (plane.distance !== "" ? plane.distance : plane.turn) : what === 2 ? plane.songTitle : "AA+ HUD&Radio"
     property string second: what === 1 ? (plane.distance !== "" ? plane.turn : "") : what === 2 ? plane.songArtist : plane.phone
     Item {
         id: picture

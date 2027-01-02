@@ -111,7 +111,7 @@ def wrong(w, seen):
     bad, known, boxes = [], set(w.values()) | {"„Wi-Fi“"} | OURS, []
     for x in all_texts(root):
         t = str(x.property("text")); b = box(x); seen.add(t); up = x.parentItem()
-        if t not in known and re.search(r"[A-Za-z]{2}", t) and t not in ("Wi-Fi", "DPI", "Android Auto", "480p", "720p", "1080p", "Android Auto+", "Android Auto+ 1") and not any(re.fullmatch(re.escape(k).replace("%d", r"\d+"), t) for k in known if "%d" in k) \
+        if t not in known and re.search(r"[A-Za-z]{2}", t) and t not in ("Wi-Fi", "DPI", "Android Auto", "480p", "720p", "1080p", "AA+ HUD&Radio", "AA+ HUD&Radio 1") and not any(re.fullmatch(re.escape(k).replace("%d", r"\d+"), t) for k in known if "%d" in k) \
            and not all(p in known for p in t.split("\n\n")): bad.append("English: " + t)
         c = up
         while c is not None and c.property("radius") != 24: c = c.parentItem()

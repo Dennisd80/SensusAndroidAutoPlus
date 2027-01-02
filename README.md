@@ -1,18 +1,22 @@
-# Android Auto+ with head-up display and FM/DAB
+# AA+ HUD&Radio
 
-Android Auto on the full screen of a Volvo Sensus head unit, with the next turn on the windscreen and the car's own radio beside the map.
+Android Auto on the full screen of a Volvo Sensus head unit, with the next turn on the head-up display and the car's own FM and DAB radio beside the map.
+
+**An unofficial fork of [Android Auto+ by aaayd](https://github.com/aaayd/SensusAndroidAutoPlus)**, which does almost all of the work.
 
 > [!WARNING]
-> **This is a test version, and an unofficial fork of [Android Auto+ by aaayd](https://github.com/aaayd/SensusAndroidAutoPlus).** It is not made or supported by the makers of Android Auto+. For normal use, take the original, and please do not report problems with this fork there.
+> **This is a test version.** It is not made or supported by the makers of Android Auto+. For normal use, take the original, and please do not report problems with this fork there.
 >
-> **On 2 January 2027 the center screen of the test car went black with the version before this one, hud23, and came back only after some minutes.** The cause is not known, and this app is not ruled out. In hud24 everything of this app stops when the car is switched off, which may or may not help. It has not come back in the three starts of the car with hud24 so far. Do not install it if you cannot do without your center screen.
+> **On 2 January 2027 the center screen of the test car went black with an earlier version, hud23, and came back only after some minutes.** The cause is not known, and this app is not ruled out. It was not seen again in the few starts of the car with hud24 to hud26 that day. Do not install this if you cannot do without your center screen.
 >
-> It has been driven with in **one car only**: a Volvo V60 of 2020 with an IHU 3.2, a 12.3-inch driver display and a head-up display. It has not been tried in a car without a head-up display, nor on an IHU 3.0 or 3.1.
+> **This package itself has not been started in a car yet.** A build of the same version, hud26, ran in the test car on 2 January 2027; this one differs in its name, has no logos of stations, and lacks an experiment with the buttons on the wheel that did not work.
+>
+> Earlier versions have been driven with in **one car only**: a Volvo V60 of 2020 with an IHU 3.2, a 12.3-inch driver display and a head-up display. It has not been tried in a car without a head-up display, nor on an IHU 3.0 or 3.1.
 
 > [!CAUTION]
 > **Installing unofficial software can permanently damage your car's head unit.** This software is provided as is, with no warranty. You use it entirely at your own risk, and the authors accept no responsibility for any damage. Apps have full access to the head unit.
 
-**Download:** [hud24, a pre-release](https://github.com/Dennisd80/SensusAndroidAutoPlus/releases/tag/v3.8.30-hud24). It is based on the original's beta 3.8.30; what came after that is not in it.
+**Download:** [AAplus-HUD-Radio-3.8.30-hud26.vbf](https://github.com/Dennisd80/SensusAndroidAutoPlus/raw/main/packages/0x000000DA-3.8.30-hud26.vbf) ([release notes](https://github.com/Dennisd80/SensusAndroidAutoPlus/releases/tag/v3.8.30-hud26)), or with [Homebrew](#with-homebrew). It is based on the original's beta 3.8.30; what came after that is not in it.
 
 ## What it adds
 
@@ -24,15 +28,19 @@ Android Auto on the full screen of a Volvo Sensus head unit, with the next turn 
 - The name of the station can stand below the map on the driver display.
 - If you open Volvo's own radio, a small second program keeps the live map on the driver display.
 
-| The bar above the map | The radio page with DAB | The radio page with FM |
-|---|---|---|
-| <img src="docs/fork/station-bar.png" width="250" alt="The map in full screen with a bar above it: the station Qmusic, and a button for the previous and the next one"> | <img src="docs/fork/radio-dab.png" width="250" alt="The radio page: Qmusic plays, with the song, the previous and next buttons and the list of DAB stations"> | <img src="docs/fork/radio-fm.png" width="250" alt="The radio page with FM: NPO 3FM plays, and the list of stations with their frequencies"> |
+The radio page and the bar are light by day and dark at night, as the phone's map.
+
+| | The bar above the map | The radio page with DAB | The radio page with FM |
+|---|---|---|---|
+| **Day** | <img src="docs/fork/station-bar-day.png" width="220" alt="The map in full screen with a bar above it: the station, and buttons for the previous and the next one"> | <img src="docs/fork/radio-dab-day.png" width="220" alt="The radio page: what plays, the previous and next buttons, and the list of DAB stations"> | <img src="docs/fork/radio-fm-day.png" width="220" alt="The radio page with FM: the list of stations with their frequencies"> |
+| **Night** | <img src="docs/fork/station-bar-night.png" width="220" alt="The map in full screen with a bar above it: the station, and buttons for the previous and the next one"> | <img src="docs/fork/radio-dab-night.png" width="220" alt="The radio page: what plays, the previous and next buttons, and the list of DAB stations"> | <img src="docs/fork/radio-fm-night.png" width="220" alt="The radio page with FM: the list of stations with their frequencies"> |
 
 | The small view | A tap on the name there |
 |---|---|
-| <img src="docs/fork/small-view.png" width="300" alt="The small view with the bar of the station above the map"> | <img src="docs/fork/small-view-choice.png" width="300" alt="The bar now has the choices FM, DAB, Favourites and List"> |
+| <img src="docs/fork/small-view-day.png" width="300" alt="The small view with the bar of the station above the map"> | <img src="docs/fork/small-view-choice-day.png" width="300" alt="The bar now has the choices FM, DAB, Favourites and List"> |
+| <img src="docs/fork/small-view-night.png" width="300" alt="The small view with the bar of the station above the map"> | <img src="docs/fork/small-view-choice-night.png" width="300" alt="The bar now has the choices FM, DAB, Favourites and List"> |
 
-*Made on a PC from the screens of hud24 itself. The map is a drawn example, and the stations are examples.*
+*Made on a PC from the screens of the app itself. The map is a drawn example, and the stations are examples.*
 
 ### The head-up display
 - The next turn of Google Maps or Waze on the windscreen: the arrow, the distance, the road and the lanes, drawn by the car itself. Nothing is loaded into the car's own program.
@@ -50,11 +58,12 @@ Everything else is as in the original.
 
 ## Known problems
 
-- **Black center screen:** seen once with hud23, see above. The cause is being looked for.
-- **Buttons on the wheel:** after each start of the car they change the station only once Volvo's own radio page has been open. In the small view they never do; use the buttons in the bar there. hud24 also looks at the keys itself, but that brought nothing.
-- **Head-up display:** it was driven with in versions before this one. With hud24 it has not been tried on the road yet.
+- **Black center screen:** seen once with hud23, see above. The cause is not known.
+- **Buttons on the wheel:** after each start of the car they change the station only once Volvo's own radio page has been open. In the small view they never do; use the buttons in the bar there. Before that the car does not tell which way was pressed in any place that was found.
+- **Head-up display:** it was last seen to work on the road with hud17. With hud24 to hud26 it has not been tried while driving yet.
 - **Opening Volvo's own radio closes the app.** The map on the driver display comes back after some seconds; spoken directions and the head-up display wait until you open the app again.
 - **With the head-up display on, use one navigation at a time:** the phone's or the car's own. Both write to the same place.
+- **The new name and installing this over an older version** have not been tried in a car.
 - There are no logos of stations, only the first letter.
 
 ## Privacy
@@ -67,8 +76,13 @@ You need a Sensus **IHU 3.2** that has the car's own Android Auto, and an Androi
 
 1. Keep a way back: read [A unit that keeps restarting](https://github.com/aaayd/SPAppstore/blob/main/docs/car-install.md#a-unit-that-keeps-restarting) first, and have Homebrew and its rescue stick ready.
 2. Unplug the phone. If the original Android Auto+ is installed, this takes its place, as it has the same number for the unit.
-3. Download the `.vbf` from the [release](https://github.com/Dennisd80/SensusAndroidAutoPlus/releases/tag/v3.8.30-hud24). It is a package of the same kind as [Homebrew's first install](https://github.com/aaayd/SPAppstore#install): put it alone in the root of a FAT32 stick and follow the steps there. The car calls it a Gracenote update. Do it parked, and wait until nothing is installing any more.
+3. Download the `.vbf` [here](https://github.com/Dennisd80/SensusAndroidAutoPlus/raw/main/packages/0x000000DA-3.8.30-hud26.vbf). It is a package of the same kind as [Homebrew's first install](https://github.com/aaayd/SPAppstore#install): put it alone in the root of a FAT32 stick and follow the steps there. The car calls it a Gracenote update. Do it parked, and wait until nothing is installing any more.
 4. Turn off auto-launch of the car's own Android Auto.
+
+### With Homebrew
+If [Homebrew](https://github.com/aaayd/SPAppstore) is on the unit already, no stick is needed: **Repositories**, **Add repository**, type `Dennisd80/SensusAndroidAutoPlus`, and install *AA+ HUD&Radio* on the **Apps** tab. It is not on the Discover page, as this is a test version.
+
+Homebrew sees this as another app with the same number as *Android Auto+*. If the original, or hud24 of this fork, is installed, it warns, and **replaces that app and deletes its settings**. After that the original is not offered as an update of this one.
 
 **Back to the original:** remove this app and install the original with [Homebrew](https://github.com/aaayd/SPAppstore). Its version number is lower, so it is not offered as an update.
 

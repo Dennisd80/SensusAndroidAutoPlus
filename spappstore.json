@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "name": "AA+ HUD&Radio (test version)",
+  "discoverable": false,
+  "apps": [
+    {
+      "id": "0x000000DA",
+      "name": "AA+ HUD&Radio",
+      "version": "3.8.30-hud26",
+      "versionCode": 210,
+      "summary": "TEST VERSION. Unofficial fork of Android Auto+ by aaayd: turns on the head-up display, FM and DAB beside the map. Replaces Android Auto+ and its settings.",
+      "author": "Dennisd80, after aaayd",
+      "url": "packages/0x000000DA-3.8.30-hud26.vbf",
+      "size": 3793504,
+      "sha256": "44242f4e31431b2d40dc827dc2e46926f948e3c3427ea722965bee15222a2b0d",
+      "ihu": [
+        "3.2"
+      ],
+      "page": "pages/0x000000DA/README.md",
+      "changes": "pages/0x000000DA/CHANGELOG.md"
+    }
+  ]
+}
