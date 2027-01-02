@@ -583,7 +583,7 @@ static int card_way(const ui_state *u, DWORD now)
   in = round;
   if (!round) return -1;
   int told = u->exit_angle > 0;                        /* the phone says it itself: the card is only kept, for a PC */
-  if (!asked && now - at >= 700 && now - asked_at >= (told ? 1500u : way < 0 && looks < 20 ? 500u : 2000u) && (!told || kept < 2)) { asked = 1; asked_at = now; map_top_ask(); }
+  if (!asked && now - at >= 700 && now - asked_at >= (told ? 1500u : way < 0 && looks < 20 ? 500u : 2000u) && (!told || (g_set.map_tops && kept < 2))) { asked = 1; asked_at = now; map_top_ask(); }
   int w, h, x, y;
   u8 *p = asked ? map_top_take(&w, &h) : 0;
   if (!p) return way;
@@ -595,7 +595,7 @@ static int card_way(const ui_state *u, DWORD now)
     last = b;
     if (way < 0 && looks < 20) { asked = 1; asked_at = now; map_top_ask(); }      /* once more, soon */
   }
-  if (kept < 1 ? now - at >= 1500 || way >= 0 : kept < 2 && now - at >= 7000) {
+  if (g_set.map_tops && (kept < 1 ? now - at >= 1500 || way >= 0 : kept < 2 && now - at >= 7000)) {
     int no = log_card(p, w, h);
     kept++;
     if (no) LOG("[hud] the top of the live map is kept beside the log, number %d: sign %d, angle told %d, read %d", no, u->sign, u->exit_angle, way);

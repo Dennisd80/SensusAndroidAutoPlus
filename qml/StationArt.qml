@@ -15,5 +15,5 @@ Item {
         anchors.fill: parent; visible: me.lettered; radius: me.large ? 15 : 8; color: me.tints[me.sum(me.name) % me.tints.length]
         Text { anchors.centerIn: parent; text: me.name.charAt(0).toUpperCase(); textFormat: Text.PlainText; color: "white"; font.pixelSize: me.large ? 92 : 32; font.bold: true }
     }
-    Image { id: art; anchors.fill: parent; asynchronous: true; source: me.file === "" ? "" : "logos/" + (me.large ? "l/" : "s/") + me.file + ".png" }
+    Image { id: art; anchors.fill: parent; asynchronous: true; source: me.file === "" ? "" : me.file.indexOf("/") >= 0 ? me.file : "logos/" + (me.large ? "l/" : "s/") + me.file + ".png" }
 }

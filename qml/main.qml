@@ -138,9 +138,17 @@ Item {
     property var ice: dark ? ({ back: "#0c141c", ink: "#f4f6f9", soft: "#a3b2c2", accent: "#8ad6ff", line: "#2c3b49", card: "#172430", chosen: "#19374b", wrong: "#ffb4ab", by: "-night.png" })
                            : ({ back: "#f4f7f9", ink: "#152a38", soft: "#486073", accent: "#005e8a", line: "#ccd8df", card: "#ffffff", chosen: "#d6ecfa", wrong: "#b3261e", by: "-day.png" })
     RadioLogos { id: stations }
-    function logoFor(name) {                       // its file, or nothing
+    property int logosWanted: 0                     // the setting: 1, they are fetched from the internet
+    property int logosState: 0                      // 1: that goes on; 2: it did not work yet
+    property string logosHere: ""                   // what was fetched: "|qmusic=3|...", the name and the number of its file
+    property string logosFolder: ""
+    function logoFor(name) {                       // its file, or nothing. With a stroke in it: one that was fetched
         var plain = name.toLowerCase().replace(/[\u00e0-\u00e5]/g, "a").replace(/[\u00e8-\u00eb]/g, "e").replace(/[\u00ec-\u00ef]/g, "i").replace(/[\u00f2-\u00f6]/g, "o").replace(/[\u00f9-\u00fc]/g, "u").replace(/\u00e7/g, "c").replace(/\u00f1/g, "n");
-        return stations.files["s" + plain.replace(/[^a-z0-9]/g, "")] || "";
+        plain = plain.replace(/[^a-z0-9]/g, "");
+        var at = plain === "" ? -1 : logosHere.indexOf("|" + plain + "=");
+        if (at < 0) return stations.files["s" + plain] || "";
+        var number = parseInt(logosHere.slice(at + plain.length + 2));
+        return "file://" + logosFolder.replace(/\\/g, "/") + "logo" + ("00" + number).slice(-3) + ".png";
     }
     property string radioRows: ""                   // its stations, a line for each: number, name, band and frequency, with a tab between
     property int radioNow: 0                        // the number of the one that plays

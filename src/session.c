@@ -517,6 +517,7 @@ int session_night_now(void) { return at_night != 0; }
 void session_night(int n) { lock_in(&lk); at_night = n; if (core) aa_night(core, n); lock_out(&lk); }
 void session_location(int lat, int lon) { lock_in(&lk); placed = 1; place_lat = lat; place_lon = lon; if (core) aa_location(core, lat, lon); lock_out(&lk); }
 void session_key(int code) { if (!core) return; sound_user(); lock_in(&lk); aa_key(core, code, 1); aa_key(core, code, 0); lock_out(&lk); }
+void session_key_hold(int code, int down) { if (!core) return; sound_user(); lock_in(&lk); aa_key(core, code, down); lock_out(&lk); }
 /* The phone's calls go over the car's Bluetooth. Twenty seconds are given: a phone that is told the car's address connects by itself. Its address stays in this function. */
 int session_calls_missing(void)
 {

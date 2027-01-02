@@ -26,6 +26,9 @@ def build():
     newest = max(os.path.getmtime(f) for f in glob.glob(os.path.join(HERE, "core", "*.h")))
     jobs = [(f, ["-O2", "-w"], 0) for f in glob.glob(os.path.join(br, "src", "**", "*.c"), recursive=True)] + \
            [(f, ["-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=undefined", "-fsanitize-trap=undefined"], newest) for f in glob.glob(os.path.join(HERE, "core", "*.c"))]
+    room = os.path.join(OUT, "web_room_host.c")         # the memory of core/web.c, which src/logos.c has on the unit
+    if not os.path.isfile(room): open(room, "w").write("#include <stdlib.h>\nvoid *web_room(unsigned n) { return malloc(n); }\nvoid web_room_back(void *p) { free(p); }\n")
+    jobs.append((room, ["-O1"], 0))
     objs, todo = [], []
     for f, fl, dep in jobs:
         o = os.path.join(OUT, os.path.basename(f)[:-2] + ".o"); objs.append(o)

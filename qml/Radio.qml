@@ -9,7 +9,7 @@ Rectangle {
     property bool saved: at >= 0 && rows[at].split("\t")[3] === "1"
     function where() { for (var i = 0; i < rows.length; i++) if (parseInt(rows[i]) === plane.radioNow) return i; return -1; }
     function show() { if (at >= 0 && at < 2) list.positionViewAtBeginning(); else if (at >= 0) list.positionViewAtIndex(at, GridView.Contain); }
-    onVisibleChanged: if (visible) show()
+    onVisibleChanged: { about.visible = false; if (visible) show(); }
     onRowsChanged: show()
     onAtChanged: show()
     MouseArea { anchors.fill: parent }             // nothing of it is for the phone
@@ -52,6 +52,7 @@ Rectangle {
             RadioTab { objectName: "radio_" + modelData; label: modelData; on: plane.stationList === index + 1; width: index === 2 ? 190 : 110; height: 84; enabled: (plane.stationLists & (1 << index)) !== 0; onHit: plane.command(49, index + 1) }
         }
     }
+    RadioTab { objectName: "radioLogos"; x: me.width - 30 - width; y: 398; width: 130; height: 84; label: "Logos"; lined: false; on: plane.logosWanted === 1; onHit: about.visible = true }
     Rectangle { y: 482; width: parent.width; height: 1; color: plane.ice.line }
     GridView {
         id: list
@@ -78,6 +79,30 @@ Rectangle {
                 }
                 MouseArea { id: pick; anchors.fill: parent; onClicked: plane.command(50, parseInt(part[0])) }
             }
+        }
+    }
+    Rectangle {                                    // what the logos are, and the switch
+        id: about
+        objectName: "radioAbout"; visible: false; anchors.fill: parent; color: plane.ice.back
+        MouseArea { anchors.fill: parent }
+        Column {
+            x: 40; y: 60; width: parent.width - 80; spacing: 28
+            Text { text: plane.tr("Station logos"); textFormat: Text.PlainText; color: plane.ice.ink; font.pixelSize: 38; font.bold: true }
+            Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.ice.soft; font.pixelSize: 26; textFormat: Text.PlainText
+                   text: plane.tr("The car fetches the logos once from the stations' own servers on the internet and keeps them. To find those servers it asks Google's public address book (dns.google) for the FM stations that it receives, by code and frequency. Google can tell from that roughly where the car is. A station without a logo keeps its letter.") }
+            Text { objectName: "radioAboutState"; visible: text !== ""; width: parent.width; wrapMode: Text.WordWrap; color: plane.ice.accent; font.pixelSize: 26; textFormat: Text.PlainText
+                   text: !plane.logosWanted ? "" : plane.logosState === 1 ? plane.tr("The logos are being fetched") : plane.logosState === 2 ? plane.tr("Not all logos are here yet. It is tried again.") : plane.logosHere.length > 1 ? plane.tr("The logos are here") : plane.logosState === 3 ? plane.tr("No logos were found") : "" }
+            Row {
+                spacing: 20
+                RadioTab { objectName: "logosOn"; width: 200; height: 84; label: "Logos"; on: plane.logosWanted === 1; onHit: plane.command(52, 1) }
+                RadioTab { objectName: "logosOff"; width: 200; height: 84; label: "Letters"; on: plane.logosWanted === 0; onHit: plane.command(52, 0) }
+            }
+        }
+        Item {
+            objectName: "logosBack"; x: 20; y: parent.height - 130; width: 300; height: 90
+            Image { x: 20; anchors.verticalCenter: parent.verticalCenter; width: 32; height: 32; source: "icons/radio-back" + plane.ice.by }
+            Text { x: 66; anchors.verticalCenter: parent.verticalCenter; text: plane.tr("Radio"); textFormat: Text.PlainText; color: plane.ice.accent; font.pixelSize: 26 }
+            MouseArea { anchors.fill: parent; onClicked: about.visible = false }
         }
     }
 }

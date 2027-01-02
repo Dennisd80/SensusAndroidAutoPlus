@@ -374,6 +374,17 @@ class Dipo:                                            # the car's own CarPlay, 
         return {0xD03A4: struct.pack("<I", 0x50000), 0x5004C: struct.pack("<I", Dipo.source)}[at]
 
 
+class Web:                                               # LIVE=1 on a story: the real internet, by the proxy of this PC
+    live = os.environ.get("LIVE") == "1"; asked, hosts, sock = [], [], None
+    @staticmethod
+    def dial(i):
+        import socket, urllib.parse
+        h = Web.hosts[i - 1]; u = urllib.parse.urlparse(os.environ.get("HTTPS_PROXY", "")); Web.sock = socket.create_connection((u.hostname, u.port) if u.hostname else (h, 443), 10)
+        if u.hostname:
+            Web.sock.sendall(("CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n\r\n" % (h, h)).encode()); b = b""
+            while not b.endswith(b"\r\n\r\n") and (c := Web.sock.recv(1)): b += c
+
+
 class Air:                                             # the Wi-Fi network: what the phone's address answers
     gateway, server, phone, open, tried, blocked, silent = "", False, None, False, 0, False, False
     rule, wants, registered, urls = False, None, "", []    # the rule in the firewall; what has to be registered; what is
@@ -579,7 +590,7 @@ def on_call(_uc, at, _size, _):
         return pause("Wait", NEVER if ms == 0xFFFFFFFF else now + ms, lambda: events[e], end)
     elif n == "InitializeCriticalSection": pass
     elif n == "CeGenRandom": uc.mem_write(arg(1), rnd.randbytes(arg(0))); r = 1
-    elif n == "GetSystemTime": uc.mem_write(arg(0), struct.pack("<8H", 2026, 12, 6, 26, 9, 5, 7, 0))
+    elif n == "GetSystemTime": uc.mem_write(arg(0), struct.pack("<8H", *((t_ := time.gmtime())[:2] + (0,) + t_[2:6] + (0,) if Web.live else (2026, 12, 6, 26, 9, 5, 7, 0))))
     elif n == "CreateMutexW":
         r = handle("mutex"); mutexes[r] = None; last_error = 183 if arg(2) and wstr(arg(2)) == "AAProdigy_service" and Usb.service_runs() else 0
         if arg(2) and wstr(arg(2)) == "AAProdigy_open": Behind.opened = r
@@ -749,6 +760,19 @@ def on_call(_uc, at, _size, _):
     elif n == "IcmpCloseHandle": r = 1
     elif n == "WSAGetLastError": r = Air.error
     elif n == "socket": r = 0x900
+    elif n == "gethostbyname":                           # a name of the internet, for the logos
+        h = cstr(arg(0)); Web.asked.append(h)
+        if Web.live:
+            Web.hosts.append(h); a = alloc(40); w32(a, 0, 0, 2 | 4 << 16, a + 16, a + 24); uc.mem_write(a + 24, bytes((10, 9, 9, len(Web.hosts)))); r = a
+    elif n == "closesocket" and Web.sock: Web.sock.close(); Web.sock = None
+    elif n == "connect" and uc.mem_read(arg(1) + 2, 2) == b"\x01\xbb": Web.dial(uc.mem_read(arg(1) + 7, 1)[0])
+    elif n == "getsockopt" and Web.sock: w32(arg(3), 0)
+    elif n == "select" and Web.sock:
+        import select as sel
+        if arg(2): w32(arg(3), 0); r = 1
+        else: r = len(sel.select([Web.sock], [], [], 8)[0]); w32(arg(3), 0)
+    elif n == "recv" and Web.sock: d = Web.sock.recv(arg(2)); uc.mem_write(arg(1), d); r = len(d)
+    elif n == "send" and Web.sock: r = Web.sock.send(bytes(uc.mem_read(arg(1), arg(2))))
     elif n == "closesocket": assert arg(0) != 0xFFFFFFFF; Air.open = False
     elif n == "GetAdaptersInfo":
         a = arg(0); assert u32(arg(1)) >= 0x500; uc.mem_write(a, b"\0" * 0x500); w32(a, a + 0x280)
@@ -923,7 +947,7 @@ def on_call(_uc, at, _size, _):
     elif n == "FwpmSubLayerAdd0": assert uc.mem_read(arg(1) + 40, 2) == b"\xff\xff"
     elif n == "FwpmFilterAdd0":
         a, c = arg(1), u32(arg(1) + 84)
-        assert (u32(a + 24), u32(a + 80), u32(a + 88)) == (8, 2, 0x1002) and (u32(c + 20), u32(c + 24)) == (1, 6) and (u32(c + 28 + 20), u32(c + 28 + 24)) == (2, 5277), "the rule"
+        assert (u32(a + 24), u32(a + 80), u32(a + 88)) == (8, 2, 0x1002) and (u32(c + 20), u32(c + 24)) == (1, 6) and (u32(c + 28 + 20), u32(c + 28 + 24)) == (2, 443 if u32(c + 28 + 24) == 443 else 5277), "the rule"
         Air.rule = True; w32(arg(3), 9, 0)
     elif n == "?GetInstance@QVICIFStreamCore@@SAPAV1@XZ": r = 0x7000F200
     elif n.startswith("?SetOnEventCallback@QVICIFStreamCore"): assert current is gui; Air.cb = arg(1); r = 1
@@ -1407,6 +1431,14 @@ def story_1():
     check("two fingers", p.touches == [(0, 0, [(314, 360, 0)]), (5, 1, [(314, 360, 0), (0, 719, 1)]), (2, 0, [(251, 360, 0), (0, 719, 1)]), (6, 0, [(251, 360, 0), (0, 719, 1)]), (1, 0, [(0, 719, 1)])], p.touches)      # an up is told where the finger was last seen
     check("the car's buttons", window_event(6, 0x01000083) and window_event(7, 0x01000083) and window_event(7, 0x01000086)); advance(100)
     check("reach the phone once each", p.keys == [(87, 1), (87, 0), (85, 1), (85, 0)], p.keys)
+    del p.keys[:]; window_event(6, 0x01000083); advance(1500); a = list(p.keys); window_event(7, 0x01000083); advance(100)
+    check("next is held: the phone knows it is down until it is let go", a == [(87, 1)] and p.keys == [(87, 1), (87, 0)], (a, p.keys))
+    del p.keys[:]; window_event(6, 0x01000080); advance(800); a = list(p.keys); window_event(7, 0x01000080); advance(100)
+    check("play is a short press, however long it is held", a == p.keys == [(85, 1), (85, 0)], (a, p.keys))
+    del p.keys[:]; window_event(6, 0x01000082); window_event(6, 0x01000083); window_event(7, 0x01000083); advance(100)
+    check("one pressed over another: the first is let go", p.keys == [(88, 1), (88, 0), (87, 1), (87, 0)], p.keys)
+    del p.keys[:]; window_event(6, 0x01000083); advance(19000); a = list(p.keys); advance(2000)
+    check("its end is never told: let go after twenty seconds", a == [(87, 1)] and p.keys == [(87, 1), (87, 0)] and "its end was not told" in the_log(), (a, p.keys))
     # microphone, driving, night
     p.message(7, 0x8005, pb((1, 1), (4, 2))); advance(1500)
     check("the microphone is heard: %d bytes" % len(p.mic), len(p.mic) >= 2048 * 15 and ("mic", 20) in Car.log and p.mic[:2048] == struct.pack("<1024h", *[(k * 9) % 2000 - 1000 for k in range(1024)]))
@@ -4351,9 +4383,9 @@ def story_416():
 
 
 def story_417():
-    """Waze's roundabouts: the top of the live map, with the phone's own card on it, is kept beside the log. OURS=1: with our card there is none to keep"""
-    ours = os.environ.get("OURS") == "1"; Turns.make(); Hud.kind = 5; Plane.goes = True; os.makedirs(DATA, exist_ok=True); logs = os.path.join(DATA, "logs"); os.makedirs(logs, exist_ok=True)
-    open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\nmap_card = %d\r\ndefaults = 3\r\nhud_queue = 1\r\nold_turns = 1\r\n" % (not ours)); want_map()
+    """Waze's roundabouts: the top of the live map, with the phone's own card on it, is kept beside the log. OURS=1: with our card there is none to keep. OFF=1: as it comes, nothing is kept"""
+    ours, off = (os.environ.get(x) == "1" for x in ("OURS", "OFF")); Turns.make(); Hud.kind = 5; Plane.goes = True; os.makedirs(DATA, exist_ok=True); logs = os.path.join(DATA, "logs"); os.makedirs(logs, exist_ok=True)
+    open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\nmap_card = %d\r\ndefaults = 3\r\nhud_queue = 1\r\nold_turns = 1\r\n%s" % (not ours, "" if off else "map_tops = 1\r\n")); want_map()
     for n in (2, 4, 5, 6): [open(os.path.join(logs, "view-%04d%s" % (n, e)), "w").write("x") for e in (".log", "-card-01.bmp")]
     start(); check("the pictures of older runs make place, not their logs", sorted(os.listdir(logs))[:-1] == ["view-0002.log", "view-0004.log", "view-0005-card-01.bmp", "view-0005.log", "view-0006-card-01.bmp", "view-0006.log", "view-0007.log"], sorted(os.listdir(logs)))
     place(4); advance(1500); p = new_phone(); plug(p); check("a picture", session(p)); check("a setting that is no more is passed over: 1.6", p.asked == (43 if ours else 6), p.asked); n = map_up(p); check("the live map is there", Plane.whose() == "ours" and n >= 40, (Plane.whose(), n))
@@ -4363,6 +4395,7 @@ def story_417():
     waze = lambda kind, far, road: (p.message(9, 0x8006, pb((1, pb((1, pb((1, kind))), (2, pb((1, road))), (4, pb((1, road))))))), p.message(9, 0x8007, pb((1, pb((1, pb((1, far), (2, str(far)), (3, 1))), (2, 30))))))
     waze(7, 300, "A"); drive(16000); check("a turn: nothing is kept", not cards(), cards()); waze(45, 250, "B"); drive(900); check("a roundabout: not at once", not cards(), cards()); drive(2500); a = cards(); drive(3000); b = cards(); drive(4000); c = cards(); drive(9000)
     if ours: check("with our own card: nothing at all", not cards() and Turns.text() == "250m Rotonde, B", (cards(), Turns.text())); unplug(); advance(2500); return
+    if off: check("as it comes: nothing is kept, and the word is there", not cards() and Turns.text() == "250m Rotonde, B", (cards(), Turns.text())); unplug(); advance(2500); return
     check("then one, one later on, and no more", (len(a), b == a, len(c), cards() == c) == (1, True, 2, True), (a, b, c, cards())); check("still the word, and no arrow", Turns.arrow() is None and Turns.text() == "250m Rotonde, B", Turns.screen)
     im = Image.open(os.path.join(logs, a[0])); im.load(); check("the upper rows of the live map, all of its width, in gray", im.size == (800, 200) and im.mode == "L" and [im.getpixel((x, y)) for y in (0, 199) for x in (80, 280, 520, 720)] == [16, 94, 126, 16] * 2, (im.size, im.mode, im.getcolors()))
     waze(46, 10, "B"); drive(3000); check("in it: the word stays, without the distance", Turns.arrow() is None and Turns.text() == "Rotonde, B", Turns.screen); waze(45, 400, "C"); drive(3000); check("the next one is kept too", len(cards()) == 3, cards())
@@ -5142,11 +5175,12 @@ class Tuner:
     @staticmethod
     def answer(w, ms=2): Tuner.put(Tuner.at + 20, *w); w32(Tuner.at + 8, 4 * len(w)); w32(Tuner.at + 16, 4); advance(ms); w32(Tuner.at + 16, 0)
     @staticmethod
-    def listed(i, name, khz): return (i, 0xFFFFFFFF, 2, *Tuner.text("3328%d" % (i % 10)), *Tuner.text(name), 0, 0, 0, 0, 2, 0, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, *Tuner.text(str(khz)), 0, 0, 0xFFFF, 1, 2, 2, 1, 0, 1, 1, 2, 1, 0, *Tuner.text("Pop Music"))
+    def listed(i, name, khz): return (i, 0xFFFFFFFF, 2, *Tuner.text(str(Tuner.codes.get(i, 33280 + i % 10))), *Tuner.text(name), 0, 0, 0, 0, 2, 0, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, *Tuner.text(str(khz)), 0, 0, 0xFFFF, 1, 2, 2, 1, 0, 1, 1, 2, 1, 0, *Tuner.text("Pop Music"))
     @staticmethod
     def saved(i, name, place): return (i, 0xFFFFFFFF, 3, *Tuner.text("33736"), *Tuner.text(name), 0, 0, *Tuner.text("DAB+"), *Tuner.text("DAB+"), 1, 0, 0, *Tuner.text("2023/11/04 15:31:25.000"), place, (place + 1) % 4, *Tuner.text("220352"), 0, 0, 0xFFFF, 1, 0, 0, 2, 0, 1, 1, 0, 1, 0)
     @staticmethod
     def liked(i, name, khz, place, of): w = Tuner.listed(i, name, khz); k = w.index(0xFFFFFFFF, 5) - 4; return (*w[:k], 1, 0, 0, *Tuner.text("2026/12/31 15:31:25.000"), (place - 1) % of, place, *w[k + 6:])
+    codes = {}                                         # PI, where it matters
     fond = []                                          # the FM stations that the user has saved, in the order of that page
     @staticmethod
     def of_fm(x): return Tuner.liked(*x, Tuner.fond.index(x[0]), len(Tuner.fond)) if x[0] in Tuner.fond else Tuner.listed(*x)
@@ -5737,6 +5771,30 @@ def story_261():
         check("the driver display: %s" % w[word], last()[:2] == [w[word] + ", 350 m", "Main Street"], last())
     p.message(9, 0x8004, pb((1, "Ring Road"), (2, 2), (3, 13), (5, 2), (6, 90))); p.message(9, 0x8005, pb((1, 60))); advance(3000); e = w["exit %d"] % 2
     check("a roundabout: %s, %s" % (w["Roundabout"], e), last()[0] == "%s, %s, 60 m" % (w["Roundabout"], e) and props["distance"] == "60 m, " + e, (last(), props["distance"]))
+
+
+def story_902():
+    """the logos by the stations' codes: from lists fetched before, without internet"""
+    Tuner.make(); Dipo.there, Dipo.source = True, 0x19; Tuner.now[3] = 0x1CE; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("station_logos = 1\r\ndefaults = 3\r\n")
+    open(os.path.join(DATA, "logos.txt"), "w", newline="").write("3 127 9 |&8=227|radio1=3|#e38200=4|slam=5|#e383c8=7|" + "".join("?%x=0|" % k for k in range(0x8201, 0x820A))); start(); place(4); advance(4500); Tuner.page(3); Tuner.page(2); advance(25000); here = props.get("logosHere")
+    get = lambda n: here[here.index("|%s=" % n):].split("=")[1].split("|")[0] if "|%s=" % n in here else None
+    check("by its code, before the name of another", get("radio1") == "4" and get("qmusic") == "7", here); check("without one: by its name", get("slam") == "5", here); check("only the radio's own stations are told to the page", "?" not in here and "&" not in here, here); check("all was looked for: nothing is asked", not Web.asked, Web.asked)
+
+
+def story_901():
+    """the stations' logos: off as it comes; on, without internet: the letters stay, and it goes on trying. LIVE=1: from the real servers, three countries"""
+    Tuner.make(); Dipo.there, Dipo.source = True, 0x19; Tuner.now[3] = 0x1CE
+    if Web.live: Tuner.fm = [(0xFA, "RADIO 1", 98900), (0x166, "JOE", 103800), (0x500, "BAYERN 3", 97300), (0x501, "SR P1", 92400), (0x502, "P1", 88100)]; Tuner.codes = {0xFA: 0x8201, 0x166: 0x8806, 0x500: 0xD313, 0x501: 0xE201, 0x502: 0x9201}
+    start(); place(4); advance(4500); Tuner.page(3); Tuner.page(2); advance(25000); check("as it comes: off, and nothing is asked", props.get("logosWanted") == 0 and not Web.asked, Web.asked)
+    emit("command(int,int)", 52, 1)
+    if not Web.live:
+        advance(3000); check("on: it is tried at once, and given up after two", Web.asked == ["dns.google"] * 2 and props.get("logosState") == 2, (Web.asked, props.get("logosState"))); advance(62000); check("and again a minute later", len(Web.asked) == 4, Web.asked)
+        check("nothing is here", props.get("logosHere") == "|" and "no internet" in the_log(), props.get("logosHere")); emit("command(int,int)", 52, 0); advance(70000); check("off: it stops", len(Web.asked) == 4 and props.get("logosHere") == "", Web.asked); return
+    for _ in range(60):
+        advance(1000)
+        if props.get("logosState") != 1: break
+    import glob
+    f = sorted(glob.glob(os.path.join(DATA, "logo*.png"))); here = props.get("logosHere"); print("".join(l + "\n" for l in the_log().split("\n") if "[logos]" in l)); print(here); print(open(os.path.join(DATA, "logos.txt")).read()); print(len(Web.asked), sorted(set(Web.asked))); check("logos are here, whole", len(f) > 8 and all(Image.open(x).size == (128, 128) for x in f), len(f)); check("with the names", all("|%s=" % n in here for n in ("radio1", "qmusic", "bayern3")), here)
 
 
 def story_262():
