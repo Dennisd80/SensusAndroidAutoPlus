@@ -5,14 +5,14 @@ Android Auto on the full screen of a Volvo Sensus head unit, with the next turn 
 > [!WARNING]
 > **This is a test version, and an unofficial fork of [Android Auto+ by aaayd](https://github.com/aaayd/SensusAndroidAutoPlus).** It is not made or supported by the makers of Android Auto+. For normal use, take the original, and please do not report problems with this fork there.
 >
-> **On 2 January 2027 the center screen of the test car went black while this version was installed, and came back only after some minutes.** The cause is not known, and this app is not ruled out. Do not install it if you cannot do without your center screen.
+> **On 2 January 2027 the center screen of the test car went black with the version before this one, hud23, and came back only after some minutes.** The cause is not known, and this app is not ruled out. In hud24 everything of this app stops when the car is switched off, which may or may not help. Do not install it if you cannot do without your center screen.
 >
 > It has been driven with in **one car only**: a Volvo V60 of 2020 with an IHU 3.2, a 12.3-inch driver display and a head-up display. It has not been tried in a car without a head-up display, nor on an IHU 3.0 or 3.1.
 
 > [!CAUTION]
 > **Installing unofficial software can permanently damage your car's head unit.** This software is provided as is, with no warranty. You use it entirely at your own risk, and the authors accept no responsibility for any damage. Apps have full access to the head unit.
 
-**Download:** [hud23, a pre-release](https://github.com/Dennisd80/SensusAndroidAutoPlus/releases/tag/v3.8.30-hud23). It is based on the original's beta 3.8.30; what came after that is not in it.
+**Download:** [hud24, a pre-release](https://github.com/Dennisd80/SensusAndroidAutoPlus/releases/tag/v3.8.30-hud24). It is based on the original's beta 3.8.30; what came after that is not in it.
 
 ## What it adds
 
@@ -44,9 +44,8 @@ Everything else is as in the original.
 
 ## Known problems
 
-- **Black center screen:** seen once, see above. The cause is being looked for.
-- **Buttons on the wheel:** after each start of the car they change the station only once Volvo's own radio page has been open. In the small view they never do; use the buttons in the bar there.
-- **Leave *Wheel keys* on *Car's own*,** as it comes. The other choice does not work, and asks the car far too often.
+- **Black center screen:** seen once with hud23, see above. The cause is being looked for.
+- **Buttons on the wheel:** with hud23 they changed the station only once Volvo's own radio page had been open since the start of the car, and never in the small view. hud24 tries another way, which is not proven yet. The buttons in the bar always work.
 - **Opening Volvo's own radio closes the app.** The map on the driver display comes back after some seconds; spoken directions and the head-up display wait until you open the app again.
 - **With the head-up display on, use one navigation at a time:** the phone's or the car's own. Both write to the same place.
 - There are no logos of stations, only the first letter.
@@ -61,7 +60,7 @@ You need a Sensus **IHU 3.2** that has the car's own Android Auto, and an Androi
 
 1. Keep a way back: read [A unit that keeps restarting](https://github.com/aaayd/SPAppstore/blob/main/docs/car-install.md#a-unit-that-keeps-restarting) first, and have Homebrew and its rescue stick ready.
 2. Unplug the phone. If the original Android Auto+ is installed, this takes its place, as it has the same number for the unit.
-3. Download the `.vbf` from the [release](https://github.com/Dennisd80/SensusAndroidAutoPlus/releases/tag/v3.8.30-hud23). It is a package of the same kind as [Homebrew's first install](https://github.com/aaayd/SPAppstore#install): put it alone in the root of a FAT32 stick and follow the steps there. The car calls it a Gracenote update. Do it parked, and wait until nothing is installing any more.
+3. Download the `.vbf` from the [release](https://github.com/Dennisd80/SensusAndroidAutoPlus/releases/tag/v3.8.30-hud24). It is a package of the same kind as [Homebrew's first install](https://github.com/aaayd/SPAppstore#install): put it alone in the root of a FAT32 stick and follow the steps there. The car calls it a Gracenote update. Do it parked, and wait until nothing is installing any more.
 4. Turn off auto-launch of the car's own Android Auto.
 
 **Back to the original:** remove this app and install the original with [Homebrew](https://github.com/aaayd/SPAppstore). Its version number is lower, so it is not offered as an update.

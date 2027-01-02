@@ -141,7 +141,6 @@ Item {
     property string radioLine: ""
     property string radioText: ""                   // what the station says of itself: the song, mostly
     property int stationBar: 1                      // the setting: 1 always, 2 for a while after a change, 0 never, 3 the radio is left alone
-    property int wheelKeys: 0                       // 1: the unit is asked for the buttons on the wheel while the radio plays
     property int mapStation: 0                      // 1: the radio's station is below the live map
     property int voiceSource: 0                     // 1: directions and the assistant on the car's own source for them, with its own volume
     property int voiceLater: 0                      // 1: that was chosen while the app ran, and begins with its next start
@@ -692,13 +691,12 @@ Item {
                 Column {
                     id: three
                     width: parent.width
-                    Choice { objectName: "keepRadio"; visible: plane.oldUnit30 === 0; width: parent.width; height: 50; name: "Car audio"; values: [0, 1, 2]; texts: ["Stops", "Stays on", "Car's own"]; now: plane.keepRadio; onPicked: plane.command(35, value) }
-                    Choice { objectName: "stationSwitch"; visible: plane.oldUnit30 === 0; width: parent.width; height: 50; name: "Station bar"; values: [3, 0, 2, 1]; texts: ["Off", "Wheel", "Auto", "Always"]; now: plane.stationBar; onPicked: { if (value !== now) plane.command(47, value); } }
-                    Choice { objectName: "wheelKeys"; visible: plane.oldUnit30 === 0; width: parent.width; height: 50; name: "Wheel keys"; values: [0, 1]; texts: ["Car's own", "This app"]; now: plane.wheelKeys; onPicked: { if (value !== now) plane.command(52, value); } }
-                    Choice { objectName: "voiceSource"; visible: plane.oldUnit30 === 0; width: parent.width; height: 50; name: "Voice channel"; values: [0, 1]; texts: ["With music", plane.voiceLater && plane.voiceSource ? "At next start" : "Car's own"]; now: plane.voiceSource; onPicked: plane.command(22, value) }
-                    Choice { objectName: "micClaim"; visible: plane.oldUnit30 === 0; width: parent.width; height: 50; name: "Mic channel"; values: [0, 1]; texts: ["Shared", "Car's own"]; now: plane.micClaim; onPicked: plane.command(37, value) }
-                    Choice { objectName: "callsQuiet"; width: parent.width; height: 50; name: "Call warning"; values: [1, 0]; texts: ["Off", "On"]; now: plane.callsQuiet; onPicked: plane.command(40, value) }
-                    Choice { objectName: "carPosition"; visible: plane.oldUnit30 === 0; width: parent.width; height: 59; name: "Position"; values: [0, 1]; texts: ["Phone", "Car"]; now: plane.carPosition; onPicked: { if (value !== now) { plane.command(28, value); plane.askAnew(); } } }
+                    Choice { objectName: "keepRadio"; visible: plane.oldUnit30 === 0; width: parent.width; height: 59; name: "Car audio"; values: [0, 1, 2]; texts: ["Stops", "Stays on", "Car's own"]; now: plane.keepRadio; onPicked: plane.command(35, value) }
+                    Choice { objectName: "stationSwitch"; visible: plane.oldUnit30 === 0; width: parent.width; height: 59; name: "Station bar"; values: [3, 0, 2, 1]; texts: ["Off", "Wheel", "Auto", "Always"]; now: plane.stationBar; onPicked: { if (value !== now) plane.command(47, value); } }
+                    Choice { objectName: "voiceSource"; visible: plane.oldUnit30 === 0; width: parent.width; height: 59; name: "Voice channel"; values: [0, 1]; texts: ["With music", plane.voiceLater && plane.voiceSource ? "At next start" : "Car's own"]; now: plane.voiceSource; onPicked: plane.command(22, value) }
+                    Choice { objectName: "micClaim"; visible: plane.oldUnit30 === 0; width: parent.width; height: 59; name: "Mic channel"; values: [0, 1]; texts: ["Shared", "Car's own"]; now: plane.micClaim; onPicked: plane.command(37, value) }
+                    Choice { objectName: "callsQuiet"; width: parent.width; height: 59; name: "Call warning"; values: [1, 0]; texts: ["Off", "On"]; now: plane.callsQuiet; onPicked: plane.command(40, value) }
+                    Choice { objectName: "carPosition"; visible: plane.oldUnit30 === 0; width: parent.width; height: 62; name: "Position"; values: [0, 1]; texts: ["Phone", "Car"]; now: plane.carPosition; onPicked: { if (value !== now) { plane.command(28, value); plane.askAnew(); } } }
                 }
             }
             Text { text: plane.tr("Driver display"); color: plane.soft; font.pixelSize: 27 }

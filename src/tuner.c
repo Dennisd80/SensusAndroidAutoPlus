@@ -603,14 +603,13 @@ int tuner_lists(int *now)                              /* 1 FM, 2 DAB, 4 the fav
   return has;
 }
 void tuner_button(int way) { if (way) step(way > 0 ? 1 : -1, "a button"); else { int b = band_now(); if (b >= 0) hidden[b] = 1; } }      /* 0: the bar that only says what to do is sent away */
-int tuner_key(int way)                                 /* a button on the wheel that the unit gives to this app, with wheel_keys. 1: it is for the radio, which plays */
+int tuner_key(int way)                                 /* a button on the wheel, from shell.cpp. The unit's menu may tell the radio of the same press, see tuner_told */
 {
-  if (band_now() < 0) return 0;
+  if (band_now() < 0 || !may()) return 0;
   key_at = GetTickCount() | 1;
-  if (way) step(way, "a key of the wheel"); else LOG("[tuner] a key for play and pause: the radio plays, nothing is done");
+  step(way, "a key of the wheel");
   return 1;
 }
-int tuner_wants_keys(int seen) { return g_set.wheel_keys && seen && band_now() >= 0 && may(); }
 /* From the window, again and again: is it time to ask for the lists? */
 static void lists_when_due(int b)
 {

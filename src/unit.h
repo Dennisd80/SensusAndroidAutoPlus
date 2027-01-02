@@ -92,7 +92,6 @@ typedef struct {
   int map_fps;                                         /* so many pictures of the live map a second are asked of the phone, evenly: it sends 30, and each has to be decoded and painted. 0: all of them. settings.txt only */
   int keep_radio;                                      /* "Car audio". 1, as it comes here, "Stays on": what the car played goes on when the app is opened, and the phone gets the sound when somebody asks for music (radio.c); speech goes over the radio. 2, "Car's own": as the car's own Android Auto: the radio goes on until the phone asks for the sound, then the car changes to this app, for speech too; the phone is told to play when the car chooses it again. 0: the phone gets it. Not on an IHU 3.0 */
   int station_bar;                                     /* 1, as it comes: while the car's radio plays there is a bar above the phone's picture with its station and two buttons, and a button on the wheel that the radio refuses changes the station too (tuner.c). 2: the bar is there for 20 s after a change. 0: no bar, the wheel works all the same. 3: the radio is never asked for anything */
-  int wheel_keys;                                      /* "Wheel keys". 0, as it comes: the car gives the buttons on the wheel to its radio while that plays, and tuner.c sees them there; in a V60 only in full screen, and only once the radio's own page had been open since the unit started. 1, a trial: the unit is asked to give them to this app meanwhile (requestSwitchHardkeySuppress). Which others go with them is not known */
   int station_list;                                    /* what the buttons for the next station go by: 0, as it comes: the favourites of the band that plays, if there are two, else all of it; 1: all of the band; 2: the favourites of FM and DAB together. Chosen on the bar */
   int map_station;                                     /* 1: while the car's radio plays, its station stands below the live map, where map_song has the song. The phone keeps its map above that all the time, so its arrival is never covered */
   int hud_seconds;                                     /* with hud_guidance: a turn is on the displays from so many seconds before it on, by the phone's reckoning, or from the metres of that at 50 km/h, whichever is first. -1: by the car's speed. 0: always */
@@ -139,6 +138,7 @@ HANDLE behind_open(void);                              /* a mutex the app holds 
 HANDLE behind_leave(void);                             /* the event that ends it */
 void behind_wired(void); int behind_cable(void);       /* a phone is on the cable; 1: one was, a moment ago, with the app or with the stand-in */
 void behind_make_way(void);                            /* the app opens: a stand-in gives back the phone and the display first */
+void behind_not(void);                                 /* the app ends, and the map is not to go on */
 void behind_start(void);                               /* a new one waits for the end of this app */
 int session_live_map(int *night);                      /* 1: up, and with the live map */
 
@@ -315,8 +315,7 @@ void tuner_asked(u32 function);                        /* the radio is asked som
 void tuner_heard(u32 function, const u32 *m, u32 n);   /* and answers */
 void tuner_told(const char *what, const char *t, u32 list, u32 way);      /* what it tells the menu */
 void tuner_button(int way);                            /* 1 the next station, -1 the one before, 0: away with a bar that only says what to do */
-int  tuner_key(int way);                               /* the same by a button on the wheel, 0: play or pause. 1: the car's radio plays, so the phone does not get it */
-int  tuner_wants_keys(int seen);                       /* with wheel_keys: 1 while the car's radio plays and this app is on the screen */
+int  tuner_key(int way);                               /* the same by a button on the wheel that Windows knows as a key. 0: the car's radio does not play, and nothing is done */
 void tuner_pick(int list);                             /* 1 FM, 2 DAB, 3 the favourites: the buttons go by that from now on, and something of it plays. 0: only keeps the bar there */
 int  tuner_lists(int *now);                            /* of which something is known, 1 FM, 2 DAB, 4 the favourites; now: 1, 2 or 3, what the buttons go by */
 void tuner_dare(void);                                 /* the setting was chosen anew */

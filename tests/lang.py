@@ -43,7 +43,7 @@ texts -= {"Force Wi-Fi"} | {t for t in texts if re.search(r"[Ww]ithout a cable|I
 # what only this version has is in no file of aaayd's yet, and stays English; and what it does not show any more may stay in them
 OURS = {"10 s", "20 s", "30 s", "Always", "Arrival", "Empty 1", "Below the map", "Empty 2", "It was on the cable a moment ago: it is waited for there first, then on Wi-Fi.", "Now only over the phone's own hotspot", "Off: only over the phone's own hotspot",
         "The car gives this app no sound now. Close it and open it again with its tile, for music and the buttons on the wheel.",
-        "Radio station", "Station bar", "Wheel keys", "This app", "List", "FM", "DAB", "Favourites", "The car does not answer. Turn off and on to retry.", "The car is not ready for it yet", "The car says it has none", "The next turn",
+        "Radio station", "Station bar", "List", "FM", "DAB", "Favourites", "The car does not answer. Turn off and on to retry.", "The car is not ready for it yet", "The car says it has none", "The next turn",
         "The phone is there over Bluetooth only, which is too slow for pictures. Plug it in, or put the car on the phone's Wi-Fi hotspot.", "Turn", "Turn appears", "Volvo's bar", "Wheel", "Wireless by itself"}
 GONE = {"App's", "Ours", "Turn by turn"}
 texts -= OURS | {"next", "previous"}                 # the names of two signs

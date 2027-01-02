@@ -72,8 +72,8 @@ static QMetaObject shell_meta = { { 0 /* QObject's, set at start */, &shell_stri
  * The three strings are passed as addresses, and the function called destroys them. Each text has room for 63 bytes. */
 typedef void (*register_fn)(void *ui, void *first, void *second, void *picture, int slider, unsigned, unsigned, unsigned, int);
 static register_fn register_app;
-typedef void (*suppress_fn)(void *ui, int on);
-static suppress_fn suppress_keys;                      /* the unit keeps the buttons on the wheel to itself no more: this app gets them as keys. What a V60 makes of it was not seen yet */
+typedef int (*key_state_fn)(int key);                   /* a SHORT really; only its bit 15 is looked at */
+static key_state_fn key_state;                         /* see wheelWatch */
 static wchar_t tile_picture[320];
 static char tile_line[2][64];
 static bool tile_song;
@@ -172,6 +172,7 @@ public:
   void onWill()
   {
     LOG("[view] notifyWillSetWidgetState");
+    will_at = GetTickCount() | 1;
     changing = true;
     plane();
     described = 0;                                     /* given anew after every change, as the unit may have shown another app */
@@ -258,7 +259,6 @@ public:
     case 50: tuner_go(v); tellStation(); return;       /* a station, touched in the list */
     case 51: if (v != 0 && v != 1) return; radioPage(v != 0); if (v && last.layoutState == 3) { done = true; onFull(); } return;      /* the page with the radio, over the phone's picture */
     case 47: if (v < 0 || v > 3) return; g_set.station_bar = v; if (v != 3) tuner_dare(); break;      /* at once */
-    case 52: g_set.wheel_keys = v != 0; wheelKeys(false); break;      /* at once */
     case 48: g_set.map_station = v != 0; break;         /* as 26 */
     case 24: g_set.turn_pictures = v != 0; break;      /* roundabouts with the navigation app's own picture; at the next connection */
     case 23: if (v < 50 || v > 300) return; g_set.voice_volume = v; break;      /* at once: the next sample is that loud */
@@ -283,18 +283,37 @@ public:
     session_touch(*(int *)a[1], *(int *)a[2], *(int *)a[3], *(int *)a[4]);
   }
 
-  void keyed(int key) { if (keys_ours != 1 || !tuner_key(key == AA_KEY_NEXT ? 1 : key == AA_KEY_PREVIOUS ? -1 : 0)) session_key(key); }
+  void keyed(int key) { session_key(key); }
 
-  /* With wheel_keys. Given back as soon as the phone's sound plays (the unit tells this app its keys then by itself) or the app is not to be seen */
-  void wheelKeys(bool anew)
+  /* The buttons on the wheel while the car's radio plays. The unit keeps them to itself then, and in a V60 its menu passes them on to the radio only once the
+   * radio's own page was open since the unit started (seen at each of eight starts). Asking the unit for them, requestSwitchHardkeySuppress, changed nothing in the
+   * car. So it is looked at whether Windows knows them as keys, as it would if the unit's menu gets them that way: nobody loses a press by it. NEXT and PREVIOUS
+   * are looked at every 20 ms, and the others, one part of them after the other, only to say in the log what there is. Not proven in a car */
+  void wheelWatch()
   {
-    int want = tuner_wants_keys(allowed && (last.layoutState == 3 || last.layoutState == 4));
-    if (!sysui || (want == keys_ours && !(anew && want))) return;
-    if (!suppress_keys) { if (want) LOG("[view] IVIExtension.dll cannot give the buttons on the wheel"); keys_ours = want ? -1 : 0; if (want) g_set.wheel_keys = 0; return; }
-    keys_ours = want;
-    suppress_keys(sysui, want != 0);
-    LOG("[view] the unit is asked for the buttons on the wheel: %s", want ? "to this app" : "as they were");
+    enum { FIRST = 0x5B, LAST = 0xFE, PART = 41, NEXT = 0xB0, PREVIOUS = 0xB1 };
+    if (!key_state || !allowed || !shown_now()) return;
+    for (int k = 0; k < 2; k++) {
+      bool down = (key_state(NEXT + k) & 0x8000) != 0;
+      if (down == keys_down[k]) continue;
+      keys_down[k] = down;
+      if (keys_told < 100) { keys_told++; LOG("[wheel] Windows knows the key %x as %s", NEXT + k, down ? "down" : "up"); }
+      if (down) tuner_key(k ? -1 : 1);                 /* nothing unless the car's radio plays */
+    }
+    if (keys_told >= 100) return;
+    for (int k = 0; k < PART; k++) {
+      int vk = FIRST + keys_at;
+      if (++keys_at > LAST - FIRST) keys_at = 0;
+      if (vk == NEXT || vk == PREVIOUS) continue;
+      bool down = (key_state(vk) & 0x8000) != 0, was = keys_seen[(vk - FIRST) >> 5] >> ((vk - FIRST) & 31) & 1;
+      if (down == was) continue;
+      keys_seen[(vk - FIRST) >> 5] ^= 1u << ((vk - FIRST) & 31);
+      if (keys_told < 100) { keys_told++; LOG("[wheel] Windows knows the key %x as %s", vk, down ? "down" : "up"); }
+    }
   }
+  bool shown_now() const { return last.layoutState == 3 || last.layoutState == 4; }
+  /* see behind_not. Where the unit takes the app away it says so 0.5 to 1.3 s before the end */
+  int sent_away() const { return last.layoutState == 7 || (will_at && GetTickCount() - will_at < 3000); }
 
   /* everything sent to the window comes past here first */
   bool eventFilter(QObject *, QEvent *e) override
@@ -356,7 +375,6 @@ public:
     }
     radio_opened(l.layoutState == 3 || l.layoutState == 4);
     render(l.layoutState == 3 || l.layoutState == 4);    /* on the home screen, full screen */
-    wheelKeys(true);
   }
 
   void place(const SystemUI_LayoutInfo &l)
@@ -451,7 +469,8 @@ private:
     onPicture();
     session_touch_tick();
     words_beat();
-    if (beats % 10 == 0) { news(); wheelKeys(false); }
+    wheelWatch();
+    if (beats % 10 == 0) news();
     if (beats % 5 == 0) permit_beat();
     if (beats % 50 == 0) { slept(); if (described == 1 && tile_news(said)) describe(sysui, true); }
     fullByItself();
@@ -616,7 +635,7 @@ private:
 
   void showSettings()
   {
-    set("stationBar", g_set.station_bar); set("mapStation", g_set.map_station); set("wheelKeys", g_set.wheel_keys);
+    set("stationBar", g_set.station_bar); set("mapStation", g_set.map_station);
     set("songCover", g_set.song_cover);
     told_size = resolution(); told_taken = settings_taken;
     set("resolution", resolution()); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", plane_held() || (old_unit() && clusterout_held())); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full); set("transparency", g_set.card_transparency); set("picturesAhead", g_set.unacked); set("mapArea", g_set.live_area); set("voiceSource", g_set.guidance_source); set("voiceVolume", g_set.voice_volume); set("turnPictures", g_set.turn_pictures); set("carPosition", g_set.car_position); set("hudGuidance", g_set.hud_guidance); set("hudBand", g_set.hud_band); set("hudSeconds", g_set.hud_seconds); set("keepRadio", g_set.keep_radio); set("turnCard", g_set.map_card); set("oldUnit30", old_unit()); set("fixedPicture", video_plane()); set("mapWidth", g_set.live_w); set("mapHeight", g_set.live_h);
@@ -657,7 +676,10 @@ private:
   bool radio_page = false;
   int radio_gone = 0;
   int told_list = 0, told_lists = 0;                   /* see tuner_lists */
-  int keys_ours = 0;                                   /* 1: the unit was asked for the buttons on the wheel */
+  bool keys_down[2] = { false, false };                /* wheelWatch */
+  u32 keys_seen[6] = { 0, 0, 0, 0, 0, 0 };
+  int keys_at = 0, keys_told = 0;
+  u32 will_at = 0;                                     /* when the unit said last that the place changes */
   int told_bar, told_band;                             /* the bar with the station, see tuner_bar */
   int told_radio;                                      /* whose sound plays, as the page has it */
   int mouse_only, shown, told_size, told_waits, address_high;
@@ -715,7 +737,6 @@ static bool load_ivi()
   }
   register_app = (register_fn)GetProcAddressW(m, L"?registerAppDescriptions@QIVIBuiltInSystemUI@@QAAXVQString@@00W4SliderType@1@III_N@Z");
   if (!register_app) LOG("[view] IVIExtension.dll cannot register a name for the tile");
-  suppress_keys = (suppress_fn)GetProcAddressW(m, L"?requestSwitchHardkeySuppress@QIVIBuiltInSystemUI@@QAAX_N@Z");      /* as the reconstructed SDK has it (sls13n/sensus-sdk): not needed, so not in qt.imports */
   wsprintfW(tile_picture, L"%sapp\\tile_icon.png", g_base);
   LOG("[view] IVIExtension.dll loaded");
   return true;
@@ -725,6 +746,8 @@ static bool load_ivi()
 
 AutoShell *shell_start(QQuickView *view)
 {
+  HANDLE core = LoadLibraryW(L"coredll.dll");
+  key_state = core ? (key_state_fn)GetProcAddressW(core, L"GetAsyncKeyState") : 0;
   QIVIBuiltInSystemUI *sysui = load_ivi() ? new (ihu_alloc(1024)) QIVIBuiltInSystemUI() : 0;
   shell_meta.d.superdata = qobject_meta_import;
   AutoShell *shell = new (ihu_alloc(sizeof(AutoShell) + 64)) AutoShell(view, sysui);
@@ -741,6 +764,8 @@ AutoShell *shell_start(QQuickView *view)
   }
   return shell;
 }
+
+int shell_sent_away(AutoShell *shell) { return shell->sent_away(); }
 
 void shell_qml_loaded(AutoShell *shell)
 {

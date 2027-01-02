@@ -90,6 +90,7 @@ extern "C" int ihu_main(void)
   LOG("[view] entering the event loop");
   int rc = QGuiApplication::exec();
   LOG("[view] exit %d", rc);
+  if (!shell_sent_away(shell)) behind_not();
   sound_end();
   permit_stop();
   usb_end();

@@ -148,7 +148,7 @@ int ihu_main(void)
   usb_start();
   usb_go();                                            /* there is no page to wait for */
   for (u32 ran = GetTickCount(); ; ) {
-    if (WaitForSingleObject(gone, 200) == WAIT_OBJECT_0) leave("the app is opened again");
+    if (WaitForSingleObject(gone, 200) == WAIT_OBJECT_0) leave("the app is opened again, or the unit ends its services, as when the car is switched off");
     if (update_waits()) leave("an update of the app waits");
     if (session_stage() == AA_RUNNING) ran = GetTickCount();
     if (GetTickCount() - ran > NO_PHONE) leave("no phone");

@@ -220,7 +220,10 @@ static int hud_open(void)
 #define DRAWN_WORD 0x00008000u
 static int word_there(void) { return q_ready && LD(OFF_SYNC) == 0 && LD(OFF_DATA) == DRAWN_WORD; }      /* the last thing that went through the queue is the car's word for "drawn" */
 
-static int deaf;                                       /* how many calls in a row were not even looked at */
+/* How many calls in a row were not even looked at. It is the program that draws the driver display, and it was seen to take no more calls before a unit restarted
+ * (donaldchi's car, 2027-01-01). So the second one in a row is the last until the app starts again. One alone was seen in a V60, and nothing came of it */
+static int deaf;
+enum { DEAF = 2, NUDGE = 120, NOT_TAKEN = 300 };       /* the last two in rounds of 5 ms and more */
 static int q_take(void) { DWORD k = WaitForSingleObject(q_mtx, 2000); return k == 0 || k == 0x80 /* WAIT_ABANDONED: ours too, and it must be given back */; }
 
 /* one message: write it down and run the flip handshake. 1: the server dispatched it. Mutex-guarded, writes
@@ -265,7 +268,10 @@ static int hud_inject(const DWORD *words, DWORD nwords)
         SetEvent(q_funcwait);
         released = 1;
       }
-    } else if (sw == 1 && i >= 200u) {                 /* the wake never reached the server */
+    } else if (sw == 1 && i == NUDGE) {                /* it may stand still behind the call before, whose end it was not told: told once more, as donaldchi's hud14 does. If it is only busy, this ends its next wait at once */
+      LOGE("[hud] DimManager has not taken a call yet; it is told once more that the last one is over");
+      SetEvent(q_funcwait);
+    } else if (sw == 1 && i >= NOT_TAKEN) {            /* the wake never reached the server */
       if (q_take()) { if (LD(OFF_SYNC) == 1) ST(OFF_SYNC, 0); ReleaseMutex(q_mtx); }
       LOGE("[hud] DimManager did not wake; restored the queue");
       deaf++;
@@ -823,7 +829,7 @@ static DWORD hud_thread(void *unused)
     }
     if (active && (!guides || anew || !close)) {
       if (!hud_deactivate()) {                         /* again with the next round */
-        if (deaf >= 3) { LOGE("[hud] DIMManager does not answer: given up"); state = 2; return 0; }
+        if (deaf >= DEAF) { LOGE("[hud] DIMManager does not answer: given up"); state = 2; return 0; }
         continue;
       }
       if (guides && !anew) LOG("[hud] the next turn is far off, or how far is not known, %d m, %d s: nothing of ours is on the displays until it is near", u.distance_m, u.seconds);
@@ -832,7 +838,7 @@ static DWORD hud_thread(void *unused)
       showing(0);
     }
     if (!guides) {
-      if (!drop(top) && deaf >= 3) { LOGE("[hud] DIMManager does not answer: given up"); state = 2; return 0; }      /* the next route begins with new ones */
+      if (!drop(top) && deaf >= DEAF) { LOGE("[hud] DIMManager does not answer: given up"); state = 2; return 0; }      /* the next route begins with new ones */
       if (good != 1) { good = 0; mark(0); }
       ending = 0;
       if (words_heard + words_missed) LOG("[hud] in this run the car told of %u pictures that they were drawn, and %u were shown without that", words_heard, words_missed);
@@ -853,7 +859,7 @@ static DWORD hud_thread(void *unused)
       if (hud_deactivate()) hud_delete_route(floor_);  /* what a run before this one may have left, on the displays and of pictures: there is room for 20 */
       LOG("[hud] a turn is shown %s; the car's own line has %s", g_set.hud_seconds < 0 ? "when it is near, by the speed of the car" : g_set.hud_seconds ? "when it is near" : "from far on", band_name(band));
     }
-    if (deaf >= 5) { LOGE("[hud] DIMManager does not answer: given up, until the setting is chosen anew"); hold = 1; state = 2; return 0; }
+    if (deaf >= DEAF) { LOGE("[hud] DIMManager does not answer: given up until the next start of the app"); state = 2; return 0; }
 
     int round = (u.sign == AA_SIGN_ROUND_LEFT || u.sign == AA_SIGN_ROUND_RIGHT), turning = glyph_of(&g, u.sign, u.exit_angle, u.leaving), read = !turning && round && way >= 0;
     if (read) { ring_of(&g, u.sign == AA_SIGN_ROUND_LEFT, way); turning = 1; }
@@ -885,7 +891,7 @@ static DWORD hud_thread(void *unused)
       cm_band = band;
       int r = hud_commit(0, 0, u.distance, road);
       LOG("[hud] the displays are asked for our words, %d m and %d s before the turn, with %s in the car's own line: %s", u.distance_m, u.seconds, band_name(band), r ? "taken" : "not taken, again soon");
-      if (!r) { if (deaf >= 5) continue; showing(0); continue; }
+      if (!r) { if (deaf >= DEAF) continue; showing(0); continue; }
       active = 1; had = -1; frame_at = switch_at = on_at = now; good = now | 1;
     }
 
