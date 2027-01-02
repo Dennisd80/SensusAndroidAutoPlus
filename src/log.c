@@ -8,7 +8,7 @@
 
 #define ROOM (512 * 1024u)
 #define FILE_MOST (6u * 1024 * 1024)                   /* then only what matters, and nothing after twice that */
-#define RUNS 12
+#define RUNS 30
 #define CARDS 20                                       /* pictures of one run, 160 KB each; those of the last three runs are there */
 #define SAMPLE_MOST (1024u * 1024)
 const wchar_t *g_data;
@@ -23,6 +23,7 @@ static int stem;                                       /* letters before the num
 static HANDLE out = INVALID_HANDLE_VALUE;
 static int started;
 static HANDLE wake;
+static int run_now;                                    /* the number of this run */
 #define TAIL 48
 static char tail[TAIL][200];
 
@@ -74,6 +75,64 @@ void log_flush(void)
   while ((int)(on_disk - to) < 0 && GetTickCount() - t < 500) Sleep(5);
 }
 
+/* A log that grows loses its end when the unit restarts all of a sudden, though it was flushed: in donaldchi's car the last 7 seconds. So the last lines go to a
+ * second file too, whose size never changes, round and round; the next run puts what is missing behind the log. After donaldchi's 3.8.12-hud14 (GPL 3.0).
+ * Here the file is kept from run to run, as writing it anew took the start of the app 16 writes */
+enum { RING = 65536, RING_IS = 0x474E4952 };
+static HANDLE ring = INVALID_HANDLE_VALUE;
+static u32 ring_total;
+static void ring_write(u32 at, const void *p, u32 n)
+{
+  DWORD put = 0;
+  SetFilePointer(ring, (LONG)at, 0, FILE_BEGIN);
+  if (!WriteFile(ring, p, n, &put, 0) || put != n) { CloseHandle(ring); ring = INVALID_HANDLE_VALUE; }
+}
+static void ring_put(const char *p, u32 n)             /* at most RING at a time. The lines first and then how many there are */
+{
+  u32 at = ring_total % RING, first = RING - at < n ? RING - at : n, head[3] = { RING_IS, (u32)run_now, ring_total + n };
+  if (ring == INVALID_HANDLE_VALUE) return;
+  ring_write(sizeof head + at, p, first);
+  if (ring != INVALID_HANDLE_VALUE && n > first) ring_write(sizeof head, p + first, n - first);
+  if (ring != INVALID_HANDLE_VALUE) ring_write(0, head, sizeof head);
+  ring_total += n;
+}
+static void ring_start(const wchar_t *program)         /* before this run's own log is made */
+{
+  wchar_t w[340], of[340];
+  DWORD n = 0, put;
+  wsprintfW(w, L"%s\\%s-last.bin", dir, program);
+  u32 *b = ihu_file_exists(w) ? ihu_read_file(w, &n) : 0;
+  int fits = b && n == 12 + RING && b[0] == RING_IS;
+  if (fits && b[1] && b[1] <= 9999 && (int)b[1] != run_now) {
+    wsprintfW(of, L"%s\\%s-%04d.log", dir, program, (int)b[1]);
+    HANDLE h = ihu_file_exists(of) ? CreateFileW(of, GENERIC_WRITE, 0, 0, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0) : INVALID_HANDLE_VALUE;
+    if (h != INVALID_HANDLE_VALUE) {
+      u32 size = GetFileSize(h, 0), missing = size < b[2] ? b[2] - size : 0;
+      if (missing > RING) missing = RING;
+      if (missing) {
+        static const char from[] = "\r\n---- from the second file:\r\n";
+        const char *t = (const char *)(b + 3);
+        u32 at = (b[2] - missing) % RING, first = RING - at < missing ? RING - at : missing;
+        SetFilePointer(h, 0, 0, 2 /* FILE_END */);
+        WriteFile(h, from, sizeof from - 1, &put, 0);
+        WriteFile(h, t + at, first, &put, 0);
+        if (missing > first) WriteFile(h, t, missing - first, &put, 0);
+        FlushFileBuffers(h);
+      }
+      CloseHandle(h);
+    }
+  }
+  if (b) ihu_free(b);
+  ring = CreateFileW(w, GENERIC_WRITE, 0, 0, fits ? OPEN_ALWAYS : CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | 0x80000000u, 0);      /* written through */
+  if (ring == INVALID_HANDLE_VALUE) return;
+  const u32 head[3] = { RING_IS, (u32)run_now, 0 };
+  ring_write(0, head, sizeof head);
+  if (fits) return;
+  static const char nothing[16384];
+  for (u32 i = 0; i < RING / sizeof nothing && ring != INVALID_HANDLE_VALUE; i++) ring_write(sizeof head + i * (u32)sizeof nothing, nothing, sizeof nothing);
+  if (ring != INVALID_HANDLE_VALUE) FlushFileBuffers(ring);
+}
+
 static void to_disk(void)
 {
   static char piece[16384];
@@ -97,6 +156,7 @@ static void to_disk(void)
       char t[80];
       int k = fmt(t, sizeof t, "ERROR [log] %u lines lost here: too many at once\r\n", l);
       if (out != INVALID_HANDLE_VALUE) { WriteFile(out, t, (DWORD)k, &put, 0); wrote_any = 1; }
+      ring_put(t, (u32)k);
       applog_write(t, (unsigned)k);
     }
     if (!n) {
@@ -104,6 +164,7 @@ static void to_disk(void)
       if (has_upto) { __sync_synchronize(); on_disk = last_upto; }
       return;
     }
+    ring_put(piece, n);
     applog_write(piece, n);
     if (out != INVALID_HANDLE_VALUE) { WriteFile(out, piece, n, &put, 0); wrote_any = 1; }
     written += n; drained += n;
@@ -189,7 +250,8 @@ static void sticks(void)
       HANDLE k = FindFirstFileW(from, &r);
       if (k == INVALID_HANDLE_VALUE) continue;
       do {
-        if (r.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        int l = (int)ihu_wcslen(r.cFileName);
+        if (r.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY || (l > 4 && r.cFileName[l - 1] == L'n' && r.cFileName[l - 3] == L'b')) continue;      /* not the second file, see ring_start */
         wsprintfW(from, L"%s\\%s", dir, r.cFileName);
         wsprintfW(to, L"\\%s\\%s\\%s", s.cFileName, APP_FOLDER, r.cFileName);
         if (bring(from, to)) any = 1;
@@ -332,6 +394,8 @@ void log_start(const wchar_t *program)
     FindClose(h);
   }
   last = last % 9999 + 1;
+  run_now = last;
+  ring_start(program);
   wsprintfW(file, L"%s\\%s-%04d.log", dir, program, last);
   wsprintfW(sample_file, L"%s\\%s-%04d.h264", dir, program, last);
   out = CreateFileW(file, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);

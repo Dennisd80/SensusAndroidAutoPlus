@@ -16,7 +16,10 @@
  *   - so is whether the phone had the sound last. Then nothing is given back as the app is opened: there was no radio to go on with;
  *   - a source counts only once it has been there for some seconds, as the unit may pass through others as it is switched off;
  *   - as long as the source cannot be read, sound.c does as it did without all this, and refuses nobody for good;
- *   - the button for the car's sound (radio_pick) asks for that same source, and is there only when one is known. */
+ *   - the button for the car's sound (radio_pick) asks for that same source, and is there only when one is known;
+ *   - an app that runs already as it comes on the screen is not opened by the unit, and then the unit knows nobody to give the sound of 0x92 to. Seen in a V60, in all of three runs that the unit had
+ *     begun by itself after an installation, and in none of eleven that began with the tile: our own request changed the source, the radio fell silent, but the sound was refused 76 times, and no button
+ *     on the wheel came. So the unit is asked to open this app, as a tap would (open_us), and a radio that fell silent for nothing plays on. */
 #include "unit.h"
 
 enum { OURS = 0x92, CARPLAY = 0x5d, ANDROID_AUTO = 0x86 };
@@ -38,8 +41,13 @@ static volatile int playing, pending;                  /* the source, 0: not kno
 static volatile int last, by_phone;                    /* the last source that is no phone's, 0: none known; by_phone: the phone has had the sound since then */
 static volatile u32 since, shown_at, took_at;
 static volatile int picked;                            /* by the button: 1 the car's sound, 2 the phone's */
-static int visible, loaded;
+static volatile int visible;
+static volatile int tune_to;                           /* radio_tune */
+static int loaded;
 static u32 back_at[3];                                 /* when it was given back: at most three times a minute */
+static volatile int had, refusals;                     /* had: in this run the unit has made us its source by itself, or given us its sound. refusals: the source was ours for nothing */
+static volatile int opens, open_hold;                  /* how often the unit was asked to open us in this run; it is not to be asked */
+static volatile u32 opens_at, silent_at;               /* when, 0: that is over; silent_at: since when the source is ours without the sound */
 static int often(void) { return back_at[0] && (int)(GetTickCount() - back_at[0]) < 60000; }
 
 static void marker(wchar_t *w) { wsprintfW(w, L"%sradio.try", g_data); }
@@ -147,11 +155,15 @@ static int able(void) { return g_set.keep_radio && !settings_frozen /* the stand
 static int just_opened(void)
 {
   u32 now = GetTickCount(), s = __atomic_load_n(&shown_at, __ATOMIC_ACQUIRE);
-  return (int)(now - since) < OPENING || (s && (int)(now - s) < SHOWN);
+  u32 o = __atomic_load_n(&opens_at, __ATOMIC_ACQUIRE);
+  return (int)(now - since) < OPENING || (s && (int)(now - s) < SHOWN) || (o && (int)(now - o) < SHOWN);
 }
 
 /* whose sound plays: 0 not known, or not to be changed; 1 ours; 2 another's */
 int radio_knows(void) { int p = __atomic_load_n(&playing, __ATOMIC_ACQUIRE); return !able() || !p ? 0 : p == OURS ? 1 : 2; }
+
+int radio_source(void) { return able() ? __atomic_load_n(&playing, __ATOMIC_ACQUIRE) : 0; }
+int radio_front(void) { return visible; }              /* this app is on the screen */
 
 /* 1: the sound came to us because the unit has opened the app, and it is being given back */
 int radio_unasked(void)
@@ -163,12 +175,12 @@ int radio_unasked(void)
 }
 
 /* the phone was given the car's sound */
-void radio_phone_plays(void) { if (loaded && last && radio_knows()) remember(last, 1); }
+void radio_phone_plays(void) { had = 1; if (loaded && last && radio_knows()) remember(last, 1); }
 
 /* somebody wants to hear the phone, and another source has the sound. 1: the car is asked, and `sound_ours` says when it is */
 int radio_take(void)
 {
-  if (!able()) return 0;
+  if (!able() || (!had && refusals >= 2)) return 0;    /* the second: the radio would only fall silent */
   u32 t = __atomic_load_n(&took_at, __ATOMIC_ACQUIRE);
   if (t && playing != OURS && (int)(GetTickCount() - t) < PATIENCE) return 1;      /* it is on its way */
   __atomic_store_n(&took_at, GetTickCount() | 1, __ATOMIC_RELEASE);
@@ -188,6 +200,7 @@ static void pick(int what)
   if (request(last)) comes(last, PATIENCE); else failed++;
 }
 
+void radio_tune(int to) { __atomic_store_n(&tune_to, to, __ATOMIC_RELEASE); }      /* from one of the car's own sources to another: FM 11, DAB 19 */
 void radio_opened(int on)                              /* the app is on the screen, or not */
 {
   if (on && !visible) __atomic_store_n(&shown_at, GetTickCount() | 1, __ATOMIC_RELEASE);
@@ -212,6 +225,75 @@ static void given(int why, int before)
   __atomic_store_n(&playing, source(), __ATOMIC_RELEASE);
 }
 
+/* ---- an app that the unit has not opened ----
+ * IPI_QtArbiter::RequestActivateQtApplication(ID, 0), as SPAppstore opens an app with it and as service/wireless.c opens this one. What it does with an app that runs already was never seen. open.try has how
+ * often in a row the app ended within ten seconds of it: twice, and it is not done any more. */
+enum { NOT_OPENED = 600, IN_VAIN = 1500, GIVE_UP = 5500, SURVIVED = 10000 };      /* ms: on the screen without the source; the source without the sound, until the unit is asked; and until the radio goes on */
+static int open_try(int put)                           /* -1: how many there are; else so many are written down */
+{
+  wchar_t w[320];
+  DWORD n = 0;
+  wsprintfW(w, L"%sopen.try", g_data);
+  if (!put) { DeleteFileW(w); return 0; }
+  if (put < 0) {
+    u8 *b = ihu_file_exists(w) ? ihu_read_file(w, &n) : 0;
+    int k = b && n ? b[0] - '0' : 0;
+    if (b) ihu_free(b);
+    return k > 0 && k < 10 ? k : 0;
+  }
+  u8 c = (u8)('0' + put);
+  HANDLE f = CreateFileW(w, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | 0x80000000u, 0);
+  if (f != INVALID_HANDLE_VALUE) { WriteFile(f, &c, 1, &n, 0); FlushFileBuffers(f); CloseHandle(f); }
+  return 0;
+}
+static DWORD open_thread(void *unused)                 /* of its own: the library may wait for an answer */
+{
+  static u32 id[16] __attribute__((aligned(8)));
+  (void)unused;
+  HANDLE ipi = dll_load("IPILib.dll");
+  int (*activate)(void *, int) = dll_function(ipi, "?RequestActivateQtApplication@IPI_QtArbiter@@SA?AW4IPI_RESULT@@VNString@@H@Z");
+  void *(*text)(void *, const wchar_t *) = dll_function(dll_load("NStandardLib.dll"), "??0NString@@QAA@PB_W@Z");
+  void *(*instance)(void) = dll_function(ipi, "?GetInstance@IPI_ExternalInterface@@KAPAV1@XZ");
+  if (!activate || !text || !instance || !instance()) { LOG("[radio] the unit cannot be asked to open this app"); return 0; }      /* the end in the library is that of calls.c */
+  open_try(open_try(-1) + 1);
+  log_flush();
+  text(id, L"0x000000DA");                             /* the function takes it apart again */
+  u32 t = GetTickCount();
+  int e = activate(id, 0);
+  LOG("[radio] the unit is asked to open this app, time %d: %d (0 is good), %u ms", opens, e, GetTickCount() - t);
+  Sleep(SURVIVED);
+  open_try(0);
+  return 0;
+}
+static void open_us(const char *why)
+{
+  opens++;
+  LOG("[radio] %s: the unit does not know this app as one that plays%s", why, open_hold ? ", and is not asked to open it, as the app ended after that twice" : "");
+  if (open_hold) return;
+  __atomic_store_n(&opens_at, GetTickCount() | 1, __ATOMIC_RELEASE);
+  thread_start("open", open_thread, 0, 65536, 251);
+}
+static void unknown_here(int now)                      /* again and again; now: the source */
+{
+  u32 t = GetTickCount(), s = __atomic_load_n(&shown_at, __ATOMIC_ACQUIRE);
+  if (sound_ours) had = 1;
+  if (had || settings_frozen || !able()) { silent_at = 0; return; }
+  if (now != OURS) {
+    silent_at = 0;
+    if (!opens && visible && s && (int)(t - s) > NOT_OPENED) open_us("on the screen, and the source is not ours");
+    return;
+  }
+  if (!silent_at) silent_at = t | 1;
+  int ms = (int)(t - silent_at);
+  if (ms > IN_VAIN && opens < 2 && (!opens_at || (int)(t - opens_at) > SURVIVED + 500)) { opens = 1; open_us("the source is ours, but not the sound"); }
+  if (ms > GIVE_UP && last) {
+    silent_at = 0; refusals++;
+    LOG("[radio] the source was ours for nothing, time %d: what played before goes on", refusals);
+    pick(1);
+  }
+}
+int radio_lost(void) { return !had && refusals > 0; }  /* for the page: the app has to be opened anew */
+
 static DWORD radio_thread(void *unused)
 {
   (void)unused;
@@ -226,6 +308,8 @@ static DWORD radio_thread(void *unused)
     }
     int button = __atomic_exchange_n(&picked, 0, __ATOMIC_ACQ_REL);
     if (button && able()) pick(button);
+    int tune = __atomic_exchange_n(&tune_to, 0, __ATOMIC_ACQ_REL);
+    if (tune && able() && playing && playing != OURS && playing != tune) request(tune);      /* if it does not follow, tuner.c says so */
     int now = source(), was = playing;
     if (!now) {                                        /* it has ended, or was never told */
       u32 v;
@@ -238,6 +322,7 @@ static DWORD radio_thread(void *unused)
           int before = was ? was : by_phone ? 0 : last;      /* the first look finds it ours already: the unit was faster, and what played in the last run counts */
           if (before == CARPLAY || before == ANDROID_AUTO) before = 0;      /* what a phone played cannot go on without it */
           int why = why_ours(before);
+          if (why != 1) had = 1;
           __atomic_store_n(&pending, !why, __ATOMIC_RELEASE);      /* before the other thread can see it as ours for good */
           __atomic_store_n(&playing, now, __ATOMIC_RELEASE);
           given(why, before);
@@ -246,9 +331,11 @@ static DWORD radio_thread(void *unused)
           __atomic_store_n(&playing, now, __ATOMIC_RELEASE);
           seen = now; seen_at = GetTickCount();
         }
+        __atomic_store_n(&took_at, 0, __ATOMIC_RELEASE);      /* what was asked for has come, or something else: the next wish is a new request, not one that is "on its way" */
       }
       if (seen && now == seen && now != CARPLAY && now != ANDROID_AUTO && (int)(GetTickCount() - seen_at) > SETTLED) { remember(now, 0); seen = 0; }
     }
+    if (now) unknown_here(playing);
     if (now && now == playing && now != OURS && now != CARPLAY && now != ANDROID_AUTO) station_look(now);
     u32 t = __atomic_load_n(&took_at, __ATOMIC_ACQUIRE);
     if (t && t != judged && (int)(GetTickCount() - t) > PATIENCE) {
@@ -269,8 +356,9 @@ void radio_start(void)
   if (!__atomic_compare_exchange_n(&begun, &none, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
   marker(w);
   if (ihu_file_exists(w)) { hold = 1; begun = 0; LOGE("[radio] the last run ended while the car was asked for a source: that is left alone until the setting is chosen anew"); return; }
+  if (open_try(-1) >= 2) { open_hold = 1; LOGE("[radio] the app ended twice as the unit was asked to open it: that is left alone until the setting is chosen anew"); }
   lock_init(&lk);
   recall();
   if (!thread_start("radio", radio_thread, 0, 65536, 251)) begun = 0;
 }
-void radio_dare(void) { mark(0); hold = 0; }
+void radio_dare(void) { mark(0); hold = 0; open_try(0); open_hold = opens = refusals = 0; }

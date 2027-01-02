@@ -313,6 +313,10 @@ int ihu_main(void)
 #else
   int r = qt.exec();
 #endif
+  /* The unit ends its services as the car is switched off, 10 s before the power goes, and before an update. The stand-in of the app (src/behind.c), which the
+   * unit knows nothing of, had the live map and the phone until the very end: it is told here. The app takes the word back when it starts a new one */
+  HANDLE leave = CreateEventW(0, 1, 0, L"AAProdigy_leave");
+  if (leave) SetEvent(leave);
 #ifdef WIRELESS
   wireless_end();
 #endif

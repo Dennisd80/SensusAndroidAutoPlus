@@ -119,6 +119,7 @@ def package(kind=""):
     shutil.copytree(os.path.join(HERE, "qml"), os.path.join(pkg, "qml"))
     for f in glob.glob(os.path.join(HERE, "assets", "*.png")) + [exe, os.path.join(OUT, "ihu", BEHIND)] + [services[k] for k in services if k == kind] + [os.path.join(HERE, "LICENSE"), os.path.join(HERE, "THIRD-PARTY.md"), os.path.join(HERE, "assets", "letters-ja.bin")]:
         shutil.copy(f, pkg)
+    shutil.copytree(os.path.join(HERE, "lang"), os.path.join(pkg, "lang"))
     for f in ("default-cert.pem", "default-key.pem"):    # the built-in head unit identity (aasdk's public pair), so the app works with nothing from the user
         shutil.copy(os.path.join(HERE, "assets", f), pkg)
     manifest.write_manifest(conf, os.path.join(pkg, "ManifestFile.ini"))

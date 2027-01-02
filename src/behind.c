@@ -45,6 +45,18 @@ void behind_make_way(void)
   ResetEvent(leave);
 }
 
+/* The unit ends the app for two reasons. Something else is opened in its place, such as the radio: then it says so first, and takes the app from the screen.
+ * Or the car is switched off: then it ends without a word, and 10 s later the unit has no power any more. A stand-in had the phone and the live map begin once
+ * more in those ten seconds, for nobody; after one such time a V60's unit was black for a while (2027-01-02; why is not proven). So it is not wanted then */
+static volatile int off;
+void behind_not(void)
+{
+  behind_area *a = behind_shared();
+  off = 1;
+  if (a) a->live_at = 0;
+  LOG("[behind] the unit ends this app and has opened nothing in its place, as when the car is switched off: no stand-in");
+}
+
 static DWORD tell(void *unused)
 {
   behind_area *a = behind_shared();
@@ -53,7 +65,8 @@ static DWORD tell(void *unused)
     int night = 0, live = session_live_map(&night);
     u32 now = GetTickCount() | 1;
     a->beat = now;
-    if (live) { a->live_at = now; a->night = night; a->with = (u32)net_with(); }
+    if (off) a->live_at = 0;
+    else if (live) { a->live_at = now; a->night = night; a->with = (u32)net_with(); }
     Sleep(250);
   }
   return 0;
@@ -69,6 +82,7 @@ void behind_start(void)
   DWORD held = behind_open() ? WaitForSingleObject(behind_open(), 1000) : 0xFFFFFFFFu;      /* on the program's first thread, which lasts as long as it does; 0x80: the last app never gave it back */
   if (held != WAIT_OBJECT_0 && held != 0x80) LOGE("[behind] the mutex is not ours, %x: the stand-in goes by our word alone", held);
   a->held = held == WAIT_OBJECT_0 || held == 0x80;
+  ResetEvent(behind_leave());                          /* the service may have set it, at its end */
   a->stand_in = 1;
   if (!ihu_spawn(path, word)) { a->stand_in = 0; LOGE("[behind] the stand-in cannot be started, error %u: the map ends with the app", GetLastError()); return; }
   LOG("[behind] the stand-in waits for the end of this app");

@@ -12,6 +12,7 @@ extern "C" wchar_t g_base[260];                      /* the package folder, "\\H
 class AutoShell;
 AutoShell *shell_start(QQuickView *view);            /* before the QML is loaded */
 void shell_qml_loaded(AutoShell *shell);             /* after it */
+int shell_sent_away(AutoShell *shell);               /* at the end: 1: the unit has just taken the app from the screen, as something else is opened in its place */
 
 /* permit.cpp, all on the window's thread */
 void permit_start();

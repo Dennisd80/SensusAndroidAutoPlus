@@ -2,18 +2,18 @@
 #include "unit.h"
 #include "join.h"
 
-settings g_set = { 720, 30, 100, 1, 0, 0, 4, 0, 1, 1, 0, 748, 856, 1, 2, 0, 240, 1, "", "", 0, 1, 1, 0, 0, 0, 0, 1, 20, 140, 0, 0, 0, 1, -1, -1, -1, 0, 0, 175, 0, 0, 3, 0, 0, 0, 0, 0, "", 1, 1080, .hud_lanes = 1, .map_fps = 20, .hud_seconds = 10, .keep_radio = 1, .usb_quick = 1, .wireless_auto = 1 };
+settings g_set = { 720, 30, 100, 1, 0, 0, 4, 0, 1, 1, 0, 748, 856, 1, 2, 0, 240, 1, "", "", 0, 1, 1, 0, 0, 0, 0, 1, 20, 140, 0, 0, 0, 1, -1, -1, -1, 0, 0, 175, 0, 0, 3, 0, 0, 0, 0, 0, "", 1, 1080, .hud_lanes = 1, .map_fps = 20, .hud_seconds = 10, .keep_radio = 1, .station_bar = 1, .usb_quick = 1, .wireless_auto = 1 };
 static const struct { const char *name; int *at, from, to; } all[] = {
-  { "map_song", &g_set.map_song, 0, 1 }, { "song_alone", &g_set.song_alone, 0, 1 }, { "car_position", &g_set.car_position, 0, 1 }, { "hud_queue", &g_set.hud_guidance, 0, 1 }, { "hud_lanes", &g_set.hud_lanes, 0, 1 }, { "hud_band", &g_set.hud_band, 0, BAND_TURN }, { "hud_seconds", &g_set.hud_seconds, 0, 120 }, { "usb_quick", &g_set.usb_quick, 0, 1 }, { "keep_radio", &g_set.keep_radio, 0, 1 }, { "map_smooth", &g_set.map_smooth, 0, 1 }, { "resolution_30", &g_set.lines_30, 720, 1080 }, { "live_map_fps", &g_set.map_fps, 0, 60 }, { "live_map_touch", &g_set.live_touch, 0, 1 },
+  { "map_song", &g_set.map_song, 0, 1 }, { "song_alone", &g_set.song_alone, 0, 1 }, { "song_cover", &g_set.song_cover, 0, 1 }, { "car_position", &g_set.car_position, 0, 1 }, { "hud_queue", &g_set.hud_guidance, 0, 1 }, { "hud_lanes", &g_set.hud_lanes, 0, 1 }, { "hud_band", &g_set.hud_band, 0, BAND_TURN }, { "hud_seconds", &g_set.hud_seconds, -1, 120 }, { "usb_quick", &g_set.usb_quick, 0, 1 }, { "map_smooth", &g_set.map_smooth, 0, 1 }, { "resolution_30", &g_set.lines_30, 720, 1080 }, { "live_map_fps", &g_set.map_fps, 0, 60 }, { "live_map_touch", &g_set.live_touch, 0, 1 },
   { "resolution", &g_set.resolution, 480, 1080 }, { "fps", &g_set.fps, 30, 60 }, { "size", &g_set.size, 60, 180 }, { "microphone", &g_set.mic, 0, 1 },
   { "night", &g_set.night, 0, 2 }, { "hide_clock", &g_set.hide_clock, 0, 1 }, { "pictures_ahead", &g_set.unacked, 1, 12 }, { "right_hand_drive", &g_set.right_hand_drive, 0, 1 },
   { "take_over", &g_set.take_over, 0, 2 }, { "guidance_over_radio", &g_set.radio_guidance, 0, 1 }, { "keep_pictures", &g_set.sample, 0, 1 }, { "protocol", &g_set.protocol, 1, 7 },
   { "wireless", &g_set.wireless, 0, 1 }, { "wireless_auto", &g_set.wireless_auto, 0, 1 }, { "driver_display", &g_set.display, 0, 2 }, { "driver_display_map", &g_set.map, 0, 3 }, { "map_dpi", &g_set.map_dpi, 120, 480 }, { "full_width", &g_set.full_w, 300, 768 }, { "full_height", &g_set.full_h, 300, 1024 },
-  { "portrait", &g_set.portrait, 0, 1 }, { "full_screen", &g_set.full, 0, 1 }, { "small_layout", &g_set.small_layout, 0, 1 }, { "dpi", &g_set.dpi, 0, 400 },
+  { "portrait", &g_set.portrait, 0, 1 }, { "exact", &g_set.exact, 0, 1 }, { "full_screen", &g_set.full, 0, 1 }, { "small_layout", &g_set.small_layout, 0, 1 }, { "dpi", &g_set.dpi, 0, 400 },
   { "from_car_start", &g_set.from_car_start, 0, 2 }, { "decoder_30", &g_set.decoder_30, 0, 1 }, { "map_card", &g_set.map_card, 0, 1 }, { "wifi_aac", &g_set.wifi_aac, 0, 1 }, { "card_transparency", &g_set.card_transparency, 0, 100 },
   { "live_map_dpi", &g_set.live_dpi, 80, 240 }, { "map_theme", &g_set.map_theme, 0, 2 }, { "touch_micros", &g_set.touch_micros, 0, 1 }, { "defaults", &g_set.defaults, 0, 9 }, { "phone_bars", &g_set.ui_theme, 0, 3 }      /* not "ui_theme" or "bars_theme": 3.4.5 to 3.4.8 saved values under those names that meant something else */,
   { "live_map_area", &g_set.live_area, 0, 3 }, { "live_map_edge_sides", &g_set.live_edge_x, -1, 300 }, { "live_map_edge_top", &g_set.live_edge_top, -1, 400 }, { "live_map_edge_bottom", &g_set.live_edge_y, -1, 400 },
-  { "live_map_width", &g_set.live_w, 0, 3840 }, { "live_map_height", &g_set.live_h, 0, 3840 }, { "live_map_fill", &g_set.live_fill, 0, 1 }, { "guidance_source", &g_set.guidance_source, 0, 1 }, { "mic_claim", &g_set.mic_claim, 0, 1 }, { "voice_volume", &g_set.voice_volume, 50, 300 }, { "turn_pictures", &g_set.turn_pictures, 0, 1 } };
+  { "live_map_width", &g_set.live_w, 0, 3840 }, { "live_map_height", &g_set.live_h, 0, 3840 }, { "live_map_fill", &g_set.live_fill, 0, 1 }, { "guidance_source", &g_set.guidance_source, 0, 1 }, { "mic_claim", &g_set.mic_claim, 0, 1 }, { "voice_volume", &g_set.voice_volume, 50, 300 }, { "turn_pictures", &g_set.turn_pictures, 0, 1 }, { "keep_radio", &g_set.keep_radio, 0, 2 }, { "station_bar", &g_set.station_bar, 0, 3 }, { "map_station", &g_set.map_station, 0, 1 }, { "station_list", &g_set.station_list, 0, 2 }, { "calls_quiet", &g_set.calls_quiet, 0, 1 }, { "protocol_43", &g_set.every_43, 0, 1 } };
 #define COUNT (int)(sizeof all / sizeof *all)
 
 static lock lk;
@@ -49,6 +49,7 @@ int settings_text(const char *t, u32 n)
       if (mac_read(mac, value, (u32)b)) { mac_text(g_set.hotspot, mac); known++; } else LOGE("[settings] hotspot_address is not an address: twelve digits, 0 to 9 and A to F");
       continue;
     }
+    if (str_eq(name, "language") && b < 16) { memcpy(g_set.language, str_eq(value, "auto") ? "" : value, str_eq(value, "auto") ? 1 : (size_t)b + 1); known++; continue; }
     for (k = 0; k < COUNT; k++) if (str_eq(name, all[k].name)) {
       int v = str_int(value, -1);
       if (v >= all[k].from && v <= all[k].to) { *all[k].at = v; known++; } else LOGE("[settings] %s = %s is not possible (%d to %d)", name, value, all[k].from, all[k].to);
@@ -104,6 +105,14 @@ void settings_load(void)
     g_set.defaults = 3;
     if (had) settings_save();
   }
+  if (g_set.defaults < 4) { g_set.defaults = 4; if (had) settings_save(); }      /* aaayd's 3.8.21 turns Car audio to "Car's own" here. In this version it comes as "Stays on", and whoever chose another keeps it */
+  if (g_set.defaults < 5) {                            /* 3.8.21 to 3.8.23 set the voice channel to the car's own with that, and in a car the assistant and the navigation's
+                                                          alerts were not heard any more: the car took the samples and played nothing one could hear, which nothing here
+                                                          can notice. With the music again, for everybody, once; whoever wants the car's own channel chooses it */
+    if (g_set.guidance_source) { g_set.guidance_source = 0; LOG("[settings] speech is played with the music again: set once, and to be changed under Voice channel"); }
+    g_set.defaults = 5;
+    if (had) settings_save();
+  }
 }
 
 static volatile u32 unsaved;                           /* since when a change waits to be written; 0: none does */
@@ -112,7 +121,7 @@ int settings_frozen;                                   /* the stand-in (behind/)
 void settings_save(void)
 {
   if (settings_frozen) return;
-  char t[1600];                                        /* not static: more than one thread saves */
+  char t[2000];                                        /* not static: more than one thread saves */
   wchar_t w[320];
   int o = 0;
   DWORD put;
@@ -121,6 +130,7 @@ void settings_save(void)
   if (g_set.bluetooth[0]) o += fmt(t + o, (int)sizeof t - o, "bluetooth_address = %s\r\n", g_set.bluetooth);
   if (g_set.phone_address[0]) o += fmt(t + o, (int)sizeof t - o, "phone_address = %s\r\n", g_set.phone_address);
   if (g_set.hotspot[0]) o += fmt(t + o, (int)sizeof t - o, "hotspot_address = %s\r\n", g_set.hotspot);
+  if (g_set.language[0]) o += fmt(t + o, (int)sizeof t - o, "language = %s\r\n", g_set.language);
   if (o < 0) o = 0;
   if (o > (int)sizeof t) o = (int)sizeof t;
   path_of(w);

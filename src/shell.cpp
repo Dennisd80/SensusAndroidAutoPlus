@@ -8,6 +8,8 @@
 #include "view.h"
 #include "graph30.h"
 #include "join.h"
+static int warn_on, warn_gone;                         /* the warning about calls is on the screen; it was sent away for this phone's stay. 2: the one about the car's sound, see radio_lost */
+static int lost_gone;
 extern "C" int clusterout_held(void);
 extern "C" void words_beat(void);                       /* words.c */
 extern "C" void clusterout_dare(void);                  /* clusterout.c */
@@ -62,25 +64,58 @@ static QMetaObject shell_meta = { { 0 /* QObject's, set at start */, &shell_stri
 /* ---- the collapsed tile ----------------------------------------------------------- */
 
 /* What the home screen shows while the app's tile is collapsed, or another app is in it, is what the app itself
- * registers: a name and a picture (QIVIBuiltInSystemUI::registerAppDescriptions). The manifest's icons are for the
+ * registers: one or two lines and a picture (QIVIBuiltInSystemUI::registerAppDescriptions). The manifest's icons are for the
  * menu. The unit draws the last description over the open app too, so there it has to be empty. (As in sls13n's
  * sensus-capture, MIT licence, whose tile shows both on a car.)
+ * The second text is not a name to be spoken, as the SDK has it: QtArbiter.exe of an IHU 3.0 calls the two mainText and subText, and
+ * HMIManager.exe (ScrQtHomeTile) shows the second below the first, or the first alone in the middle if there is no second.
  * The three strings are passed as addresses, and the function called destroys them. Each text has room for 63 bytes. */
-typedef void (*register_fn)(void *ui, void *name, void *spoken, void *picture, int slider, unsigned, unsigned, unsigned, int);
+typedef void (*register_fn)(void *ui, void *first, void *second, void *picture, int slider, unsigned, unsigned, unsigned, int);
 static register_fn register_app;
+typedef int (*key_state_fn)(int key);                   /* a SHORT really; only its bit 15 is looked at */
+static key_state_fn key_state;                         /* see wheelWatch */
 static wchar_t tile_picture[320];
+static char tile_line[2][64];
+static bool tile_song;
+
+static bool same(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
 
 static void put_text(void *at, const wchar_t *s) { new (at) QString(QString::fromWCharArray((const ushort_t *)s, (int)ihu_wcslen(s))); }
+static void put_text(void *at, const char *utf8)       /* of 63 bytes at most */
+{
+  wchar_t w[64];
+  int n = MultiByteToWideChar(65001, 0, utf8, -1, w, 64);
+  if (n <= 0) for (n = 0; n < 63 && (w[n] = (wchar_t)(unsigned char)utf8[n]); n++) ;
+  else n--;
+  new (at) QString(QString::fromWCharArray((const ushort_t *)w, n));
+}
+
+/* What the collapsed tile has to say: what plays, else the app's name. true: it is something else than before */
+static bool tile_news(const ui_state &u)
+{
+  bool other = false;
+  tile_song = u.stage == AA_RUNNING && u.title[0];     /* the last song is known until the next session begins */
+  const char *line[2] = { tile_song ? u.title : "Android Auto+", tile_song ? u.artist : "" };
+  for (int i = 0; i < 2; i++) {
+    char s[64] = { 0 };
+    int n = 0;
+    while (n < 63 && line[i][n]) n++;
+    while (n && (line[i][n] & 0xC0) == 0x80) n--;      /* no half character at the end */
+    memcpy(s, line[i], n);
+    if (!same(s, tile_line[i])) { memcpy(tile_line[i], s, sizeof s); other = true; }
+  }
+  return other;
+}
 
 static void describe(QIVIBuiltInSystemUI *ui, bool collapsed)
 {
   void *text[3];
   if (!register_app) return;
-  put_text(&text[0], collapsed ? L"Android Auto+" : L"");
-  put_text(&text[1], L"");
+  put_text(&text[0], collapsed ? tile_line[0] : "");
+  put_text(&text[1], collapsed ? tile_line[1] : "");
   put_text(&text[2], collapsed ? tile_picture : L"");
   register_app(ui, &text[0], &text[1], &text[2], 0, 0, 0, 0, 0);
-  LOG("[view] tile: %s", collapsed ? "name and picture given" : "cleared, the app is open");
+  LOG("[view] tile: %s", !collapsed ? "cleared, the app is open" : tile_song ? "what plays and picture given" : "name and picture given");
 }
 
 /* ---- the buttons beside the knob ------------------------------------------------ */
@@ -95,8 +130,6 @@ static int button(int qt_key)
   }
   return 0;
 }
-
-static bool same(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
 
 /* ---- the handshake --------------------------------------------------------------- */
 
@@ -126,10 +159,10 @@ public:
   void set(const char *name, int v) { if (root()) root()->setProperty(name, QVariant(v)); }
   void set(const char *name, const char *utf8)
   {
-    static wchar_t w[4096];
+    static wchar_t w[16384];                             /* the pages' words in another language are the longest */
     if (!root()) return;
-    int n = MultiByteToWideChar(65001, 0, utf8, -1, w, 4096);
-    if (n <= 0) for (n = 0; n < 4095 && (w[n] = (wchar_t)(unsigned char)utf8[n]); n++) ;
+    int n = MultiByteToWideChar(65001, 0, utf8, -1, w, 16384);
+    if (n <= 0) for (n = 0; n < 16383 && (w[n] = (wchar_t)(unsigned char)utf8[n]); n++) ;
     else n--;
     root()->setProperty(name, QVariant(QString::fromWCharArray((const ushort_t *)w, n)));
   }
@@ -139,6 +172,7 @@ public:
   void onWill()
   {
     LOG("[view] notifyWillSetWidgetState");
+    will_at = GetTickCount() | 1;
     changing = true;
     plane();
     described = 0;                                     /* given anew after every change, as the unit may have shown another app */
@@ -200,10 +234,10 @@ public:
     case 28: g_set.car_position = v != 0; break;       /* where the car is, from the phone's own GPS or from the car's; at the next connection */
     case 29: g_set.hud_guidance = v != 0; hud_dare(); hud_start(); break;      /* the head-up display; chosen anew, a try that ended badly is forgotten */
     case 30: if (v < 60 || v > 170) return; g_set.live_dpi = 140 * v / 100; break;      /* the live map's zoom in percent, 84 to 238 dpi: Google Maps goes by the size in dp; at the next connection */
+    case 41: g_set.song_cover = v != 0; break;         /* at once, see song_looks */
     case 45: g_set.wireless_auto = v != 0; break;       /* the service reads it within ten seconds */
-    case 42: hud_test(v != 0); return;
     case 43: if (v < BAND_NOTHING || v > BAND_TURN) return; g_set.hud_band = v; break;      /* what the car's own line below the map has; at once */
-    case 44: if (v < 0 || v > 120) return; g_set.hud_seconds = v; break;      /* how long before a turn it is there; at once */
+    case 44: if (v < -1 || v > 120) return; g_set.hud_seconds = v; break;      /* how long before a turn it is there; at once */
     case 38: if (v < 0 || v > 0xFFFFFF) return; address_high = v; return;      /* the address of the car's hotspot in two halves: 38, then 33 */
     case 33: {
       u8 mac[6] = { (u8)(address_high >> 16), (u8)(address_high >> 8), (u8)address_high, (u8)(v >> 16), (u8)(v >> 8), (u8)v };
@@ -215,9 +249,17 @@ public:
     }
     case 32: g_set.map_smooth = v != 0; break;         /* an IHU 3.0's live map; when it is opened next */
     case 31: session_map_pinch(v > 0); return;         /* the test with live_map_touch */
-    case 35: g_set.keep_radio = v != 0; if (v) { radio_dare(); radio_start(); } break;      /* at once: the next time the phone wants the sound */
+    case 35: g_set.keep_radio = v == 2 ? 2 : v != 0; if (v) { radio_dare(); radio_start(); } break;      /* at once: the next time the phone wants the sound */
+    case 39: if (warn_on == 2) { lost_gone = 1; return; } if (v == 2) { g_set.calls_quiet = 1; break; } warn_gone = 1; return;      /* the warning about calls: 1 away for this phone's stay, 2 not again */
+    case 40: g_set.calls_quiet = v != 0; warn_gone = 0; break;
     case 37: g_set.mic_claim = v != 0; break;           /* the next time the phone listens */
     case 36: if (v == 2) radio_pick(1); else { sound_user(); radio_pick(0); session_key(AA_KEY_PLAY); } return;      /* whose sound: 2 the car's, 1 the phone's, which is told to play */
+    case 46: tuner_button(v); tellStation(); return;                  /* the car's radio: the next station, or the one before */
+    case 49: if (v < 0 || v > 3) return; if (v) g_set.station_list = v == 3 ? 2 : 1; tuner_pick(v); tellStation(); if (!v) return; break;      /* another list of stations; 0: the choice is open */
+    case 50: tuner_go(v); tellStation(); return;       /* a station, touched in the list */
+    case 51: if (v != 0 && v != 1) return; radioPage(v != 0); if (v && last.layoutState == 3) { done = true; onFull(); } return;      /* the page with the radio, over the phone's picture */
+    case 47: if (v < 0 || v > 3) return; g_set.station_bar = v; if (v != 3) tuner_dare(); break;      /* at once */
+    case 48: g_set.map_station = v != 0; break;         /* as 26 */
     case 24: g_set.turn_pictures = v != 0; break;      /* roundabouts with the navigation app's own picture; at the next connection */
     case 23: if (v < 50 || v > 300) return; g_set.voice_volume = v; break;      /* at once: the next sample is that loud */
     case 22: g_set.guidance_source = v != 0; guide_dare(); guide_start(); break;      /* speech on the car's own source for directions; chosen anew, a try that ended badly is forgotten */
@@ -241,6 +283,38 @@ public:
     session_touch(*(int *)a[1], *(int *)a[2], *(int *)a[3], *(int *)a[4]);
   }
 
+  void keyed(int key) { session_key(key); }
+
+  /* The buttons on the wheel while the car's radio plays. The unit keeps them to itself then, and in a V60 its menu passes them on to the radio only once the
+   * radio's own page was open since the unit started (seen at each of eight starts). Asking the unit for them, requestSwitchHardkeySuppress, changed nothing in the
+   * car. So it is looked at whether Windows knows them as keys, as it would if the unit's menu gets them that way: nobody loses a press by it. NEXT and PREVIOUS
+   * are looked at every 20 ms, and the others, one part of them after the other, only to say in the log what there is. Not proven in a car */
+  void wheelWatch()
+  {
+    enum { FIRST = 0x5B, LAST = 0xFE, PART = 41, NEXT = 0xB0, PREVIOUS = 0xB1 };
+    if (!key_state || !allowed || !shown_now()) return;
+    for (int k = 0; k < 2; k++) {
+      bool down = (key_state(NEXT + k) & 0x8000) != 0;
+      if (down == keys_down[k]) continue;
+      keys_down[k] = down;
+      if (keys_told < 100) { keys_told++; LOG("[wheel] Windows knows the key %x as %s", NEXT + k, down ? "down" : "up"); }
+      if (down) tuner_key(k ? -1 : 1);                 /* nothing unless the car's radio plays */
+    }
+    if (keys_told >= 100) return;
+    for (int k = 0; k < PART; k++) {
+      int vk = FIRST + keys_at;
+      if (++keys_at > LAST - FIRST) keys_at = 0;
+      if (vk == NEXT || vk == PREVIOUS) continue;
+      bool down = (key_state(vk) & 0x8000) != 0, was = keys_seen[(vk - FIRST) >> 5] >> ((vk - FIRST) & 31) & 1;
+      if (down == was) continue;
+      keys_seen[(vk - FIRST) >> 5] ^= 1u << ((vk - FIRST) & 31);
+      if (keys_told < 100) { keys_told++; LOG("[wheel] Windows knows the key %x as %s", vk, down ? "down" : "up"); }
+    }
+  }
+  bool shown_now() const { return last.layoutState == 3 || last.layoutState == 4; }
+  /* see behind_not. Where the unit takes the app away it says so 0.5 to 1.3 s before the end */
+  int sent_away() const { return last.layoutState == 7 || (will_at && GetTickCount() - will_at < 3000); }
+
   /* everything sent to the window comes past here first */
   bool eventFilter(QObject *, QEvent *e) override
   {
@@ -255,8 +329,8 @@ public:
     if (!key) return false;
     if (k->isAutoRepeat()) return true;
     /* at times only the end of a press is told */
-    if (type == QEvent::KeyPress) { pressed = key; session_key(key); }
-    else { if (pressed != key) session_key(key); pressed = 0; }
+    if (type == QEvent::KeyPress) { pressed = key; keyed(key); }
+    else { if (pressed != key) keyed(key); pressed = 0; }
     return true;
   }
 
@@ -290,10 +364,11 @@ public:
     if (!sysui) return;
     SystemUI_LayoutInfo l = sysui->getWidgetAttribute();
     int now = l.layoutState == 2 ? 1 : 2;
-    if (described != now) { described = now; describe(sysui, now == 1); }
+    if (described != now) { described = now; tile_news(said); describe(sysui, now == 1); }
     if (changing && l.layoutState != 3 && l.layoutState != 4) return;      /* on its way out: as it is until onDid */
     if (l.x != last.x || l.y != last.y || l.width != last.width || l.height != last.height || l.secondaryY != last.secondaryY || l.layoutState != last.layoutState) {
       if (last.layoutState == 4 && l.layoutState != 4 && pages) { pages = 0; set("pages", 0); }      /* next time it opens with the phone's picture again */
+      if (last.layoutState == 4 && l.layoutState != 4) radio_page = false, set("radioPage", 0);
       last = l;
       LOG("[view] layout x=%d y=%d w=%d h=%d free from %d,%d state=%u", l.x, l.y, l.width, l.height, l.secondaryX, l.secondaryY, l.layoutState);
       place(l);
@@ -330,13 +405,22 @@ public:
         if (part > 10000) { part = 10000; h = w * g_set.full_h / g_set.full_w; }
       }
     }
+    /* the warning about calls: a strip above the picture, into the rest of which the phone fits itself, as in the small view */
+    int strip = warn_on && on && !video_plane() && h > 104 + 200 ? 104 : 0, strip_y = y;
+    /* and below that the car's radio: its station, and two buttons (tuner.c) */
+    int bar = told_bar > 0 && on && !video_plane() && h - strip > 72 + 200 ? 72 : 0;
+    set("warnY", strip ? strip_y : -1); set("stationY", bar ? strip_y + strip : -1);
+    strip += bar;
+    /* a bar that goes by itself: the phone is not told of it, as it would draw all of its screen anew each time, black in between (in a car). Its whole picture is a twelfth lower as long as the bar is there */
+    int unsaid = bar && !small && g_set.station_bar == 2 ? bar : 0;
+    if (strip) { y += strip; h -= strip; part = part * (h + unsaid) / (h + strip); }
     set("viewX", x); set("viewY", y); set("viewWidth", w); set("viewHeight", h);
     int ky = y + edge, fx = x + w - edge - knob, gx = fx - edge - knob;
     set("knobSize", knob); set("knobY", ky); set("fullX", fx); set("gearX", gx);
     if (open) session_part(part);
     session_screen(open);
     if (small && on) screen_holes(gx + knob / 2, ky + knob / 2, fx + knob / 2, ky + knob / 2, knob / 2 - 1, told_radio > 0); else screen_holes(0, 0, 0, 0, 0, 0);
-    if (on) screen_place(x, y, w, h, part); else screen_place(0, 0, 0, 0, 10000);
+    if (on && !(radio_page && !small)) screen_place(x, y, w, h, part); else screen_place(0, 0, 0, 0, 10000);
     if (small != smaller) { smaller = small; if (on) { LOG("[view] the phone's picture is now %dx%d at %d,%d", w, h, x, y); view->quickWindow()->update(); } }
     if (on != shown) { shown = on; LOG("[view] the phone's picture is %s", on ? "on the screen" : "not shown"); view->quickWindow()->update(); }
     plane();
@@ -375,7 +459,7 @@ private:
    * and sixty of them a second can be shown. The beat of 20 ms, a coarse one, let through fifty at best */
   void onPicture()
   {
-    if (allowed && shown == 1 && !video_plane() && seen != video_pictures) { seen = video_pictures; view->quickWindow()->update(); }
+    if (allowed && shown == 1 && !video_plane() && seen != video_pictures && !(radio_page && last.layoutState == 4)) { seen = video_pictures; view->quickWindow()->update(); }
   }
   void onBeat()
   {
@@ -385,9 +469,10 @@ private:
     onPicture();
     session_touch_tick();
     words_beat();
+    wheelWatch();
     if (beats % 10 == 0) news();
     if (beats % 5 == 0) permit_beat();
-    if (beats % 50 == 0) slept();
+    if (beats % 50 == 0) { slept(); if (described == 1 && tile_news(said)) describe(sysui, true); }
     fullByItself();
     if (beats % 100 == 0) thread_mine("window");
     if (++beats % 3000 == 0) LOGD("[view] %u frames drawn, state %u", frames, last.layoutState);
@@ -442,6 +527,7 @@ private:
     tick = t; clock = c;
     if (!woke) return;
     LOG("[view] %d s by the ticks and %d s by the clock have gone by at once", ticks_gone, clock_gone);
+    usb_resumed();
     startedByCar("the unit has slept");
   }
 
@@ -461,6 +547,14 @@ private:
     if (!same(cover, cover_said)) { set("cover", cover); memcpy(cover_said, cover, sizeof cover); }
     if (u.sign != said.sign) set("sign", u.sign);
     if (u.guiding != said.guiding) set("guiding", u.guiding);
+    {
+      if (!u.projecting) warn_gone = 0;                /* the next phone is told anew */
+      int lost = radio_lost();
+      if (!lost) lost_gone = 0;
+      int w = lost && !lost_gone && u.projecting ? 2 : !g_set.calls_quiet && !warn_gone && u.projecting && session_calls_missing();
+      if (w != warn_on) { LOG("[view] the warning that %s %s", (w ? w : warn_on) == 2 ? "the app has to be opened anew for its sound" : "the phone is not in the car's Bluetooth", w ? "is shown" : "goes"); warn_on = w; set("warnLost", w == 2); show(); view->quickWindow()->update(); }
+    }
+    tellStation();
     if (radio_state() != told_radio) { told_radio = radio_state(); set("carAudio", told_radio); show(); view->quickWindow()->update(); }      /* the third button on the small view comes or goes */
     if (u.playing != said.playing) set("playing", u.playing);
     if (u.identity != said.identity) set("identity", u.identity);
@@ -471,9 +565,6 @@ private:
     if (session_map_low() != room_said) { room_said = session_map_low(); set("songRoom", room_said); }
     static int hud_said = 0;
     if (hud_trouble() != hud_said) { hud_said = hud_trouble(); set("hudTrouble", hud_said); }
-    static int test_said = TEST_NONE;
-    int left = hud_test_left();
-    if (left != test_said) { test_said = left; set("hudTestLeft", left); }
     if (car_display_view() != view_said) { view_said = car_display_view(); set("mapView", view_said); }
     if (net_waits() != told_waits) { told_waits = net_waits(); set("byItself", told_waits); }
     static int air_said = 0;
@@ -481,6 +572,9 @@ private:
     if (air != air_said) { air_said = air; set("air", air_said); }
     if (!same(u.phone, said.phone)) set("phone", u.phone);
     if (u.stage != said.stage) set("stage", u.stage);
+    if (u.connected && !said.connected && pages) {      /* a phone that comes has its picture at once: in a car the pages stayed, green and connected, until a button was pressed */
+      pages = 0; set("pages", 0); LOG("[view] a phone connects: its picture comes, the pages are put away"); show();
+    }
     if (u.connected != said.connected) set("connected", u.connected);
     if (u.projecting != said.projecting) set("projecting", u.projecting);
     if (u.video_bad != said.video_bad) set("videoBad", u.video_bad);
@@ -494,12 +588,60 @@ private:
 
   static int resolution() { return video_plane() ? g_set.lines_30 : g_set.portrait && g_set.resolution != 480 && !ihu30() ? 1280 : g_set.resolution; }     /* as the page has it, see command 3 */
 
+  /* The page with the car's radio, in full screen. The phone is not told of it: it goes on drawing its map, of which nothing is shown, so that it is there at once afterwards and is not drawn anew */
+  void radioPage(bool on)
+  {
+    if (on == radio_page || (on && (!said.projecting || said.video_bad || video_plane()))) return;
+    radio_page = on; radio_gone = 0;
+    LOG("[view] the page with the radio %s", on ? "opens" : "closes");
+    if (on) tellPage();
+    set("radioPage", on);
+    show(); view->quickWindow()->update();
+  }
+  void tellPage()
+  {
+    static char rows[12000], was_rows[12000], words[200], was_words[200], name[64], was_name[64], line[16], was_line[16];
+    static int was_now, was_how;
+    int now = 0, how = tuner_page(rows, sizeof rows, &now, words, sizeof words), list = 0, lists = tuner_lists(&list);
+    if (!how || !said.projecting) { if (radio_gone++ > 15) radioPage(false); return; }      /* three seconds: directions may come between */
+    radio_gone = 0;
+    tuner_plays(name, sizeof name, line, sizeof line);
+    bool other = now != was_now || how != was_how || list != told_list || lists != told_lists;
+    if (!same(rows, was_rows)) { memcpy(was_rows, rows, sizeof rows); set("radioRows", rows); other = true; }
+    if (!same(words, was_words)) { memcpy(was_words, words, sizeof words); set("radioText", words); other = true; }
+    if (!same(name, was_name)) { memcpy(was_name, name, sizeof name); set("radioName", name); other = true; }
+    if (!same(line, was_line)) { memcpy(was_line, line, sizeof line); set("radioLine", line); other = true; }
+    if (!other) return;
+    was_now = now; was_how = how; told_list = list; told_lists = lists;
+    set("stationList", list); set("stationLists", lists); set("radioNow", now); set("radioState", how);
+    view->quickWindow()->update();
+  }
+
+  void tellStation()
+  {
+    if (radio_page) tellPage();
+    static char name[64], line[16], was_name[64], was_line[16];
+    station_small(last.layoutState == 3);
+    int band = 0, how = tuner_bar(&band, name, sizeof name, line, sizeof line, last.layoutState == 3), list = 0, lists = tuner_lists(&list);
+    if (how && (list != told_list || lists != told_lists)) { told_list = list; told_lists = lists; set("stationList", list); set("stationLists", lists); view->quickWindow()->update(); }
+    if (how && how == told_bar && band == told_band && same(name, was_name) && same(line, was_line)) return;
+    if (!how && !told_bar) return;
+    bool comes = !how != !told_bar;
+    told_bar = how; told_band = band; memcpy(was_name, name, sizeof name); memcpy(was_line, line, sizeof line);
+    set("stationState", how); set("stationBand", band); set("stationName", name); set("stationLine", line);
+    if (comes) { LOG("[view] the bar with the car's station %s", how ? "comes" : "goes"); show(); }
+    view->quickWindow()->update();
+  }
+
   void showSettings()
   {
+    set("stationBar", g_set.station_bar); set("mapStation", g_set.map_station);
+    set("songCover", g_set.song_cover);
     told_size = resolution(); told_taken = settings_taken;
     set("resolution", resolution()); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", plane_held() || (old_unit() && clusterout_held())); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full); set("transparency", g_set.card_transparency); set("picturesAhead", g_set.unacked); set("mapArea", g_set.live_area); set("voiceSource", g_set.guidance_source); set("voiceVolume", g_set.voice_volume); set("turnPictures", g_set.turn_pictures); set("carPosition", g_set.car_position); set("hudGuidance", g_set.hud_guidance); set("hudBand", g_set.hud_band); set("hudSeconds", g_set.hud_seconds); set("keepRadio", g_set.keep_radio); set("turnCard", g_set.map_card); set("oldUnit30", old_unit()); set("fixedPicture", video_plane()); set("mapWidth", g_set.live_w); set("mapHeight", g_set.live_h);
     set("version", APP_VERSION);
-    set("mapSong", g_set.map_song); set("songAlone", g_set.song_alone); set("mapZoom", (g_set.live_dpi * 100 + 70) / 140); set("mapTouch", g_set.live_touch); set("hotspot", g_set.hotspot); set("wirelessAuto", g_set.wireless_auto); set("voiceLater", guide_later()); set("mapSmooth", g_set.map_smooth); set("micClaim", g_set.mic_claim);
+    if (!words_said) { words_said = true; set("wording", lang_words()); }
+    set("mapSong", g_set.map_song); set("songAlone", g_set.song_alone); set("mapZoom", (g_set.live_dpi * 100 + 70) / 140); set("mapTouch", g_set.live_touch); set("hotspot", g_set.hotspot); set("wirelessAuto", g_set.wireless_auto); set("callsQuiet", g_set.calls_quiet); set("voiceLater", guide_later()); set("micClaim", g_set.mic_claim); set("mapSmooth", g_set.map_smooth);
   }
 
   void watch()
@@ -526,10 +668,19 @@ private:
   int beat;                                            /* the timer of onBeat */
   int quick;                                           /* the timer of onPicture, 0: not running */
   unsigned beats, seen;
-  int described;                                       /* the tile: 0 to be given, 1 name and picture, 2 empty */
+  int described;                                       /* the tile: 0 to be given, 1 what plays or the name, and the picture, 2 empty */
   unsigned told_keys, logs_seen;
+  bool words_said = false;
   int pressed;
   bool touches;
+  bool radio_page = false;
+  int radio_gone = 0;
+  int told_list = 0, told_lists = 0;                   /* see tuner_lists */
+  bool keys_down[2] = { false, false };                /* wheelWatch */
+  u32 keys_seen[6] = { 0, 0, 0, 0, 0, 0 };
+  int keys_at = 0, keys_told = 0;
+  u32 will_at = 0;                                     /* when the unit said last that the place changes */
+  int told_bar, told_band;                             /* the bar with the station, see tuner_bar */
   int told_radio;                                      /* whose sound plays, as the page has it */
   int mouse_only, shown, told_size, told_waits, address_high;
   u32 told_taken;
@@ -595,6 +746,8 @@ static bool load_ivi()
 
 AutoShell *shell_start(QQuickView *view)
 {
+  HANDLE core = LoadLibraryW(L"coredll.dll");
+  key_state = core ? (key_state_fn)GetProcAddressW(core, L"GetAsyncKeyState") : 0;
   QIVIBuiltInSystemUI *sysui = load_ivi() ? new (ihu_alloc(1024)) QIVIBuiltInSystemUI() : 0;
   shell_meta.d.superdata = qobject_meta_import;
   AutoShell *shell = new (ihu_alloc(sizeof(AutoShell) + 64)) AutoShell(view, sysui);
@@ -611,6 +764,8 @@ AutoShell *shell_start(QQuickView *view)
   }
   return shell;
 }
+
+int shell_sent_away(AutoShell *shell) { return shell->sent_away(); }
 
 void shell_qml_loaded(AutoShell *shell)
 {

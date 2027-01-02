@@ -48,6 +48,9 @@ struct aa {
   identity id;
   tls tls;
   int stage, tls_on, plain_done, greeted_again, talking, voice_try, bluetooth_asked;
+  char phone_bt[18];                                   /* the phone's own address in Bluetooth, as it told it with its question; never in a log */
+  u8 flight[8192];                                     /* what TLS says in one go, see push_tls */
+  u32 flight_n;
   u32 voice_at;
   /* coming in */
   u8 frame[8 + 65536];
@@ -193,7 +196,23 @@ static void post(aa *s, int ch, int flags, int id, const u8 *p, int n)
   s->host.wake(s->host.ctx);
 }
 static void send_pb(aa *s, int ch, int id, const pbw *w) { post(s, ch, F_CRYPT, id, w->b, w->n); }
-static void send_tls(void *ctx, const u8 *p, u32 n) { post(ctx, CH_CONTROL, 0, M_TLS, p, (int)n); }
+static void flush_tls(aa *s) { if (s->flight_n) post(s, CH_CONTROL, 0, M_TLS, s->flight, (int)s->flight_n); s->flight_n = 0; }
+static void send_tls(void *ctx, const u8 *p, u32 n)
+{
+  aa *s = ctx;
+  if (n > sizeof s->flight - s->flight_n) flush_tls(s);
+  if (n > sizeof s->flight) { post(s, CH_CONTROL, 0, M_TLS, p, (int)n); return; }
+  memcpy(s->flight + s->flight_n, p, n);
+  s->flight_n += n;
+}
+/* What TLS says in one go is one message, however many records it is: an ATOTO CB6A (a box that is a phone to the car) answered the first of
+ * three with status -3, seen on a cable. */
+static int push_tls(aa *s, const u8 *p, u32 n, void (*got)(void *, const u8 *, u32))
+{
+  int bad = tls_push(&s->tls, p, n, send_tls, got);
+  flush_tls(s);
+  return bad;
+}
 static void discard(void *ctx, const u8 *p, u32 n);
 static void send_int(aa *s, int ch, int flags, int id, int field, int v)
 {
@@ -280,7 +299,7 @@ static void more_of_map(const aa_config *c, pbw *v, int field)      /* the same 
 {
   int cw = AA_MAP_W, ch = AA_MAP_H;
   if (c->map_pic_w) aa_map_coded(c->map_pic_w, c->map_pic_h, &cw, &ch);
-  more_of_it(v, field, cw - map_wide(c), c->map_pic_w ? ch - c->map_pic_h : 0, c->map_edge_x, c->map_edge_top, c->map_edge_y, 5, c->map_theme ? c->map_theme : -1);      /* the turns are shown by us: the phone need not draw them on it */
+  more_of_it(v, field, cw - map_wide(c), c->map_pic_w ? ch - c->map_pic_h : 0, c->map_edge_x, c->map_edge_top, c->map_edge_y, c->protocol >= 43 && !c->map_turn ? 1 : 5, c->map_theme ? c->map_theme : -1);      /* 5: the turns are shown by us, the phone need not draw them on it. Below 4.3 a phone draws its card all the same */
 }
 
 static int theme(aa *s) { return (s->conf.ui_theme == 1 || s->conf.ui_theme == 2) && s->conf.protocol >= 43 ? s->night ? 2 : 1 : 0; }
@@ -448,12 +467,13 @@ static void on_control(aa *s, int ch, int id, const u8 *p, u32 n)
     if (!s->id.key_type) say(s, AA_ERROR, "[aa] we have no certificate to show");
     set_stage(s, AA_TLS, 0);
     tls_start(&s->tls, &s->id, s->conf.seed, tls_log, s);
-    if (tls_push(&s->tls, 0, 0, send_tls, discard) < 0) set_stage(s, AA_FAILED, tls_error(&s->tls, t, sizeof t));
+    s->flight_n = 0;
+    if (push_tls(s, 0, 0, discard) < 0) set_stage(s, AA_FAILED, tls_error(&s->tls, t, sizeof t));
     return;
   }
   case M_TLS:
     if (s->stage != AA_TLS) { say(s, AA_ERROR, "[aa] TLS data at the wrong time"); return; }
-    if (tls_push(&s->tls, p, n, send_tls, discard) < 0)      /* what a phone sends encrypted right behind its handshake is not sent back to it in the open */ { set_stage(s, AA_FAILED, tls_error(&s->tls, t, sizeof t)); return; }
+    if (push_tls(s, p, n, discard) < 0)      /* what a phone sends encrypted right behind its handshake is not sent back to it in the open */ { set_stage(s, AA_FAILED, tls_error(&s->tls, t, sizeof t)); return; }
     if (!tls_ready(&s->tls)) return;
     say(s, AA_INFO, "[tls] encrypted: %s; our certificate was %s", tls_cipher(&s->tls, t, sizeof t), s->tls.asked ? "asked for" : "NOT asked for");
     pb_int(&w, 1, 0);
@@ -706,12 +726,15 @@ static void bluetooth_answer(aa *s)
 }
 static void on_bluetooth(aa *s, int id, const u8 *p, u32 n)
 {
-  (void)p; (void)n;                                    /* its own address, and how it would pair */
+  pbr r;                                               /* its own address, and how it would pair */
   if (id != 0x8001) return;
+  pb_read(&r, p, n);
+  while (pb_next(&r)) if (r.field == 1 && r.type == 2 && r.len == 17) { memcpy(s->phone_bt, r.data, 17); s->phone_bt[17] = 0; }
   say(s, AA_INFO, "[aa] the phone asks for the car's Bluetooth, for calls: %s", s->conf.bluetooth_waits ? "it is to wait until the car has one there" : "it may connect");
   s->bluetooth_asked = 1;
   bluetooth_answer(s);
 }
+void aa_phone_bluetooth(aa *s, char out[18]) { memcpy(out, s->phone_bt, 18); out[17] = 0; }
 void aa_calls(aa *s)
 {
   if (!s->conf.bluetooth_waits) return;
@@ -869,7 +892,7 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
       else if (r.field == 5) number = (int)r.v; else if (r.field == 6) angle = (int)r.v;
     leave_at(s, what >= 11 && what <= 13, number, angle, t);
     turn_picture(s, id, p, n, 0, 0);
-    event(s, AA_EV_TURN, old_sign(s, what, side), what == 12 ? 3 : 1, t);
+    event(s, AA_EV_TURN, old_sign(s, what, side), what == 12 ? 3 : what == 1 ? 5 : 1, t);
   } else if (id == 0x8005) {
     int m = (int)pb_get(p, n, 1, 0), shown = (int)pb_get(p, n, 3, 0), unit = (int)pb_get(p, n, 4, 0);
     if (shown > 0 && unit > 0 && unit < 8) {               /* as the phone shows it, in its own unit, in thousandths */
@@ -894,7 +917,7 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
       if (is_round(what) && inner(r.data, r.len, 4, &q) && inner(q.data, q.len, 1, &x)) copy_text(cue, sizeof cue, &x);
       if (cue[0] && !str_eq(cue, t)) { bare_text(bare, sizeof bare, cue); say(s, AA_DETAIL, "[aa] the words for this roundabout, letters as x: %s", bare); }
     }
-    event(s, AA_EV_TURN, new_sign(s, what), what == 44 || what == 46 ? 3 : 1, t);      /* Waze tells a roundabout in two steps, 45 the way in and 46 the way out, with no exit in either */
+    event(s, AA_EV_TURN, new_sign(s, what), what == 44 || what == 46 ? 3 : what == 1 ? 5 : 1, t);      /* Waze tells a roundabout in two steps, 45 the way in and 46 the way out, with no exit in either */
     lanes(s, r.data, r.len);
   } else if (id == 0x8007) {
     if (inner(p, n, 1, &r) && inner(r.data, r.len, 1, &q)) {
@@ -915,12 +938,14 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
   }
 }
 
+static int seconds(const u8 *p, u32 n, int field) { u64 v = pb_get(p, n, field, 0); return v < 360000 ? (int)v : 0; }      /* under a hundred hours, or it is no time of a song */
 static void on_playback(aa *s, int id, const u8 *p, u32 n)
 {
   char t[160];
   pbr r;
-  if (id == 0x8001) event(s, AA_EV_PLAYING, pb_get(p, n, 1, 0) == 2, 0, 0);
+  if (id == 0x8001) event(s, AA_EV_PLAYING, pb_get(p, n, 1, 0) == 2, seconds(p, n, 3), 0);
   if (id == 0x8003) {
+    event(s, AA_EV_SONG, 3, seconds(p, n, 6), 0);
     for (int i = 0; i < 3; i++) { t[0] = 0; if (inner(p, n, 1 + i, &r)) copy_text(t, sizeof t, &r); event(s, AA_EV_SONG, i, 0, t); }
     if (inner(p, n, 4, &r)) s->host.cover(s->host.ctx, r.data, r.len); else s->host.cover(s->host.ctx, 0, 0);
   }
@@ -1003,7 +1028,7 @@ static void on_frame(aa *s, int ch, int flags, u32 total, const u8 *p, u32 n)
   }
   if (flags & F_CRYPT) {
     if (!s->tls_on) { s->n.foreign++; say(s, AA_ERROR, "[aa] an encrypted frame before TLS is up: is another program talking to the phone as well?"); return; }
-    if (tls_push(&s->tls, p, n, send_tls, drop ? discard : collect) < 0) { set_stage(s, AA_FAILED, tls_error(&s->tls, t, sizeof t)); return; }
+    if (push_tls(s, p, n, drop ? discard : collect) < 0) { set_stage(s, AA_FAILED, tls_error(&s->tls, t, sizeof t)); return; }
   } else if (!drop) collect(s, p, n);
   if (drop || !live(s) || !(flags & F_LAST)) return;
   channel *c = &s->ch[ch];
@@ -1072,7 +1097,7 @@ void aa_start(aa *s, const aa_config *c)
 {
   u32 now = s->host.ms(s->host.ctx);
   s->conf = *c;
-  s->have = 0; s->tls_on = 0; s->plain_done = 0; s->greeted_again = 0; s->talking = 0; s->voice_try = 0; s->bluetooth_asked = 0; s->ping_open = 0; s->first = s->last = 0;
+  s->have = 0; s->tls_on = 0; s->plain_done = 0; s->greeted_again = 0; s->talking = 0; s->voice_try = 0; s->bluetooth_asked = 0; s->phone_bt[0] = 0; s->ping_open = 0; s->first = s->last = 0;
   s->kinds = 0;
   s->map_on = 1; s->map_set = 0; s->map_told = -1; s->map_at = 0; s->map_edges = 0;
   s->below = s->below_told = 0; s->layout_at = 0; s->theme_at = s->sent_at = s->video_at = 0;
