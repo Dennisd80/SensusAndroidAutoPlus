@@ -186,7 +186,9 @@ int strip_set(int sign, const u8 *picture, int angle, const char *distance, cons
 }
 
 static u32 look;                                       /* counts how often what strip_solid speaks of has changed */
-static int light, alone;
+static int light, alone, one_line;
+void strip_one_line(int on) { if (one_line != on) { look++; song_waits = 1; } one_line = on; }
+static int song_y(void) { return alone ? ALONE_Y : one_line ? STATION_Y : SONG_Y; }      /* where the map ends */
 void strip_light(int on) { if (light != on) song_waits = 1; light = on; }      /* written anew in the other colours */
 
 /* ---- the ground of the song alone: plain, or its cover over all of it, out of focus and dark enough for white letters ----
@@ -261,6 +263,13 @@ int strip_song(const char *title, const char *artist, const u32 *art, u32 number
   if (!plays) return 0;
   dot = song_dot; high = SONG_H;
   lay_ground(dot, SONG_H, ALONE_Y);
+  if (one_line && !alone) {
+    char all[sizeof t + sizeof a + 8];
+    fmt(all, sizeof all, "%s%s%s", t, t[0] && a[0] ? " \xC2\xB7 " : "", a);
+    int wide = room_for(&road_font, all), from = wide < STRIP_W - 2 * SONG_IN ? (STRIP_W - wide) / 2 : SONG_IN;
+    song_waits |= write_line(2, &road_font, all, from, 6, STRIP_W - SONG_IN, by_day() ? PRINT : INK, 0);
+    return 1;
+  }
   int x = SONG_IN, y = (SONG_H - SMALL_H - (t[0] && a[0] ? 38 : 0)) / 2;
   if (number) {
     for (int j = 0; j < SONG_ART; j++) for (int i = 0; i < SONG_ART; i++) dot[(SONG_H - SONG_ART) / 2 + j][SONG_IN + i] = 0xFF000000u | (art[j * SONG_ART + i] & 0xFFFFFF);
@@ -297,12 +306,12 @@ int strip_timed(int y) { return alone && y >= TIME_Y && y < TIME_Y + TIME_H; }
 u32 strip_time_look(void) { return time_look; }
 
 void strip_alone(int on) { if (alone != on) { look++; song_waits = 1; } alone = on; }
-int strip_solid(int y) { return alone || (plays && y >= SONG_Y); }
+int strip_solid(int y) { return alone || (plays && y >= song_y()); }
 u32 strip_look(void) { return look + 1; }                /* never 0 */
 
 void strip_row(int y, u32 *line, int from, int to)
 {
-  int at = alone ? ALONE_Y : SONG_Y, below = strip_solid(y);      /* there the map ends */
+  int at = song_y(), below = strip_solid(y);      /* there the map ends */
   if (below && on_cover()) ground_row(y, line, from, to);
   else if (below) for (int x = from; x < to; x++) line[x] = 0xFF000000u | (by_day() ? PAPER : DARK);
   if (plays && timed && strip_timed(y)) { for (int i = 0, x = STRIP_X; i < STRIP_W; i++, x++) if (x >= from && x < to) line[x] = time_dot[y - TIME_Y][i]; return; }

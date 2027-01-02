@@ -2,7 +2,7 @@
  * has a queue for what it is asked, up to forty of them, with a list of whose they are, and there is one more for what they tell the unit's menu, HMIManager. The last one that was said stays
  * there until the next. While the car's own sound plays all of this is looked at a thousand times a second, and the log gets who is asked which function, and what the radio is asked and answers.
  * So a drive with the radio on, with the buttons on the wheel and on the radio's own page, shows which call belongs to a button and where the station's name is to be read.
- * Nothing is ever written there, and nobody is asked for anything.
+ * Nothing is ever written there, and nobody is asked for anything. What the radio says goes to tuner.c too, which keeps the stations.
  *
  * Of the radio's program the words and the texts are written down, as these are stations. Of all others only the numbers of the functions, and how a text looks, with letters as x and digits
  * as 0: there may be names, streets and numbers of people in them.
@@ -19,17 +19,19 @@
 
 #define PLACES 40
 #define BYTES 0x10410u                                 /* each queue */
-#define KEPT 96                                        /* so many words of a question or an answer are looked at */
+#define KEPT 128                                       /* so many words of a question or an answer are looked at */
 #define HEAD 64                                        /* of what is told to the menu, to see that it is new */
 #define TOLD 900                                       /* so many lines in one run */
 #define KEYS 1024
 
 static const volatile u32 *place[PLACES], *events, *list;
 static char name[PLACES][20];
-static u8 radio[PLACES];
+static u8 radio[PLACES], values[PLACES];               /* values: of what it is asked the small numbers are written down too */
 static int there, lines;
 static volatile u32 wanted;                            /* when the car's own sound was last seen to play */
 static volatile int source, begun;
+
+int station_radio(void) { for (int i = 0; i < PLACES; i++) if (str_eq(name[i], "RADIO")) return i; return -1; }      /* the number of its queue, -1: not known */
 
 static const volatile u32 *memory(const wchar_t *w, u32 bytes)      /* 0 if nobody has made it. Behind its size */
 {
@@ -58,6 +60,7 @@ static void names(void)                                /* the list may grow for 
     for (; k < 19 && w[k] > 32 && w[k] < 127; k++) name[i][k] = (char)w[k];
     name[i][k] = 0;
     radio[i] = (u8)(has(name[i], "RADIO") || has(name[i], "TUNER") || has(name[i], "DAB") || has(name[i], "AMFM"));
+    values[i] = (u8)(str_eq(name[i], "AMM") || str_eq(name[i], "HMIMANAGER") || str_eq(name[i], "VEHICLEFUNCTION") || str_eq(name[i], "QTARBITER"));
   }
   known = n;
   for (int i = 0; i < n && o < (int)sizeof t - 40; i++) o += fmt(t + o, (int)sizeof t - o, "%s%d %s%s", i ? ", " : "", i, name[i], radio[i] ? " (the radio)" : "");
@@ -126,6 +129,56 @@ static u32 sum(const u32 *m, u32 n, u32 s) { for (u32 i = 0; i < n; i++) s = (s 
 
 static void row(const u32 *m, u32 n, char *out, int cap) { int o = 0; out[0] = 0; for (u32 i = 0; i < n && o < cap - 12; i++) o += fmt(out + o, cap - o, "%s%x", i ? " " : "", m[i]); }
 
+/* The list of the radio's stations could be asked for, without its page being opened: 6002d chooses one, 6002e has how many there are, 60031 their numbers and 60033 what is known of one. Only the
+ * very words of such a question are to be sent, and as many: so the first ones of each are kept in the log as a whole, and the first answers */
+static void entire(u32 f, const u32 *m, u32 n, u32 bytes, int answer)
+{
+  static u8 told[2][16];
+  static char v[420];
+  if (f < 0x6002C || f > 0x60036 || told[answer][f - 0x6002C] >= (f == 0x60033 ? 6 : 12)) return;      /* the page with the favourites may come after the two others */
+  told[answer][f - 0x6002C]++;
+  for (u32 at = 0; at < n; at += 32) { row(m + at, n - at < 32 ? n - at : 32, v, sizeof v); LOG("[station] in full, %s %x, %u bytes, from word %u: %s", answer ? "the answer to" : "the question", f, bytes, at, v); }
+}
+
+/* A button on the wheel. In the small view none of this tells which one it was: AMM is asked 90009, as with every button of the unit that is about sound, louder and softer too, and the radio is asked
+ * nothing. So all that is said from a third of a second before such a question until half a second after it goes to the log, for some presses in the small view and some in full screen, where the
+ * radio is told which way, to be laid beside each other. Numbers that may be letters are left out, and nothing is told of the phone, the way and the networks but that they were asked */
+#define MOMENTS 256
+#define PRESSES(small) ((small) ? 10 : 4)              /* in one run */
+static struct { u32 at, w[9]; short who; u8 kind, n; char what[30]; } moment[MOMENTS];      /* kind: 0 asked, 1 answered, 2 told to the menu */
+static u32 moments, pressed;
+static volatile int small_view;
+static int quiet_one(int i) { return str_eq(name[i], "BT") || str_eq(name[i], "TEL") || str_eq(name[i], "NAVI") || str_eq(name[i], "WLAN") || str_eq(name[i], "HFTINFORMATION"); }
+static void note(int who, int kind, u32 f, const u32 *m, u32 n, const char *what)
+{
+  __typeof__(*moment) *e = &moment[moments++ % MOMENTS];
+  e->at = GetTickCount(); e->who = (short)who; e->kind = (u8)kind; e->w[0] = f;
+  if (who >= 0 && quiet_one(who)) n = 0;
+  e->n = (u8)(n < 8 ? n : 8);
+  for (u32 k = 0; k < e->n; k++) e->w[1 + k] = m[k] > 0xFFFF ? 0xFFFFFFFFu : m[k];
+  e->what[0] = 0;
+  if (what) fmt(e->what, sizeof e->what, "%s", what);
+  if (kind == 0 && f == 0x90009 && !pressed) pressed = e->at | 1;
+}
+static void press_told(void)
+{
+  static int told[2];
+  static char v[200];
+  int small = small_view;
+  u32 now = GetTickCount(), from = pressed - 330;
+  if (!pressed || now - pressed < 500) return;
+  pressed = 0;
+  if (told[small] >= PRESSES(small)) return;
+  told[small]++;
+  LOG("[press] %d in %s, a button about sound", told[small], small ? "the small view" : "full screen");
+  for (u32 i = moments > MOMENTS ? moments - MOMENTS : 0; i < moments; i++) {
+    __typeof__(*moment) *e = &moment[i % MOMENTS];
+    if ((int)(e->at - from) < 0) continue;
+    row(e->w + 1, e->n, v, sizeof v);
+    LOG("[press] %d: %d ms %s %s %x%s %s", told[small], (int)(e->at - from) - 330, e->who < 0 ? "menu" : name[e->who], e->kind == 2 ? "told" : e->kind ? "answers" : "asked", e->w[0], e->what, v);
+  }
+}
+
 static void look(int i)
 {
   static struct { u32 word, state, asked, answer; } was[PLACES];
@@ -136,19 +189,29 @@ static void look(int i)
   if (word == was[i].word && state == was[i].state) return;
   if (!n || n > KEPT) n = n ? KEPT : radio[i] ? KEPT : 8;
   for (u32 k = 0; k < n; k++) m[k] = q[4 + k];         /* first of all: the next one may follow within a millisecond */
+  if (radio[i]) for (u32 k = 0; k < n; k++) if (m[k] != q[4 + k]) return;      /* it did: again at once */
   int asked = state ? state == 1 || state == 2 : m[0] >> 16 != 0, fresh = word != was[i].word || (asked && state && !was[i].state);
   was[i].word = word; was[i].state = state;
   if (asked) {
     if (!fresh || !(m[0] >> 16)) return;
     was[i].asked = m[0];
+    note(i, 0, m[0], m + 1, q[1] / 4 && q[1] / 4 <= n ? q[1] / 4 - 1 : 0, 0);
     if (radio[i]) {
+      tuner_asked(m[0]);
+      if (state && q[1] / 4) entire(m[0], m, n, q[1], 0);
       u32 k = q[1] / 4 && q[1] / 4 < 24 ? q[1] / 4 : 12;
       if (!worth(sum(m, k < n ? k : n, 0x811C9DC5u), 40)) return;
       row(m + 1, (k < n ? k : n) - 1, v, sizeof v); texts(m, k < n ? k : n, 1, t, sizeof t);
       LOG("[station] %s (%d) is asked %x: %s%s%s", name[i], i, m[0], v, t[0] ? "; " : "", t);
+    } else if (values[i]) {                            /* which of these is a button on the wheel? Small numbers only: others may be letters */
+      u32 k = q[1] / 4 && q[1] / 4 < 8 ? q[1] / 4 : 4;
+      for (u32 j = 1; j < k; j++) if (m[j] > 0xFFFF) m[j] = 0xFFFFFFFFu;
+      if (worth(sum(m, k, (u32)i), 24)) { row(m + 1, k - 1, v, sizeof v); LOG("[station] %s (%d) is asked %x: %s", name[i], i, m[0], v); }
     } else if (worth(m[0] * 31 + (u32)i, 12)) LOG("[station] %s (%d) is asked %x", name[i], i, m[0]);
     return;
   }
+  if (radio[i]) { tuner_heard(was[i].asked, m, n); if (state == 4) entire(was[i].asked, m, n, n * 4, 1); }
+  if (!tuner_reading()) note(i, 1, was[i].asked, m, n, 0);
   if (i == 14) return;                                 /* the driver display: turns, most of them ours */
   int o = texts(m, n, radio[i], t, sizeof t);
   u32 s = sum(m, n, (u32)i);
@@ -198,6 +261,13 @@ static void listen(void)                               /* what is told to the me
     at = end;
     if (last[k] == all && (!written || at <= old)) continue;      /* it is still the one from before */
     last[k] = all;
+    note(-1, 2, kind == 1 ? m[from + 2] & 0xFFFF : 0, 0, 0, what);
+    if (kind == 3 && len && len < 40 && str_eq(who, "RADIO")) {
+      int r = station_radio();
+      char say[40];
+      if (word_of(m, from + 2, n, say, sizeof say)) tuner_told(what, say, r >= 0 && place[r] ? place[r][5] : 0, r >= 0 && place[r] ? place[r][6] : 0);
+    }
+    if (mine && str_eq(what, "TextInfoUpdated")) tuner_text_new();
     if (!worth(mine ? all : key, 12)) continue;
     if (kind == 3) texts(m + from + 3, end - from - 3, (int)mine, t, sizeof t);
     if (kind == 1) fmt(t, sizeof t, "%x", m[from + 2]);
@@ -207,23 +277,29 @@ static void listen(void)                               /* what is told to the me
 
 static DWORD watch(void *unused)
 {
-  u32 at = 0;
+  u32 at = 0, kept = 0;
   (void)unused;
+  tuner_load();
   Sleep(3000);                                         /* the unit starts, or changes over */
   attach();
   LOG("[station] a trial: %d places are looked at while the car's own sound plays, to find where it names the station and how it goes to the next%s", there, events ? "" : "; what is told to the menu is not there");
   names();
   for (;;) {
     u32 now = GetTickCount();
-    if (now - __atomic_load_n(&wanted, __ATOMIC_ACQUIRE) > 1500 || lines >= TOLD) { Sleep(200); continue; }
+    if (now - kept > 200) { kept = now; tuner_keep(); }
+    if (now - __atomic_load_n(&wanted, __ATOMIC_ACQUIRE) > 1500) { Sleep(200); continue; }
     if (now - at > 5000) { static int src; at = now; attach(); names(); if (src != source) { src = source; LOG("[station] the car plays its source %x", src); } }
     for (int i = 0; i < PLACES; i++) if (place[i]) look(i);
     if (events) listen();
+    press_told();
+    int r = station_radio();
+    while (r >= 0 && place[r] && tuner_reading() && GetTickCount() - now < 300) { look(r); if (events) listen(); Sleep(0); }      /* the list of its stations, one every two milliseconds: none is to be missed */
     Sleep(1);
   }
   return 0;
 }
 
+void station_small(int is) { small_view = is != 0; }
 void station_look(int s)                               /* from the thread that knows the source, again and again while it is the car's own */
 {
   if (old_unit()) return;

@@ -1,73 +1,102 @@
-# Android Auto+, trial fork with head-up display and FM
+# Android Auto+ with head-up display and FM/DAB
+
+Android Auto on the full screen of a Volvo Sensus head unit, with the next turn on the windscreen and the car's own radio beside the map.
 
 > [!WARNING]
-> **This is an unofficial fork of [aaayd/SensusAndroidAutoPlus](https://github.com/aaayd/SensusAndroidAutoPlus), and a trial version.** It is not made or supported by the makers of Android Auto+.
-> For normal use, take the original. Please do not report problems with this fork there.
+> **This is a test version, and an unofficial fork of [Android Auto+ by aaayd](https://github.com/aaayd/SensusAndroidAutoPlus).** It is not made or supported by the makers of Android Auto+. For normal use, take the original, and please do not report problems with this fork there.
 >
-> It is based on the beta 3.8.30 (commit [`0e81976`](https://github.com/aaayd/SensusAndroidAutoPlus/commit/0e81976)); what the original has changed since then is not in it. It was made with an LLM too. Builds up to hud15 were tried in one car, a Volvo V60 of 2020 with an IHU 3.2; the later ones, hud16 and the present hud17, have been tested on a PC only.
+> **On 2 January 2027 the center screen of the test car went black while this version was installed, and came back only after some minutes.** The cause is not known, and this app is not ruled out. Do not install it if you cannot do without your center screen.
 >
-> **Privacy:** at a roundabout this trial build keeps a gray picture of the top of the live map, with the name of the street, beside its log and on a USB stick that is in the car. While the car's own radio plays, the log also gets the texts of the radio, so which stations you hear. Look at both before you share your logs.
-
-What is different here:
-
-- **Head-up display:** the next turn is sent to the car's own `DIMManager.exe` over its message queue, after the work of [Elliot Nash (icanflyit)](https://github.com/elliotnash/SensusAndroidAutoPlus/tree/feat/hud), instead of by a library that is loaded into that program. The turn comes ten seconds ahead unless set otherwise, with the lanes below the arrow, if the phone tells them. Waze does not tell the exit of a roundabout, so that is read from its card on the live map. **This is a trial and may be wrong:** follow the map and the road, not the arrow. Once one is in a roundabout, what was shown before it stays until the next turn.
-- **FM with the map:** when the car closes the app because the radio is chosen, a small second program (`behind/main.c`) takes over the phone and keeps the live map on the driver display. Opening the app again makes the car stop the radio; with *Car audio: Stays on* the app asks the car to go on with it. In the one car FM then played on beside the open app. DAB has not been tried. While FM plays it is silent only as long as a direction is spoken. Choosing another station on the car's own page closes the app, and the buttons on the wheel do not reach it then.
-- **Music on the live map** can be switched while the phone is connected; the phone is connected anew once if its map has no room for the song yet.
-- **Finding the station:** while the car's own radio plays, what the unit's programs ask each other is read along and goes to the log, to find how the car names its station and changes it (`src/station.c`). Nothing is written there.
-- **No phone over Bluetooth internet:** that way is too slow for pictures, so it is left out of the search.
-- **Car audio** comes as *Stays on* here; the original's *Car's own* can be chosen.
-- **Protocol 1.6** is asked of the phone unless `protocol_43 = 1`, so that it draws its own card with the next turn into the live map: the way out of a roundabout is read from that card.
-- **Volvo's own bar** below the live map can be left empty, or show the arrival or the next turn.
-- **The live map** gets 20 pictures a second unless set otherwise (`live_map_fps`).
-- **Logs**, and the pictures of the map named above, are also copied to a USB stick that is in the car.
-
-The rest of this page is that of the original.
-
----
-
-> [!NOTE]
-> Yes, this is almost entirely written by an LLM. Do with that what you will.
-
-Android Auto on the full screen of Volvo Sensus head units with software 3.0, 3.1 or 3.2, by cable or Wi-Fi, with picture, touch, music and spoken directions,
-and the song or the next turn on the driver display.
-It is an app of its own and changes nothing in the car's system.
+> It has been driven with in **one car only**: a Volvo V60 of 2020 with an IHU 3.2, a 12.3-inch driver display and a head-up display. It has not been tried in a car without a head-up display, nor on an IHU 3.0 or 3.1.
 
 > [!CAUTION]
-> **Installing unofficial software can permanently damage your car's head unit.** This software is provided as is, with no warranty. You use it entirely at your own risk, and the authors accept no responsibility for any damage.
->
-> **It supports the IHU 3.0, 3.1 and 3.2.** [About the 3.0 and 3.1](docs/DETAILS.md#the-ihu-30-and-31)
->
-> Apps have full access to the head unit. Only install apps from people you trust.
+> **Installing unofficial software can permanently damage your car's head unit.** This software is provided as is, with no warranty. You use it entirely at your own risk, and the authors accept no responsibility for any damage. Apps have full access to the head unit.
 
-> [!IMPORTANT]
-> **This project is not affiliated with Volvo or Google in any way**, and **no Volvo VBF files or firmware are included or will be provided.** "Android Auto" is a trademark of Google.
+**Download:** [hud23, a pre-release](https://github.com/Dennisd80/SensusAndroidAutoPlus/releases/tag/v3.8.30-hud23). It is based on the original's beta 3.8.30; what came after that is not in it.
+
+## What it adds
+
+### FM and DAB beside Android Auto
+<img src="docs/fork/radio.png" width="300" align="right" alt="The radio page: the station that plays, the previous and next buttons, and the list of stations">
+
+- The car's own radio plays on while Android Auto is on the screen. It is silent only while a direction is spoken.
+- A bar above the map shows the station, with buttons for the previous and the next one. *Settings → Advanced → Station bar*: always there, for a while after a change, only the buttons on the wheel, or off.
+- A radio page with FM, DAB and the favourites saved in the car. Tap the name of the station in the bar to open it, and *Map* to go back.
+- The buttons on the steering wheel change the station in full screen, [with a condition](#known-problems).
+- The name of the station can stand below the map on the driver display.
+- If you open Volvo's own radio, a small second program keeps the live map on the driver display.
+
+<br clear="right">
+
+### The head-up display
+- The next turn of Google Maps or Waze on the windscreen: the arrow, the distance, the road and the lanes, drawn by the car itself. Nothing is loaded into the car's own program.
+- *Turn appears*: always, 30, 20 or 10 seconds ahead, or *Auto*, which goes by the speed of the car.
+- Roundabouts in Waze have an arrow too, read from Waze's card on the live map.
+- *Volvo's bar*, the car's own line below the map, can be empty, or show the arrival or the next turn.
+
+**This may be wrong:** follow the road and the map, not the arrow.
+
+### And
+- Music on the live map can be switched while the phone is connected.
+- Logs are copied to a USB stick that is in the car. [Look at them before you share them.](#privacy)
+
+Everything else is as in the original.
+
+## Known problems
+
+- **Black center screen:** seen once, see above. The cause is being looked for.
+- **Buttons on the wheel:** after each start of the car they change the station only once Volvo's own radio page has been open. In the small view they never do; use the buttons in the bar there.
+- **Leave *Wheel keys* on *Car's own*,** as it comes. The other choice does not work, and asks the car far too often.
+- **Opening Volvo's own radio closes the app.** The map on the driver display comes back after some seconds; spoken directions and the head-up display wait until you open the app again.
+- **With the head-up display on, use one navigation at a time:** the phone's or the car's own. Both write to the same place.
+- There are no logos of stations, only the first letter.
+
+## Privacy
+
+At a roundabout the app keeps a gray picture of the top of the live map, **with the name of the street**, beside its log. While the car's radio plays, the log also gets the texts of the radio, so which stations you hear. Both are copied to a USB stick that is in the car. Nothing is sent anywhere.
+
+## Install
+
+You need a Sensus **IHU 3.2** that has the car's own Android Auto, and an Android phone with Android Auto set up.
+
+1. Keep a way back: read [A unit that keeps restarting](https://github.com/aaayd/SPAppstore/blob/main/docs/car-install.md#a-unit-that-keeps-restarting) first, and have Homebrew and its rescue stick ready.
+2. Unplug the phone. If the original Android Auto+ is installed, this takes its place, as it has the same number for the unit.
+3. Download the `.vbf` from the [release](https://github.com/Dennisd80/SensusAndroidAutoPlus/releases/tag/v3.8.30-hud23). It is a package of the same kind as [Homebrew's first install](https://github.com/aaayd/SPAppstore#install): put it alone in the root of a FAT32 stick and follow the steps there. The car calls it a Gracenote update. Do it parked, and wait until nothing is installing any more.
+4. Turn off auto-launch of the car's own Android Auto.
+
+**Back to the original:** remove this app and install the original with [Homebrew](https://github.com/aaayd/SPAppstore). Its version number is lower, so it is not offered as an update.
+
+No Volvo VBF files or firmware are included; the VBF has only this app.
 
 ## How to connect
 
-You need a Sensus **IHU 3.0, 3.1 or 3.2** that has the car's own Android Auto, and an Android phone with Android Auto set up.
-
-1. Install Android Auto+ with [Homebrew](https://github.com/aaayd/SPAppstore).
-2. Turn off auto-launch of the car's own Android Auto. On an IHU 3.0 there is [a build that does without this](docs/DETAILS.md#beside-the-cars-own-android-auto).
-
 **By cable:** plug the phone in with a data cable, in the socket that the car's own Android Auto uses, unlock it, and open Android Auto+. If nothing happens, try the car's other USB socket. Accept what the phone asks the first time.
 
-**By Wi-Fi:** let the car join the phone's hotspot, tap *Start head unit server* in the phone's Android Auto settings, and open Android Auto+. That menu item
-has to be [unlocked once](docs/DETAILS.md#wi-fi-once-on-the-phone).
+**By Wi-Fi:** let the car join the phone's hotspot, tap *Start head unit server* in the phone's Android Auto settings, and open Android Auto+. That menu item has to be [unlocked once](docs/DETAILS.md#wi-fi-once-on-the-phone).
+
+**The head-up display:** it is off as it comes. Turn it on at *Settings → Driver display → Head-up display*.
 
 Settings, logs, the certificate and building it yourself: [docs/DETAILS.md](docs/DETAILS.md).
 
-## Thank you
+## Found something?
 
-A big thank you to **Joker**, for his IHU 3.0 and 3.1 implementation and for bringing maps to the driver display (DIM).
+Tell it in the [issues of this fork](https://github.com/Dennisd80/SensusAndroidAutoPlus/issues), with your car, its year and its IHU version. Reports from a car without a head-up display are very welcome.
+
+## About
+
+Almost all of this, the original and this fork, is written by an LLM. Do with that what you will. This project is not affiliated with Volvo or Google in any way. "Android Auto" is a trademark of Google.
+
+A big thank you to **Joker**, for the IHU 3.0 and 3.1 implementation and for bringing maps to the driver display in the original.
 
 ## Credits
 
-- [Android Auto+](https://github.com/aaayd/SensusAndroidAutoPlus) by aaayd and its contributors: the app itself, which this fork only changes in a few places
+- [Android Auto+](https://github.com/aaayd/SensusAndroidAutoPlus) by aaayd and its contributors: the app itself, which this fork builds on
 - [Elliot Nash (icanflyit)](https://github.com/elliotnash): the way to the head-up display, from [their fork](https://github.com/elliotnash/SensusAndroidAutoPlus/tree/feat/hud) and [sensus-hud-research](https://github.com/elliotnash/sensus-hud-research)
 - cozalp, donaldchi and Michael Schlatter Tao, for what they found about the head-up display and offered to Android Auto+ (its pull requests 60, 50 and 61): how the car tells that an arrow is drawn, showing a turn only when it is near, how to know the car's program, and arrows drawn ahead
 - hud11, a build of this fork made with OpenAI Codex: the ideas for the test in a parked car only, for a roundabout without an angle, and for a turn whose distance is not known yet. They were written anew for hud12
 - [mib2q-carplay](https://github.com/kamgurgul/mib2q-carplay) by kamgurgul (GPL 3.0): the idea, and the proof in a car, that the phone can be told of other edges for its map while it runs (message 0x8009). No code of theirs
 - [SensusCarPlay](https://github.com/klusekP/SensusCarPlay-Source) by klusekP: showed in a car that a second program goes on when the unit ends the app, how a car gives its sound, and how to ask it for the radio again
+- samazak: the voice button that is looked at less often while no phone is there, offered to Android Auto+
 - [OpenAuto Prodigy](https://github.com/mrmees/openauto-prodigy) and [open-android-auto](https://github.com/mrmees/open-android-auto) by mrmees, which this app is made after, and whose head unit certificate it reuses
 - [aasdk](https://github.com/opencardev/aasdk) and [openauto](https://github.com/opencardev/openauto) by opencardev
 - [OpenIHU](https://github.com/x119/OpenIHU) by X119 and [sensus-sdk](https://github.com/sls13n/sensus-sdk) by sls13n

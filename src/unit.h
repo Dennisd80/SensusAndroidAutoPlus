@@ -91,7 +91,11 @@ typedef struct {
   int hud_band;                                        /* with hud_guidance and a live map: what the car's own line below that map has, see BAND_NOTHING */
   int map_fps;                                         /* so many pictures of the live map a second are asked of the phone, evenly: it sends 30, and each has to be decoded and painted. 0: all of them. settings.txt only */
   int keep_radio;                                      /* "Car audio". 1, as it comes here, "Stays on": what the car played goes on when the app is opened, and the phone gets the sound when somebody asks for music (radio.c); speech goes over the radio. 2, "Car's own": as the car's own Android Auto: the radio goes on until the phone asks for the sound, then the car changes to this app, for speech too; the phone is told to play when the car chooses it again. 0: the phone gets it. Not on an IHU 3.0 */
-  int hud_seconds;                                     /* with hud_guidance: a turn is on the displays from so many seconds before it on, by the phone's reckoning, or from the metres of that at 50 km/h, whichever is first. 0: always */
+  int station_bar;                                     /* 1, as it comes: while the car's radio plays there is a bar above the phone's picture with its station and two buttons, and a button on the wheel that the radio refuses changes the station too (tuner.c). 2: the bar is there for 20 s after a change. 0: no bar, the wheel works all the same. 3: the radio is never asked for anything */
+  int wheel_keys;                                      /* "Wheel keys". 0, as it comes: the car gives the buttons on the wheel to its radio while that plays, and tuner.c sees them there; in a V60 only in full screen, and only once the radio's own page had been open since the unit started. 1, a trial: the unit is asked to give them to this app meanwhile (requestSwitchHardkeySuppress). Which others go with them is not known */
+  int station_list;                                    /* what the buttons for the next station go by: 0, as it comes: the favourites of the band that plays, if there are two, else all of it; 1: all of the band; 2: the favourites of FM and DAB together. Chosen on the bar */
+  int map_station;                                     /* 1: while the car's radio plays, its station stands below the live map, where map_song has the song. The phone keeps its map above that all the time, so its arrival is never covered */
+  int hud_seconds;                                     /* with hud_guidance: a turn is on the displays from so many seconds before it on, by the phone's reckoning, or from the metres of that at 50 km/h, whichever is first. -1: by the car's speed. 0: always */
   int wireless_auto;                                   /* 1, as it comes: a phone in the car's Bluetooth is brought to the car's hotspot by the service (service/wireless.c). 0: that leaves phones and the car's Wi-Fi alone, and only a phone's own hotspot is looked at */
   int usb_quick;                                       /* 1, as it comes: 3.8.12's quicker way to a phone on the cable. 0: as it was before. settings.txt only */
   int hud_lanes;                                       /* 1, as it comes: with hud_guidance, the lanes too, below the arrow on the head-up display. settings.txt only */
@@ -227,7 +231,7 @@ void session_screen(int ours);                         /* the picture can be see
 void session_part(int part);                           /* how much of its height, from the top, in 1/10000: the small view is wide, and the phone is asked to fit into it */
 
 enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
-typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, leaving /* 1: the turn is the way out of the roundabout one is in */, playing, exit, exit_angle, distance_m, seconds, at, lasts;      /* at, lasts: of the song, in s; 0: not said. exit: of the roundabout, 0: none. exit_angle: the angle its exit is drawn at, 1..360, the phone's; 0: it gave none, and then no exit is named or drawn. distance_m: metres to the turn, -1: not known */
+typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, leaving /* 1: the turn is the way out of the roundabout one is in */, starting /* 1: it is no turn yet, only the start of a route */, playing, exit, exit_angle, distance_m, seconds, at, lasts;      /* at, lasts: of the song, in s; 0: not said. exit: of the roundabout, 0: none. exit_angle: the angle its exit is drawn at, 1..360, the phone's; 0: it gave none, and then no exit is named or drawn. distance_m: metres to the turn, -1: not known */
                  char head[80], detail[400], turn[170], distance[60], title[170], artist[170], album[170], phone[120], lanes[64], arrival[64] /* "19:34 · 5,2 km", see AA_EV_ARRIVAL */; } ui_state;
 void session_ui(ui_state *u);
 void ui_far(char *to, int cap, const ui_state *u);     /* how far, and the exit of a roundabout: "350 m, exit 2" */
@@ -295,8 +299,32 @@ int  radio_unasked(void);                              /* 1: the sound came to u
 int  radio_take(void);                                 /* 1: the car is asked to make this app its source */
 void radio_phone_plays(void);                          /* the phone was given the car's sound */
 int  radio_state(void);                                /* for the button: whose sound plays. 0 not known, not to be changed, or nothing is known that the car could play; 1 the phone's, 2 the car's */
+int  radio_source(void);                               /* the number of what the car plays, 0: not known, or not to be changed */
+int  radio_lost(void);                                 /* 1: the unit refuses its sound as it has not opened this app itself: only closing and opening it helps */
+int  radio_front(void);                                /* 1: this app is on the screen */
+void station_small(int is);                             /* which view it is, for the log of the buttons */
 void station_look(int source);                         /* station.c: the car's own sound plays, and what the unit's programs tell each other meanwhile is looked at */
 void radio_pick(int car);                              /* the button for it: 1 the car's, as it played last; 0 this app's */
+void radio_tune(int source);                           /* from one of the car's own sources to another: FM 11, DAB 19 */
+int  station_radio(void);                              /* the number of the radio's queue, -1: not known */
+/* ---- tuner.c: the stations of the car's radio, with station_bar ---- */
+void tuner_load(void);
+void tuner_keep(void);
+int  tuner_reading(void);                              /* 1: the radio is telling its stations right now */
+void tuner_asked(u32 function);                        /* the radio is asked something */
+void tuner_heard(u32 function, const u32 *m, u32 n);   /* and answers */
+void tuner_told(const char *what, const char *t, u32 list, u32 way);      /* what it tells the menu */
+void tuner_button(int way);                            /* 1 the next station, -1 the one before, 0: away with a bar that only says what to do */
+int  tuner_key(int way);                               /* the same by a button on the wheel, 0: play or pause. 1: the car's radio plays, so the phone does not get it */
+int  tuner_wants_keys(int seen);                       /* with wheel_keys: 1 while the car's radio plays and this app is on the screen */
+void tuner_pick(int list);                             /* 1 FM, 2 DAB, 3 the favourites: the buttons go by that from now on, and something of it plays. 0: only keeps the bar there */
+int  tuner_lists(int *now);                            /* of which something is known, 1 FM, 2 DAB, 4 the favourites; now: 1, 2 or 3, what the buttons go by */
+void tuner_dare(void);                                 /* the setting was chosen anew */
+int  tuner_plays(char *name, int cap, char *line, int line_cap);      /* 1: the car's radio plays, and this is its station */
+int  tuner_page(char *rows, int cap, int *now, char *words, int words_cap);      /* the page with the radio, see there */
+void tuner_go(int row);                                /* to the station of this row */
+void tuner_text_new(void);
+int  tuner_bar(int *band, char *name, int cap, char *line, int line_cap, int small);      /* 0: none; 1: a station, with buttons; 2: none is known yet; 3: the radio does not follow; 4: left alone after a bad end. band: 1 FM, 2 DAB */
 extern volatile int sound_ours;
 int sound_mic_claim(void);                             /* with mic_claim: the car is asked for its microphone. 1: it is ours */
 int sound_mic_ours(void);
@@ -391,9 +419,7 @@ void calls_hear(const u8 *message, u32 n);             /* handed on by guide.c, 
 void hud_check(void);                                  /* at the start, as guide_check */
 void hud_dare(void);
 void hud_start(void);                                  /* if the setting asks for it; once */
-void hud_test(int stop);                               /* four steps of 9 s, only while the car stands: an arrow each, and what the car's own line can have */
-enum { TEST_READY = 0, TEST_DRIVES = -1, TEST_UNKNOWN = -2, TEST_NONE = -3 };
-int  hud_test_left(void);                              /* the seconds that it has left, or TEST_...: whether it can begin, and why not */
+
 void hud_end(void);
 enum { HUD_FINE, HUD_HELD, HUD_DEAF, HUD_NONE, HUD_ABSENT };
 int  hud_trouble(void);                                /* why there is nothing on the head-up display though the setting asks for it. HELD: a run ended badly with it, DEAF: the car's program does not answer; both until the setting is chosen anew. NONE: the car says it has none, ABSENT: its queue is not there (yet) */

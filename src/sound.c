@@ -459,7 +459,7 @@ static void wishes(void)
     }
   }
   if (asked_way && !__atomic_load_n(&wish_new, __ATOMIC_ACQUIRE) && (int)(GetTickCount() - asked_at) >= NEXT_WAY) {
-    if (sound_ours || !music_wanted) asked_way = 0;
+    if (sound_ours || !music_wanted || (radio_lost() && radio_knows() == 2)) asked_way = 0;      /* the last: refused for good, and the radio plays again */
     else if (ask_for_sound(asked_way + 1)) { returned = 0; radio_was_last(0); answer(AA_FOCUS_GAIN, 1); }
   }
   /* the unit gives an app its sound as it opens it, asked for or not: with the radio before, it goes back at once */

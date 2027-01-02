@@ -892,7 +892,7 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
       else if (r.field == 5) number = (int)r.v; else if (r.field == 6) angle = (int)r.v;
     leave_at(s, what >= 11 && what <= 13, number, angle, t);
     turn_picture(s, id, p, n, 0, 0);
-    event(s, AA_EV_TURN, old_sign(s, what, side), what == 12 ? 3 : 1, t);
+    event(s, AA_EV_TURN, old_sign(s, what, side), what == 12 ? 3 : what == 1 ? 5 : 1, t);
   } else if (id == 0x8005) {
     int m = (int)pb_get(p, n, 1, 0), shown = (int)pb_get(p, n, 3, 0), unit = (int)pb_get(p, n, 4, 0);
     if (shown > 0 && unit > 0 && unit < 8) {               /* as the phone shows it, in its own unit, in thousandths */
@@ -917,7 +917,7 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
       if (is_round(what) && inner(r.data, r.len, 4, &q) && inner(q.data, q.len, 1, &x)) copy_text(cue, sizeof cue, &x);
       if (cue[0] && !str_eq(cue, t)) { bare_text(bare, sizeof bare, cue); say(s, AA_DETAIL, "[aa] the words for this roundabout, letters as x: %s", bare); }
     }
-    event(s, AA_EV_TURN, new_sign(s, what), what == 44 || what == 46 ? 3 : 1, t);      /* Waze tells a roundabout in two steps, 45 the way in and 46 the way out, with no exit in either */
+    event(s, AA_EV_TURN, new_sign(s, what), what == 44 || what == 46 ? 3 : what == 1 ? 5 : 1, t);      /* Waze tells a roundabout in two steps, 45 the way in and 46 the way out, with no exit in either */
     lanes(s, r.data, r.len);
   } else if (id == 0x8007) {
     if (inner(p, n, 1, &r) && inner(r.data, r.len, 1, &q)) {

@@ -21,7 +21,7 @@ import sys
 import time
 
 from PIL import Image
-from unicorn import Uc, UcError, UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_THUMB
+from unicorn import Uc, UcError, UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_BLOCK, UC_MODE_THUMB
 from unicorn.arm_const import *
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -202,6 +202,7 @@ def run(t, result=None):
     global current, stop
     if Behind.dead: return "dead"
     current, stop = t, None
+    t.runs = getattr(t, "runs", 0) + 1                 # how often it was woken
     uc.context_restore(t.ctx)
     if result is not None: set_reg(R[0], result & 0xFFFFFFFF)
     try: uc.emu_start(t.pc, BACK)
@@ -253,6 +254,7 @@ class Behind:                                          # what the app and its st
 
 files, events, next_handle, locks, last_error = {}, {}, 100, {}, 0
 props, links, timers, full_asked, drawn, updates, tiles = {}, {}, {}, [], {}, 0, []
+wheel_ours = []                                          # what the unit was asked about the buttons on the wheel
 sub_rows = []                                        # every glTexSubImage2D: the texture, its first row, how many
 layout = (0, 0, 0, 0, 0, 0, 0)
 resume, clock_ahead = 0x32F300, 0                      # by the car or not is the lowest byte, as seen in a car; how far the clock has run ahead of the ticks, in s
@@ -309,6 +311,7 @@ class Guide:                                           # IPILib.dll and NEventBa
 
 class Blue:                                            # BT.exe as calls.c asks it, through IPILib.dll and a queue of the program's own; not there unless a story says so
     there, mine, text, phone, asked, on, looks, replies, longest, queue = False, 0, "", None, [], 0, 0, [], 0, None
+    opened = []                                        # when the unit was asked to open this app
 
     @staticmethod
     def packed(s): return struct.pack("<I", len(s) + 1) + (s + "\0").encode("utf-16le")
@@ -323,6 +326,8 @@ class Blue:                                            # BT.exe as calls.c asks 
         """None: not one of these"""
         if n.startswith("?GetInstance@IPI_ExternalInterface"): return c.mine
         if n.startswith("??_FIPI_ExternalInterface"): c.mine = Guide.mine = arg(0); w32(arg(0) + 4, 0xABC); return 0
+        if n.startswith("??0NString@@QAA@PB_W"): w32(arg(0), arg(1)); return arg(0)
+        if n.startswith("?RequestActivateQtApplication"): assert wstr(u32(arg(0))) == "0x000000DA" and arg(1) == 0; c.opened.append(now); return 0
         if n.startswith("??0NProcMsgReceiver"): return arg(0)
         if n.startswith("?Create@NProcMsgReceiver"): c.queue = wstr(arg(1)); return 1
         if n.startswith("?RequestGetBluetoothInfo@IPI_BT"):
@@ -542,7 +547,7 @@ def on_call(_uc, at, _size, _):
     elif n == "Sleep": return pause("Sleep", now + max(1, arg(0)))
     elif n == "CreateEventW":
         r = handle(None); events[r] = bool(arg(2)); last_error = 0
-        if arg(3) and wstr(arg(3)).startswith(("UI_FUNCDB", "EVHANDLER")): last_error = 183 if Turns.at else 0; Turns.events[wstr(arg(3))] = r
+        if arg(3) and wstr(arg(3)).startswith(("UI_FUNCDB", "EVHANDLER")): last_error = 183 if (Tuner.at and Tuner.wakes if "RADIO" in wstr(arg(3)) or wstr(arg(3)).endswith("_02") else Turns.at) else 0; Turns.events[wstr(arg(3))] = r
         if arg(3) and wstr(arg(3)).startswith("AAProdigy_"):     # the app's and its service's own: one for both, and there if either has made it
             name = wstr(arg(3)); last_error = 183 if name in Usb.events or (name == "AAProdigy_view" and Usb.view) else 0
             if name == "AAProdigy_view" and (STORY == "109" or STORY in COMES[7:]): pass
@@ -592,7 +597,7 @@ def on_call(_uc, at, _size, _):
         if wstr(arg(5)) == "AAProdigy_behind": Behind.at = Behind.at or alloc(64); shared["AAProdigy_behind"] = Behind.at
         if wstr(arg(5)) == "UI_FUNCDB_QUEUE_FUNCTION_14": assert arg(4) == 0x10410
         r = handle(None); maps[r] = shared.get("together" if wstr(arg(5)) == "AAProdigy_together" else wstr(arg(5))); last_error = 183 if maps[r] else 0
-    elif n == "MapViewOfFile": r = maps[arg(0)]; assert arg(1) == 4 or (arg(1) == 6 and r in (Hud.at, Behind.at, shared.get("together"))) or (arg(1) == 0xF001F and r == Turns.at), "only for reading"
+    elif n == "MapViewOfFile": r = maps[arg(0)]; assert arg(1) == 4 or (arg(1) == 6 and r in (Hud.at, Behind.at, shared.get("together"))) or (arg(1) == 0xF001F and r in (Turns.at, Tuner.at)), "only for reading"
     elif n == "OpenProcess": assert arg(2) in (0x777, 0x779); r = handle("DIMManager" if arg(2) == 0x777 else "DiPO")
     elif n == "ReadProcessMemory":                       # only ever read, and only where the two are looked at
         b = Dipo.read(arg(1), arg(3)) if files[arg(0)] == "DiPO" and Dipo.there else Hud.program[arg(1) - 0x11000:arg(1) - 0x11000 + arg(3)] if files[arg(0)] == "DIMManager" and 0x11000 <= arg(1) and arg(1) + arg(3) <= 0x93D70 and Hud.program else None
@@ -831,6 +836,7 @@ def on_call(_uc, at, _size, _):
     elif n.startswith("?exec@"): return pause("exec", NEVER)
     elif n == "?getWidgetAttribute@QIVIBuiltInSystemUI@@QBA?AUSystemUI_LayoutInfo@@XZ": w32(arg(1), *layout); r = arg(1)
     elif n.startswith("?requestFullScreenView"): full_asked.append(now)
+    elif n.startswith("?requestSwitchHardkeySuppress"): assert n.endswith("@@QAAX_N@Z") and arg(1) in (0, 1); wheel_ours.append(arg(1))
     elif n.startswith("?requestGetStartUp"): w32(arg(1), resume, 0, 0, 0); r = arg(1)
     elif n.startswith("?registerApp"): tiles.append(tuple(wstr(u32(arg(i))) for i in (1, 2, 3)))
     elif n.startswith("?type@QEvent"): r = u32(arg(0))
@@ -1704,7 +1710,7 @@ def story_12():
     check("without it the log names those that are there", "a list of 17348 bytes with 1 programs: HMIMAIN" in the_log(), the_log()[-600:])
     for i, n in enumerate(("HMIMAIN", "TEL", "ANDROIDAUTOX", "DIPO", "ANDROID", "RADIO", "PLAYER", "ANDROIDAUTO", "BT")): program(i, n)
     advance(2500); check("and finds it by its name", "can be heard, program 7 of 9" in the_log(), the_log()[-600:])
-    hold(); check("held without a phone: nothing happens", "[wheel] no phone is connected" in the_log(), the_log()[-600:])
+    hold(); check("held without a phone: nothing happens", "the phone is asked" not in the_log(), the_log()[-600:])
     p = new_phone(); plug(p); check("a phone is connected", session(p), p.stage)
     hold(); check("held: the phone gets one long press of the search key", (p.holds, p.keys) == ([(84, 1)], []), (p.holds, p.keys, the_log()[-600:]))
     p.message(0, 17, pb((1, 1))); advance(100); hold(); check("not again while it listens", len(p.holds) == 1, p.holds)
@@ -4314,8 +4320,9 @@ def story_412():
 
 
 def story_413():
-    """the last run ended badly"""
-    Turns.make(); hud_on(); open(os.path.join(DATA, "hudqueue.try"), "w").close(); Hud.kind = 5; start(); place(4); p = new_phone(); plug(p); check("a picture", session(p)); TURN(p, 1, 4, 100); advance(14000)
+    """two runs in a row ended badly. ONCE=1: one did, as when the car is turned off just as a turn is shown"""
+    Turns.make(); hud_on(); once = os.environ.get("ONCE"); open(os.path.join(DATA, "hudqueue.try"), "w").write("" if once else "2"); Hud.kind = 5; start(); place(4); p = new_phone(); plug(p); check("a picture", session(p)); TURN(p, 1, 4, 100); advance(14000)
+    if once: advance(7000); check("tried once more, and the mark goes", Turns.arrow() and not props.get("hudTrouble") and not hud_mark(), (props.get("hudTrouble"), hud_mark())); unplug(); advance(2500); return
     check("left alone, and the page says so", not Turns.got and "left alone until" in the_log() and props["hudTrouble"] == 1, props.get("hudTrouble")); emit("command(int,int)", 29, 0); advance(300); emit("command(int,int)", 29, 1); advance(7000); check("off and on: again", Turns.arrow() and props["hudTrouble"] == 0, props["hudTrouble"]); unplug(); advance(2500)
 
 
@@ -4333,16 +4340,13 @@ def story_415():
 
 
 def story_416():
-    """the test, without a phone; the mark of the other way; and nothing in the first ten seconds of a connection"""
+    """on without a phone; the mark of the other way; and nothing in the first ten seconds of a connection"""
     Turns.make(); Hud.kind = 5; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "hud.try"), "w").close(); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("hud_guidance = 1\r\n")
-    told_speed(); start(); place(4); advance(3000); check("off as it comes, whatever was chosen for the other way", props["hudGuidance"] == 0); emit("command(int,int)", 42, 0); advance(8000); check("off: no test either", not Turns.got)
+    told_speed(); start(); place(4); advance(3000); check("off as it comes, whatever was chosen for the other way", props["hudGuidance"] == 0);
     emit("command(int,int)", 29, 1); advance(5000); check("on, without a phone: nothing is said", not Turns.got and "left alone until" not in the_log())
-    emit("command(int,int)", 42, 0); advance(8000); check("the test arrow is there", Turns.arrow() and Turns.arrow()[1] == 4 and Turns.text() == "100m Test 1", Turns.screen); advance(24000); check("still", Turns.arrow() and Turns.text() == "100m Test 4", Turns.screen)
-    advance(6000); check("and gone by itself, no mark", Turns.screen is None and not hud_mark(), Turns.screen); emit("command(int,int)", 42, 0); advance(8000); check("once more: from the beginning", Turns.arrow() and Turns.arrow()[1] == 4 and Turns.text() == "100m Test 1", Turns.screen)
     emit("command(int,int)", 29, 0); advance(1500); check("switched off: gone", Turns.screen is None); emit("command(int,int)", 29, 1); advance(500); n = len(Turns.got)
     p = new_phone(); plug(p); check("a picture", session(p)); t0 = now; TURN(p, 1, 4, 100); advance(3500); check("a new connection: nothing yet", len(Turns.got) == n, len(Turns.got) - n); advance(12000); check("then its arrow", Turns.arrow() and Turns.text() == "100m X", Turns.screen)
-    emit("command(int,int)", 42, 0); advance(26000); check("the test goes before the route: a roundabout", Turns.text() == "100m Test 3" and Turns.arrow() == (16, 9, 6, 0, 12), Turns.screen)
-    advance(36000); check("and the route is back", Turns.arrow() and Turns.text() == "100m X", Turns.screen); unplug(); advance(2500); check("gone", Turns.screen is None)
+    advance(36000); check("and it stays", Turns.arrow() and Turns.text() == "100m X", Turns.screen); unplug(); advance(2500); check("gone", Turns.screen is None)
 
 
 def story_417():
@@ -4370,7 +4374,7 @@ def story_418():
     mute: a phone that does not answer; gone: one that breaks off over it. Without HOW: as it comes. A phone that is told version 1.6 breaks off when it hears of other edges: it is connected anew once, and only for a song that has no room yet"""
     how = os.environ.get("HOW", ""); card = how not in ("", "app"); Plane.goes = True; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\nmap_card = %d\r\nmap_song = 0\r\ndefaults = 3\r\nprotocol_43 = %d\r\n" % (not card, how == "app")); start(); place(4); advance(1500)
     offer = lambda p: unpb(dict(unpb(one(p.services[11][1], 4)))[11]); told = lambda p: [unpb(one(m, 1)) for c, _, k, m in p.got if (c, k) == (11, 0x8009)]; edges = lambda a: [dict(unpb(v)) for n, v in a if n in (2, 3)]; rest = lambda a: [m for m in a if m[0] not in (2, 3)]
-    on, off = {1: 120 if card else 44, 2: 212, 3: 96, 4: 96}, {1: 140 if card else 44, 2: 72, 3: 80, 4: 80}; music = lambda v: emit("command(int,int)", 26, v)
+    on, off = {1: 120 if card else 72, 2: 212, 3: 96, 4: 96}, {1: 140 if card else 72, 2: 72, 3: 80, 4: 80}; music = lambda v: emit("command(int,int)", 26, v)
     p = new_phone(); plug(p); check("a picture", session(p)); check("the whole map, without a song", edges(offer(p)) == [off] * 2, offer(p))
     if how: music(1); advance(300); check("the map does not run yet: nothing is told", not told(p))
     n = map_up(p); check("the live map is there", Plane.whose() == "ours" and n >= 40, (Plane.whose(), n)); advance(1500)
@@ -4420,7 +4424,7 @@ def story_420():
     ahead(8, "C", *[lane(1)] * 9, lane(-5)); advance(4000); check("ten lanes", Turns.bar and Turns.bar[0] == 0 and len(Turns.bar[2]) == 10, Turns.bar); ahead(8, "D", lane(-1, -5), lane(1)); advance(4000); check("two arrows to follow in one lane, which the car cannot draw: none", Turns.arrow() and not Turns.bar, Turns.bar)
     for i in range(40): ahead(8, "E", lane(1 + i % 2), lane(-5)); advance(1000)
     most = len(Turns.slots); advance(16000); check("lanes that change every second: the car's 20 places are never full, the arrow is there, and in the end the lanes", most < 16 and Turns.arrow() == (1, 4, 2, 0, 1) and Turns.bar == (at(2), 0, [(128, 0, 0), (4, 4, 1)]), (most, Turns.bar)); advance(8000)
-    unplug(); told_speed(); advance(3500); check("gone", Turns.screen is None); emit("command(int,int)", 42, 0); advance(8000); check("the test arrow has lanes, on the driver display too, if its line has the turn", Turns.dim_bar is None, Turns.dim_bar); check("on the windscreen", Turns.bar == (at(3), 0, [(64, 0, 0), (1, 0, 0), (4, 4, 1)]), (Turns.bar, Turns.dim_bar)); advance(30000); check("no mark, and no picture dropped that was in use", not hud_mark() and not Turns.lost, Turns.lost)
+    unplug(); told_speed(); advance(3500); check("gone", Turns.screen is None); check("no mark, and no picture dropped that was in use", not hud_mark() and not Turns.lost, Turns.lost)
 
 
 def story_421():
@@ -4428,7 +4432,7 @@ def story_421():
     The windscreen has the same with all of them"""
     Plane.goes = True; Turns.make(); Hud.kind = 5; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\nmap_card = 0\r\nmap_song = 0\r\ndefaults = 2\r\nhud_queue = 1\r\n"); told_speed(); start(); place(4); advance(1500)
     offer = lambda p: unpb(dict(unpb(one(p.services[11][1], 4)))[11]); told = lambda p: [unpb(one(m, 1)) for c, _, k, m in p.got if (c, k) == (11, 0x8009)]; below = lambda a: [dict(unpb(v))[2] for n, v in a if n in (2, 3)]
-    p = new_phone(); plug(p); check("a picture", session(p)); check("the turn is the phone's to draw from now on, whatever was chosen for it: 1.6, and no room kept for a card of ours", p.asked == 6 and [dict(unpb(v))[1] for n, v in offer(p) if n == 2] == [44] and below(offer(p)) == [110, 110], (p.asked, offer(p)))
+    p = new_phone(); plug(p); check("a picture", session(p)); check("the turn is the phone's to draw from now on, whatever was chosen for it: 1.6, and no room kept for a card of ours", p.asked == 6 and [dict(unpb(v))[1] for n, v in offer(p) if n == 2] == [72] and below(offer(p)) == [110, 110], (p.asked, offer(p)))
     def way(at="19:34", far="5,2"): p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8006, pb((1, pb((1, pb((1, 7))), (2, pb((1, "X"))))))); p.message(9, 0x8007, pb((1, pb((1, pb((1, 300), (2, "300"), (3, 1))), (2, 30))), (2, pb((1, pb((1, 5200), (2, far), (3, 3))), (2, at), (3, 420)))))
     left = (1, 12, 6, 0, 1); hud = lambda: (Turns.arrow(), Turns.text()); whole = (left, "300m X"); pick = lambda v, ms=4500: (Turns.seen.clear(), emit("command(int,int)", 43, v), advance(1200), p.message(11, 0x800A, b""), advance(ms))
     n = map_up(p); check("the live map is there", Plane.whose() == "ours" and n >= 30, (Plane.whose(), n)); way(); advance(26000); check("as it comes: the turn on the windscreen, and nothing in the line", hud() == whole and Turns.screen[3:] == (None, "", "") and Turns.ids == 10, Turns.screen)
@@ -4436,15 +4440,15 @@ def story_421():
     pick(2); check("the arrival", hud() == whole and Turns.screen[3:] == (None, "19:34", "5,2 km") and Turns.ids == 10 and not told(p), (Turns.screen, told(p)))
     n = Turns.got.count(0x0D); way("19:36", "5,1"); advance(700); check("it goes along, and no picture is drawn for it", Turns.screen[3:] == (None, "19:36", "5,1 km") and Turns.got.count(0x0D) == n, Turns.screen)
     pick(3); check("the turn, and the phone's arrival above it", hud() == whole and Turns.screen[3:] == (left, "300 m", "X"), Turns.screen); check("kept", "hud_band = 3" in open(os.path.join(DATA, "settings.txt")).read() and "map_card = 1" in open(os.path.join(DATA, "settings.txt")).read()); n = map_up(p); check("all on one connection, which hears nothing of it, and the map goes on", Usb.phone is p and p.stage == "encrypted" and not told(p) and Plane.whose() == "ours" and n >= 30, n)
-    pick(0); check("and nothing again", hud() == whole and Turns.screen[3:] == (None, "", "") and not told(p), (Turns.screen, told(p))); emit("command(int,int)", 42, 0); advance(12000); check("the test: the line has what belongs to its step, whatever is chosen", hud() == ((1, 12, 6, 0, 1), "100m Test 2") and Turns.ids == 3, (Turns.screen, Turns.ids)); advance(27000); check("and then it is as it was chosen", hud() == whole and Turns.ids == 10 and Turns.screen[3:] == (None, "", ""), Turns.screen)
+    pick(0); check("and nothing again", hud() == whole and Turns.screen[3:] == (None, "", "") and not told(p), (Turns.screen, told(p)))
     emit("command(int,int)", 43, 2); unplug(); advance(2500); p = new_phone(); plug(p); check("a new connection is told of it: the map goes down so far that the phone's own arrival is below the line", session(p) and below(offer(p)) == [60, 60], offer(p)); map_up(p); way("19:36", "5,1"); advance(12000); check("and the line has it", Turns.screen[3:] == (None, "19:36", "5,1 km"), Turns.screen)
-    emit("command(int,int)", 26, 1); ok = until(lambda: Usb.phone is not p and Usb.connected, 20000); p = Usb.phone; ok = ok and session(p); map_up(p); way("19:36", "5,1"); advance(12000); check("a song below the map, after one new connection: the phone's arrival is above that, so the line is empty", ok and hud() == whole and Turns.screen[3:] == (None, "", "") and [dict(unpb(v)) for n, v in offer(p) if n in (2, 3)] == [{1: 44, 2: 212, 3: 96, 4: 96}] * 2, (Turns.screen, offer(p)))
+    emit("command(int,int)", 26, 1); ok = until(lambda: Usb.phone is not p and Usb.connected, 20000); p = Usb.phone; ok = ok and session(p); map_up(p); way("19:36", "5,1"); advance(12000); check("a song below the map, after one new connection: the phone's arrival is above that, so the line is empty", ok and hud() == whole and Turns.screen[3:] == (None, "", "") and [dict(unpb(v)) for n, v in offer(p) if n in (2, 3)] == [{1: 72, 2: 212, 3: 96, 4: 96}] * 2, (Turns.screen, offer(p)))
     emit("command(int,int)", 26, 0); advance(5000); check("without it, as before, on the same connection", Usb.phone is p and not told(p) and Turns.screen[3:] == (None, "19:36", "5,1 km"), (Turns.screen, told(p))); emit("command(int,int)", 29, 0); advance(500); unplug(); advance(2500); q = new_phone(); plug(q); check("without the head-up display there is no such line", session(q) and below(offer(q)) == [72, 72], offer(q)); map_up(q); advance(1500); b_ = re.findall(r"\[busy\] in hundredths of one processor of four: (.*); all of ours (\d+), the unit with us (\d+)", the_log()); check("what each of our threads takes, every half minute", len(b_) >= 2 and "car 10, driver display 10, sound 10" in b_[-1][0] and "window 20" in b_[-1][0] and b_[-1][2] == "115" and int(b_[-1][1]) == sum(int(x.split()[-1]) for x in b_[-1][0].split(", ")), b_[-2:]); check("no picture dropped that was in use, no card of ours, and no street in the log", not Turns.lost and "shown by us" not in the_log() and "300m X" not in the_log()); unplug(); advance(2500)
 
 
 def story_422():
-    """Waze's roundabouts: the way out is read from the card that it draws on the live map. tests/map-round.h264 has three such cards, drawn by us: to the left, straight on, and one without a sign"""
-    Turns.make(); Hud.kind = 5; Plane.goes = True; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\nmap_song = 0\r\ndefaults = 2\r\nhud_queue = 1\r\n"); start(); place(4); advance(1500); p = new_phone(); plug(p); check("a picture", session(p)); n = map_up(p); check("the live map is there", Plane.whose() == "ours" and n >= 30, (Plane.whose(), n))
+    """Waze's roundabouts: the way out is read from the card that it draws on the live map. tests/map-round.h264 has three such cards, drawn by us: to the left, straight on, and one without a sign, and they stand 44 rows down"""
+    Turns.make(); Hud.kind = 5; Plane.goes = True; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\nmap_song = 0\r\ndefaults = 2\r\nhud_queue = 1\r\nlive_map_edge_top = 44\r\n"); start(); place(4); advance(1500); p = new_phone(); plug(p); check("a picture", session(p)); n = map_up(p); check("the live map is there", Plane.whose() == "ours" and n >= 30, (Plane.whose(), n))
     head, cards = map_frames("map-round.h264"); p.message(11, 1, head)
     def drive(card, ms):
         for _ in range(ms // 60): p.data(11, 0, cards[card]); advance(60); Plane.nav()
@@ -4522,18 +4526,6 @@ def story_424():
     emit("command(int,int)", 44, 30); advance(1000); check("and away again", Turns.screen is None); far_now(p, 700, 29); advance(700); check("29 s is near now", Turns.arrow() == right, Turns.screen); next_turn(p, 8, "I", 2000, 90); advance(1000)
     p.message(9, 0x8003, pb((1, 2))); advance(4500); check("the route ends while nothing is shown: the pictures are dropped too", not Turns.screen and not Turns.slots, Turns.slots); check("the log counts", "in this run the car told of" in the_log())
     next_turn(p, 7, "J", 50, 4); advance(4000); check("another route", Turns.arrow() == left); unplug(); advance(2500); check("gone; no mark, no picture lost, no street in the log", Turns.screen is None and not hud_mark() and not Turns.lost and "m J" not in the_log())
-
-
-def story_425():
-    """the test for a car that stands: one touch, and four steps with a number each show what the car's own line can have. Also while the phone guides, PHONE=1"""
-    Turns.make(); Hud.kind = 5; hud_said(hud_seconds=10); told_speed(); start(); place(4); advance(3000); there = os.environ.get("PHONE")
-    if there: p = new_phone(); plug(p); check("a picture", session(p)); next_turn(p, 7, "A", 3000, 120); advance(12000)
-    check("nothing yet", Turns.screen is None); emit("command(int,int)", 42, 0); t0 = now
-    line = [(None, "", ""), (None, "", ""), (None, "12:34", "5,6 km"), ((1, 0, 0, 0, 1), "100 m", "Test 4")]; arrows = [(1, 4, 2, 0, 1), (1, 12, 6, 0, 1), (16, 9, 6, 0, 12), (1, 0, 0, 0, 1)]
-    for i in range(4):
-        for at in (3500, 8500): advance(t0 + 9000 * i + at - now); check("step %d after %.1f s" % (i + 1, at / 1000), (Turns.arrow(), Turns.text(), Turns.screen[3:], Turns.ids) == (arrows[i], "100m Test %d" % (i + 1), line[i], 3 if i == 1 else 10), (Turns.screen, Turns.ids))
-    advance(2500); check("then it is over, and nothing is left", Turns.screen is None, Turns.screen); t = the_log(); check("each step is in the log", all("test %d of 4" % i in t for i in (1, 2, 3, 4)) and "the test has had its time" in t); advance(4000); check("no mark", not hud_mark() and not Turns.lost)
-    if there: far_now(p, 90, 6); advance(1000); check("the turn itself, when it is near", Turns.arrow() == (1, 12, 6, 0, 1) and Turns.text() == "90m A", Turns.screen); emit("command(int,int)", 42, 0); advance(3500); check("the test in the middle of it", Turns.text() == "100m Test 1"); emit("command(int,int)", 29, 0); advance(1000); check("switched off: over at once", Turns.screen is None)
 
 
 def story_426():
@@ -4616,6 +4608,19 @@ def told_speed_now():
     if Car.place and Car.cms is not None and now >= Car.told_at + 1000: Car.told_at = now; tell_car(1, 0, 0, 0x11, Car.cms, 0x33, 0x44, 0, 0, who=Car.place)
 
 
+def story_445():
+    """how long before a turn it is there, by the speed of the car: soon enough for the exit of a motorway, and not too soon in a town"""
+    Turns.make(); Hud.kind = 5; hud_said(hud_seconds=10); told_speed(2778); start(); place(4); advance(1500); emit("command(int,int)", 44, -1); p = new_phone(); plug(p); check("a picture", session(p)); advance(7000)
+    left, right = (1, 12, 6, 0, 1), (1, 4, 2, 0, 1); check("kept", "hud_seconds = -1" in open(os.path.join(DATA, "settings.txt")).read())
+    next_turn(p, 8, "A", 1500, 54); advance(4000); far_now(p, 800, 29); advance(1200); check("100 km/h, 800 m before: not yet", Turns.screen is None, Turns.screen); far_now(p, 720, 27); advance(1000); check("720 m before: there", Turns.arrow() == right and Turns.text() == "720m A", Turns.screen)
+    Car.cms = 1100; advance(2500); far_now(p, 600, 55); advance(1000); check("it slows down: it stays", Turns.arrow() == right, Turns.screen); Car.cms = 0; advance(2500); far_now(p, 580, 300); advance(1500); check("it stands in a jam, 580 m before: it stays", Turns.arrow() == right and Turns.text() == "580m A", Turns.screen)
+    Car.cms = 1111; advance(2500); next_turn(p, 7, "B", 900, 80); advance(1500); check("the next one, at 40 km/h: far off", Turns.screen is None, Turns.screen); far_now(p, 300, 20); advance(1200); check("in a town, 300 m before: not yet", Turns.screen is None, Turns.screen)
+    far_now(p, 138, 16); advance(1000); check("138 m before: there", Turns.arrow() == left and Turns.text() == "138m B", Turns.screen); next_turn(p, 8, "C", 3000, 200); advance(1500); check("far again", Turns.screen is None)
+    Car.cms = 3611; advance(2500); far_now(p, 950, 31); advance(1000); check("130 km/h, more than 30 s and 1085 m: 950 m before it is there", Turns.arrow() == right, Turns.screen); next_turn(p, 7, "D", 5000, 150); advance(1500); check("and far again", Turns.screen is None)
+    Car.cms = None; advance(7000); far_now(p, 1000, 32); advance(1000); check("the car tells no speed, the phone's own makes 112 km/h: 32 s before not yet", Turns.screen is None, Turns.screen); far_now(p, 900, 29); advance(1000); check("29 s before: there", Turns.arrow() == left, Turns.screen)
+    unplug(); advance(2500); check("gone", Turns.screen is None and not hud_mark())
+
+
 def story_430():
     """a roundabout: which exit it is, is told before it. In it the phone tells the way out as a turn of its own: no new arrow, street, distance or lanes, and what was there before stays until the next turn. ALWAYS=1: turns are there from far on"""
     always = os.environ.get("ALWAYS") == "1"; Turns.make(); Hud.kind = 5; hud_said(hud_seconds=0 if always else 10); start(); place(4); advance(1500); p = new_phone(); plug(p); check("a picture", session(p)); advance(7000)
@@ -4646,18 +4651,6 @@ def story_430():
     say(35, "K", 60, 6, 2, 90); advance(3500); check("exit 2, to the right", Turns.arrow() == (16, 3, 2, 0, 12), Turns.screen); say(45, "K", 30, 3, 2); advance(1500); check("told once more without an angle: it stays", Turns.arrow() == (16, 3, 2, 0, 12), Turns.screen)
     say(35, "L", 60, 6, 2); advance(3500); check("another roundabout, exit 2 without an angle: not the last one's arrow", Turns.arrow() is None and "L" in Turns.text(), Turns.screen); say(35, "L", 50, 5, 2, 270); advance(3500); check("then its angle comes", Turns.arrow() == ring, Turns.screen)
     unplug(); advance(3500); check("gone; no mark, no picture lost, and no street in the log", Turns.screen is None and not hud_mark() and not Turns.lost and "exit 3, A" not in the_log())
-
-
-def story_431():
-    """the test runs only while the car stands, and its button stops it"""
-    Turns.make(); Hud.kind = 5; hud_said(hud_seconds=10); start(); place(4); advance(3000); left = lambda: props["hudTestLeft"]; ask = lambda stop=0: emit("command(int,int)", 42, stop); shown = lambda: Turns.screen and Turns.screen[2]
-    check("the speed is not known: it cannot begin", left() == -2, left()); ask(); advance(2000); check("nor by hand", Turns.screen is None and "the car's speed is not known" in the_log())
-    told_speed(20); advance(2000); check("the car stands, with a GPS that wavers: ready", left() == 0, left()); ask(); advance(3500); check("it runs", shown() == "100m Test 1" and 32 <= left() <= 33, (shown(), left())); advance(9000); check("the second step", shown() == "100m Test 2" and 23 <= left() <= 24, (shown(), left()))
-    ask(1); advance(1500); check("the button stops it", Turns.screen is None and left() == 0 and "stopped: by hand" in the_log(), (shown(), left())); ask(); advance(3500); check("once more: from the beginning", shown() == "100m Test 1", shown())
-    Car.cms = 830; advance(2500); check("the car drives off: over", Turns.screen is None and left() == -1 and "stopped: the car drives" in the_log(), (shown(), left())); ask(); advance(2000); check("it does not begin while it drives", Turns.screen is None and left() == -1, shown())
-    Car.cms = 0; advance(2000); check("it stands again", left() == 0); tell_car(2, 1, 1, who=Car.hu); advance(1000); check("but the car says that the driver is not free", left() == -1, left()); tell_car(2, 0, 0, who=Car.hu); advance(1000); check("and free again", left() == 0, left())
-    ask(); advance(3000); Car.cms = None; advance(8000); check("the speed is not told any more: over", Turns.screen is None and left() == -2, (shown(), left())); told_speed(0); advance(2000); ask(); advance(38000); check("in its own time", Turns.screen is None and left() == 0 and "the test has had its time" in the_log(), (shown(), left()))
-    emit("command(int,int)", 29, 0); advance(1500); check("the head-up display is off: nothing to test", left() == -3, left()); check("no mark, no picture lost", not hud_mark() and not Turns.lost)
 
 
 def story_432():
@@ -4723,7 +4716,14 @@ def story_200():
     def hold(*seen, stays=3):
         for kind, wait in ((0, 800), (1, 600), (2, 300)): key(kind, kind in seen, stays); advance(wait)
         p.message(0, 17, pb((1, 1))); p.message(0, 17, pb((1, 2))); advance(500); n = len(p.holds); p.holds.clear(); return n
-    start(); place(4); advance(5000); p = new_phone(); plug(p); check("a phone is connected", session(p) and "can be heard" in the_log(), p.stage)
+    code = [0]; uc.hook_add(UC_HOOK_BLOCK, lambda uc, at, size, data: code.__setitem__(0, code[0] + size))      # from the start on: put in later it misses what has run already
+    def work(ms=1000):                                   # how often the busiest thread wakes in a second, and how many bytes of code all of them go through in one
+        before, was = {t: getattr(t, "runs", 0) for t in threads}, code[0]; advance(ms)
+        return max(getattr(t, "runs", 0) - before.get(t, 0) for t in threads) * 1000 // ms, (code[0] - was) * 1000 // ms
+    start(); place(4); advance(5000); tell(AA | 1); advance(100); a = work(); tell(AA | 2, 3, 2); advance(100); b = work()
+    check("no phone: the button means nothing, and nothing looks for it all the time", "can be heard" in the_log() and a[0] <= 60, a)
+    check("the button's last word, which stays there, makes no work", b[1] < 1.5 * a[1], (a, b))
+    p = new_phone(); plug(p); check("a phone is connected", session(p), p.stage); a = work(); check("with one the button is looked at every millisecond", a[0] >= 900, a)
     a = [hold(0, 1, 2, stays=ms) for ms in (3, 3, 3, 2, 2, 2)]; check("each hold asks the phone once, though its word stays for 2 or 3 ms only", a == [1] * 6, a)
     a = hold(1, 2); check("the press was not seen: the hold counts", a == 1 and "its press was not seen" in the_log(), a)
     a = hold(1); check("only the hold was seen", a == 1, a)
@@ -5093,6 +5093,244 @@ def story_439():
     n = len(info()); says(3); advance(1500); check("and the next one", info()[n:] == ["asks", "gives"], info()[n:])
     Car.second_free = False; n = len(info()); says(5); advance(1500); says(8); advance(1500); check("the car does not give it: asked twice, and then left alone", info()[n:] == ["asks", "gives"] * 2, info()[n:])
     Car.second_free = True; advance(30000); n = len(info()); says(50); advance(1500); check("half a minute later it is asked for again", info()[n:] == ["asks", "gives"], info()[n:])
+
+
+class Tuner:
+    """the car's radio, as far as src/tuner.c knows it: what it answers, what it tells the menu, and the unit's own page, which has it tell its stations"""
+    at, told, wakes, asked, job, refuses, deaf, now, step = 0, 0, True, [], 40, False, False, {2: 0, 3: 0}, 0
+    fm = [(0xFA, "RADIO 1", 98900), (0x109, "NPO R2", 92600), (0x104, "NPO 3FM", 96800), (0x2CC, "NPO R4", 94700), (0x7C, "", 92900), (0x166, "JOE", 103800), (0x1DA, "en DAB+", 93400), (0x2E4, "AMOR-FM", 99600), (0x223, "gprSPORT", 97600), (0x31E, "SLAM!", 98000)]
+    dab = [(0x1CD, "538", 1), (0x1CE, "Qmusic", 3), (0x1D2, "Veronica", 0), (0x1D5, "Joé", 2)]      # as they are told: not in their order
+    text = staticmethod(lambda t: (len(t), *struct.unpack("<%dI" % ((len(t) + 1) // 2), t.encode("utf-16le") + b"\x75\0" * (len(t) % 2))))
+    @staticmethod
+    def make():
+        info = unit_memory("UI_FUNCDB_SHAREDINFO_MEMORY", 0x43C4)
+        for i, n in enumerate(("HMIMAIN", "AMM", "RADIO")): wput(info + 0x88 + 128 * i, n); a = unit_memory("UI_FUNCDB_QUEUE_FUNCTION_%02d" % i, 0x10410); w32(a, 0x10400)
+        w32(info + 0x80, 3); Tuner.told = unit_memory("UI_FUNCDB_QUEUE_EVENT", 0x40000); w32(Tuner.told, 0x40000); Tuner.at = shared["UI_FUNCDB_QUEUE_FUNCTION_02"]; every.append(Tuner.live)
+    @staticmethod
+    def put(at, *w): uc.mem_write(at, struct.pack("<%dI" % len(w), *w))
+    @staticmethod
+    def say(what, text):
+        b = Tuner.text("Radio") + Tuner.text(what) + (0, 3) + Tuner.text(text); Tuner.put(Tuner.told + 16, *b); w32(Tuner.told + 4, 4 * len(b)); advance(3); w32(Tuner.told + 4, 0)
+    busy = 0                                           # so often it says that it is busy with its lists
+    later, more, lists, chosen, questions, song, texts = [], [], False, [], [], "", 0      # more: what there is of DAB besides the saved ones. lists: it answers when it is asked for its lists
+    @staticmethod
+    def listing(w):                                    # word for word as seen in a car
+        Tuner.questions.append(w); b = Tuner.chosen; of_dab = lambda x: Tuner.saved(*x) if x in Tuner.dab else (x[0], 0xFFFFFFFF, 3, *Tuner.listed(*x, 220352)[3:])
+        if w[0] == 0x6002E: assert len(w) == 1; a = (int(Tuner.busy > 0),); Tuner.busy -= 1
+        elif w[0] == 0x6002D:
+            assert len(w) == 5 and w[1] and w[2:] in ((1, 2, 5), (1, 3, 6), (2, 9, 0)), w; fm, dab = list(Tuner.fm), sorted(Tuner.more + Tuner.dab, key=lambda x: x[1])
+            Tuner.chosen = {2: [(x[0], Tuner.of_fm(x)) for x in fm], 3: [(x[0], of_dab(x)) for x in dab], 9: [(x[0], Tuner.of_fm(x)) for x in fm if x[0] in Tuner.fond] + [(x[0], of_dab(x)) for x in Tuner.dab]}[w[3]]; a = (*w[2:], 1) if Tuner.lists else (0, 0, 0, 0)
+        elif w[0] == 0x6002F: assert len(w) == 1; a = (len(b),)
+        elif w[0] == 0x60031: assert len(w) == 24 and w[3] and w[1] + w[2] <= len(b) and w[2] <= 20 and w[1] % 20 == 0, w; k = [x[0] for x in b[w[1]:w[1] + w[2]]]; a = (*k, *[0] * (20 - len(k)), 1)
+        else: assert w[2] and w[4:7] == (0xFFFFFFFF, 3, 5), w; a = (*dict(b)[w[1]], 1)
+        Tuner.put(Tuner.at + 20, *a); w32(Tuner.at + 8, 4 * len(a)); w32(Tuner.at + 16, 4)
+    @staticmethod
+    def live():                                        # its own thread
+        while Tuner.later and Tuner.later[0][0] <= now:
+            _, what, text = Tuner.later.pop(0); b = Tuner.text("Radio") + Tuner.text(what) + (0, 3) + Tuner.text(text); Tuner.put(Tuner.told + 16, *b); w32(Tuner.told + 4, 4 * len(b))
+        k = u32(Tuner.at + 16)
+        if k == 1 and not Tuner.deaf and (u32(Tuner.at + 20) != 0x60033 or u32(Tuner.at + 8) == 216):
+            n = u32(Tuner.at + 8); w = struct.unpack("<%dI" % (n // 4), uc.mem_read(Tuner.at + 20, n))
+            if w[0] in (0x6002D, 0x6002E, 0x6002F, 0x60031, 0x60033): return Tuner.listing(w)
+            if w[0] == 0x60014: assert len(w) == 11 and w[1] and w[2] and not any(w[3:]), w; Tuner.texts += 1; a = (*Tuner.text(Tuner.song), *[0] * 7, 1); Tuner.put(Tuner.at + 20, *a); w32(Tuner.at + 8, 4 * len(a)); w32(Tuner.at + 16, 4); return
+            assert w[0] == 0x60005 and n == 16, w; Tuner.asked.append((now, *w[1:3])); Tuner.job += 1; band = {2: 2, 5: 3, 1: 2 if w[2] in [x[0] for x in Tuner.fm] else 3}[w[1]]
+            assert w[2] in [x[0] for x in (Tuner.fm if band == 2 else Tuner.dab + Tuner.more)]; Tuner.put(Tuner.at + 20, Tuner.job); w32(Tuner.at + 8, 4); w32(Tuner.at + 16, 4); Tuner.step = 1
+            if not Tuner.refuses: Tuner.now[band] = w[2]; Tuner.later += [(now + 3, "CurrentStationUpdated", "3,%d,%d,0" % (band, w[2])), (now + 400, "ChangeStationFin", "3,%d,1,%d" % (Tuner.job, w[2]))]
+            else: Tuner.later += [(now + 3, "ChangeStationFin", "3,%d,0,0" % Tuner.job)]
+        elif k == 0 and Tuner.step: Tuner.step = 0; w32(Tuner.at + 20, 0x8000); w32(Tuner.at + 8, 4)      # the caller has let it go on
+    @staticmethod
+    def answer(w, ms=2): Tuner.put(Tuner.at + 20, *w); w32(Tuner.at + 8, 4 * len(w)); w32(Tuner.at + 16, 4); advance(ms); w32(Tuner.at + 16, 0)
+    @staticmethod
+    def listed(i, name, khz): return (i, 0xFFFFFFFF, 2, *Tuner.text("3328%d" % (i % 10)), *Tuner.text(name), 0, 0, 0, 0, 2, 0, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, *Tuner.text(str(khz)), 0, 0, 0xFFFF, 1, 2, 2, 1, 0, 1, 1, 2, 1, 0, *Tuner.text("Pop Music"))
+    @staticmethod
+    def saved(i, name, place): return (i, 0xFFFFFFFF, 3, *Tuner.text("33736"), *Tuner.text(name), 0, 0, *Tuner.text("DAB+"), *Tuner.text("DAB+"), 1, 0, 0, *Tuner.text("2023/11/04 15:31:25.000"), place, (place + 1) % 4, *Tuner.text("220352"), 0, 0, 0xFFFF, 1, 0, 0, 2, 0, 1, 1, 0, 1, 0)
+    @staticmethod
+    def liked(i, name, khz, place, of): w = Tuner.listed(i, name, khz); k = w.index(0xFFFFFFFF, 5) - 4; return (*w[:k], 1, 0, 0, *Tuner.text("2026/12/31 15:31:25.000"), (place - 1) % of, place, *w[k + 6:])
+    fond = []                                          # the FM stations that the user has saved, in the order of that page
+    @staticmethod
+    def of_fm(x): return Tuner.liked(*x, Tuner.fond.index(x[0]), len(Tuner.fond)) if x[0] in Tuner.fond else Tuner.listed(*x)
+    @staticmethod
+    def plays(i, name, khz): return (i, 0xFFFFFFFF, 2, *Tuner.text("33281"), *Tuner.text(name), *Tuner.text(name), 0, 0, 0, 0, *Tuner.text(str(khz)), 0, 0, 0xFFFF, 2, 0, 1, 2, 1, 0, 1, 2, 2, 2, 2, 1)
+    @staticmethod
+    def page(band, leave=(), only=None):                          # the unit's own page of the radio is opened
+        Tuner.say("CurrentStationUpdated", "3,%d,%d,0" % (band, Tuner.now[band])); advance(40)
+        for x in only or (Tuner.fm if band == 2 else Tuner.dab):
+            Tuner.put(Tuner.at + 20, 0x60033, x[0]); w32(Tuner.at + 8, 8); w32(Tuner.at + 16, 1); advance(1)
+            if x[0] not in leave: Tuner.answer(Tuner.of_fm(x) if band == 2 else Tuner.saved(*x))
+        advance(600)
+    @staticmethod
+    def wheel(way):                                    # the button, while this app is on the screen: asked and refused. What was asked stands behind the answer
+        Tuner.job += 1; Tuner.put(Tuner.at + 20, Tuner.job, 5, way, 0); w32(Tuner.at + 8, 4); w32(Tuner.at + 16, 4); Tuner.say("ChangeStationFin", "3,%d,0,0" % Tuner.job); w32(Tuner.at + 20, 0x8000); w32(Tuner.at + 16, 0); advance(3)
+
+
+def story_441():
+    """the car's radio beside the phone: its stations are learnt while the unit's own page tells them, and the bar above the picture changes them"""
+    Tuner.make(); Dipo.there, Dipo.source = True, 0x11; kept = os.path.join(DATA, "stations.kept"); start(); place(4); advance(4500)
+    check("no phone yet: no bar", props["stationY"] == -1); p = new_phone(); plug(p); check("a picture", session(p)); whole = (10, 1024 - 56 - 856, 748, 856); advance(500)
+    check("no station is known: a bar that says what to do, and the picture below it", props["stationState"] == 2 and props["stationBand"] == 1 and props["stationY"] == 56, [props.get(k) for k in ("stationState", "stationBand", "stationY")])
+    emit("command(int,int)", 46, 1); advance(1500); check("nothing is known, so nothing is asked", not Tuner.asked)
+    Tuner.now[2] = 0x109; Tuner.page(2, leave=(0x104, 0x223)); check("the page was opened: a name and a frequency", (props["stationState"], props["stationName"], props["stationLine"]) == (1, "NPO R2", "92.6"), [props.get(k) for k in ("stationState", "stationName", "stationLine")])
+    emit("command(int,int)", 46, 1); advance(100); check("next: shown at once, not asked yet", props["stationName"] == "NPO R4" and not Tuner.asked, props["stationName"]); advance(1200); check("then asked, once", [x[1:] for x in Tuner.asked] == [(2, 0x2CC)] and "station 716: done" in the_log(), Tuner.asked)
+    Tuner.page(2); got = []
+    for _ in range(9): emit("command(int,int)", 46, 1); advance(1000); got.append(Tuner.asked[-1][2])
+    check("what was missed at first is in its place, and the one without a name is passed over", got == [0x166, 0x1DA, 0x2E4, 0x223, 0x31E, 0xFA, 0x109, 0x104, 0x2CC], [hex(x) for x in got])
+    n = len(Tuner.asked); [(emit("command(int,int)", 46, -1), advance(120)) for _ in range(3)]; advance(1500); check("three times back, quickly: asked once, for the third", [x[1:] for x in Tuner.asked[n:]] == [(2, 0xFA)] and props["stationName"] == "RADIO 1", (Tuner.asked[n:], props["stationName"]))
+    check("the queue is free, and no mark is left", u32(Tuner.at + 16) == 0 and not os.path.exists(os.path.join(DATA, "tuner.try"))); advance(3500); check("they are kept", os.path.getsize(kept) > 1000)
+    p.got.clear(); check("a finger still reaches the phone", tap_on(p) == 2); place(3); advance(1500); check("the small view has it too", props["stationY"] > 0 and props["knobY"] > props["stationY"] + 71, (props["stationY"], props["knobY"])); place(4); advance(1000)
+    Tuner.refuses = True; n = len(Tuner.asked); emit("command(int,int)", 46, 1); advance(1000); check("refused: said, and the name is the one that plays", props["stationState"] == 3 and props["stationName"] == "RADIO 1" and len(Tuner.asked) == n + 1, (props["stationState"], props["stationName"])); advance(4500); check("and the buttons are back", props["stationState"] == 1)
+    [(emit("command(int,int)", 46, 1), advance(1000)) for _ in range(5)]; check("three times in vain: no more", len(Tuner.asked) == n + 3 and props["stationState"] == 3, len(Tuner.asked) - n); Tuner.refuses = False
+    emit("command(int,int)", 47, 3); advance(500); check("switched off: no bar, and the picture has its place again", props["stationY"] == -1 and drawn.get("at") == whole, (drawn.get("at"), whole)); emit("command(int,int)", 46, 1); advance(1000); check("and nothing is asked", len(Tuner.asked) == n + 3)
+    emit("command(int,int)", 47, 1); advance(300); emit("command(int,int)", 46, 1); advance(1000); check("and on: it goes again", len(Tuner.asked) == n + 4 and props["stationName"] == "NPO R2", props["stationName"])
+    Tuner.deaf = True; n = len(Tuner.asked); emit("command(int,int)", 46, 1); advance(2500); check("the radio does not wake up: the queue is left free", u32(Tuner.at + 16) == 0 and "does not take the question" in the_log() and props["stationState"] == 3); Tuner.deaf = False
+    Dipo.source = 0x92; advance(1500); check("the phone's sound: no bar", props["stationY"] == -1)
+
+
+def story_442():
+    """DAB: what was saved, in its order, and the button on the wheel that the radio refuses. In a car whose radio cannot be woken nothing is written. KEPT=1: the stations of an earlier run"""
+    Tuner.make(); Dipo.there, Dipo.source = True, 0x19; Tuner.now[3] = 0x1CD; start(); place(4); advance(4500); p = new_phone(); plug(p); check("a picture", session(p)); advance(500); Tuner.wheel(2); advance(1000); check("nothing known: a button does nothing", not Tuner.asked and props["stationState"] == 2 and props["stationBand"] == 2)
+    Tuner.page(3); check("the one that plays", props["stationName"] == "538" and props["stationState"] == 1, props["stationName"]); got = []
+    for _ in range(4): Tuner.wheel(2); advance(1000); got.append(Tuner.asked[-1][1:])
+    check("the wheel, next: as on the unit's own page", got == [(5, 0x1D5), (5, 0x1CE), (5, 0x1D2), (5, 0x1CD)], got); Tuner.wheel(1); advance(1000); check("and back", Tuner.asked[-1][1:] == (5, 0x1D2) and props["stationName"] == "Veronica", props["stationName"])
+    for _ in range(3): emit("command(int,int)", 46, 1); advance(100)
+    advance(900); check("the buttons", props["stationName"] == "Qmusic" and len(Tuner.asked) == 6, (props["stationName"], len(Tuner.asked))); emit("command(int,int)", 46, -1); advance(900); check("letters that are not English", props["stationName"] == "Joé", props["stationName"])
+    n = len(Tuner.asked); place(2); advance(2000); Tuner.wheel(2); advance(1000); check("the app is not on the screen: the unit's own page does it", len(Tuner.asked) == n); place(4); advance(1500)
+    emit("command(int,int)", 47, 3); advance(300); Tuner.wheel(2); advance(1000); check("switched off: the wheel too", len(Tuner.asked) == n); emit("command(int,int)", 47, 0); advance(300); Tuner.wheel(2); advance(1000); check("no bar: the wheel works all the same", len(Tuner.asked) == n + 1 and props["stationY"] == -1, (len(Tuner.asked) - n, props["stationY"])); emit("command(int,int)", 47, 1); advance(300)
+    Dipo.source = 0x11; advance(1000); check("FM, of which nothing is known", props["stationState"] == 2 and props["stationBand"] == 1); emit("command(int,int)", 46, 0); advance(300); check("the bar that says so is sent away", props["stationY"] == -1)
+
+
+def story_443():
+    """the radio cannot be woken: nothing is written. And a run that ended in the middle of the first question: left alone until the setting is chosen anew"""
+    Tuner.make(); Tuner.wakes = False; Tuner.now[2] = 0xFA; os.makedirs(DATA, exist_ok=True); Dipo.there, Dipo.source = True, 0x11; start(); place(4); advance(4500); p = new_phone(); plug(p); check("a picture", session(p)); Tuner.page(2); before = bytes(uc.mem_read(Tuner.at, 0x10410)); emit("command(int,int)", 46, 1); advance(1500)
+    check("nobody listens: nothing is written, and it is said", bytes(uc.mem_read(Tuner.at, 0x10410)) == before and props["stationState"] == 3 and "what wakes the radio is not there" in the_log(), props["stationState"])
+
+
+def story_444():
+    """the head-up display, and a phone that looks for another way: a moment without guidance, the start of a route for two seconds, and the same turn again"""
+    Turns.late = 640; Turns.make(); Hud.kind = 5; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("hud_queue = 1\r\nhud_seconds = 0\r\n"); start(); place(4); advance(1500); p = new_phone(); plug(p); check("a picture", session(p)); p.message(9, 0x8003, pb((1, 1))); TURN(p, 1, 4, 300); advance(9000)
+    there = Turns.arrow(); check("its arrow", there, Turns.screen); t0 = now; p.message(9, 0x8003, pb((1, 2))); advance(1500); p.message(9, 0x8003, pb((1, 1))); TURN(p, 3, 1, 0, "Y"); advance(2000); TURN(p, 1, 4, 280); advance(1500)
+    gone = [s for t, s in Turns.seen if t > t0 and (not s or s[1] != there)]; check("it was there all the time", not gone and Turns.arrow() == there and Turns.text() == "280m X", (gone[:2], Turns.text())); n = len(Turns.seen)
+    TURN(p, 3, 1, 0, "Y"); advance(4500); check("the start of a route that stays: after three seconds it is shown as such", Turns.arrow() != there, Turns.screen)
+
+
+def story_446():
+    """the bar for a while after a change, and the station below the map of the driver display, in the song's place"""
+    Plane.goes = True; Tuner.make(); Dipo.there, Dipo.source = True, 0x11; Tuner.now[2] = 0x109; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\nmap_song = 0\r\nmap_station = 1\r\nstation_bar = 2\r\n")
+    start(); place(4); advance(4500); p = new_phone(); plug(p); check("a picture", session(p)); Tuner.page(2); advance(500); check("the phone keeps its map above the station from the start", "music on the live map: below it" in the_log())
+    map_up(p); part = iter(map_frames()[1] * 20); [next(part) for _ in range(40)]; move = lambda n: [(p.data(11, 0, next(part)), advance(60), Plane.nav()) for _ in range(n)]; move(20); advance(600)
+    def letters(): f = Plane.frames[-1][1]; return sum(max(f[(y * 640 + x) * 4:(y * 640 + x) * 4 + 3]) < 110 for y in range(336, 374) for x in range(100, 540))
+    one = letters(); check("its name is below the map, on the display", one > 100 and "the car's station, below the map" in the_log(), (one, [l for l in the_log().splitlines() if "[cluster]" in l][-4:]))
+    if os.environ.get("LOOK"): open(os.environ["LOOK"], "wb").write(Plane.frames[-1][1])
+    advance(21000); check("no change: no bar, and the whole place for the picture", props["stationY"] == -1 and drawn.get("at") == (10, 1024 - 56 - 856, 748, 856), drawn.get("at")); laid = lambda: len([1 for c, _, k, m in p.got if (c, k) == (1, 0x8009)]); was = laid(); emit("command(int,int)", 46, 1); advance(1000); check("a change: the bar is there", props["stationY"] == 56 and props["stationName"] == "NPO 3FM", (props["stationY"], props["stationName"])); check("the picture below it, whole, and the phone hears nothing of it", drawn.get("at") == (10, 1024 - 56 - 856, 748, 784) and laid() == was, (drawn.get("at"), laid() - was)); move(3); advance(300); two = letters(); check("the other name is there with the next picture of the map", two != one and two > 100, (one, two)); advance(16300); check("eighteen seconds later too", props["stationY"] == 56)
+    advance(3500); check("and then it goes", props["stationY"] == -1 and drawn.get("at") == (10, 1024 - 56 - 856, 748, 856), (props["stationY"], drawn.get("at"))); check("nor of that", laid() == was, laid() - was); n = len(Tuner.asked); Tuner.wheel(2); advance(1000); check("the wheel: it is there again", len(Tuner.asked) == n + 1 and props["stationY"] == 56, (len(Tuner.asked) - n, props["stationY"]))
+    advance(21500); check("and goes again", props["stationY"] == -1); place(3); advance(1500); check("in the small view, where the wheel does nothing, it stays", props["stationY"] > 0); advance(21500); check("all the time", props["stationY"] > 0); place(4); advance(1500); check("and not in full screen", props["stationY"] == -1)
+    Dipo.source = 0x92; advance(1500); move(3); advance(600); check("the phone's sound: no station, and no song, as Music is off", letters() == 0, letters()); Dipo.source = 0x11; advance(2500); move(3); advance(300); check("the radio again: the name is back", letters() > 100, letters()); emit("command(int,int)", 48, 0); advance(1500); move(3); advance(300); check("switched off", letters() == 0 and "map_station = 0" in open(os.path.join(DATA, "settings.txt")).read(), letters())
+
+
+def story_450():
+    """the lists of the car's radio are asked for once, in the words of its own page, which is never opened here. And a button on the wheel in the small view: what was said around it is in the log. HELD=1: the last run ended meanwhile, so nothing is asked"""
+    Tuner.make(); Tuner.lists = True; Dipo.there, Dipo.source = True, 0x11; Tuner.now = {2: 0x109, 3: 0x1CD}; Tuner.fond = [0x166, 0xFA]; Tuner.more = [(0x120 + i, "D%02d" % i) for i in range(45)]; held = os.environ.get("HELD"); mark = os.path.join(DATA, "tuner.list"); os.makedirs(DATA, exist_ok=True)
+    if held: open(mark, "wb").close()
+    else: Tuner.busy = 1                                # seen in a V60: the page itself goes on then
+    start(); place(4); advance(4500); Tuner.say("CurrentStationUpdated", "3,2,%d,0" % 0x109); p = new_phone(); plug(p); check("a picture", session(p)); advance(6000)
+    if held: check("nothing is asked", not Tuner.questions and props["stationState"] == 2 and "only read along" in the_log()); emit("command(int,int)", 47, 1); advance(7000); check("chosen anew: asked", props["stationLists"] == 7 and not os.path.exists(mark), props["stationLists"]); return
+    advance(2000); check("all three lists, without that page", props["stationLists"] == 7 and (props["stationState"], props["stationName"]) == (1, "NPO R2"), [props[k] for k in ("stationLists", "stationState", "stationName")]); n = len(Tuner.questions)
+    which = [w[2:] for w in Tuner.questions if w[0] == 0x6002D]; check("the one of the band that plays is the last", which == [(2, 9, 0), (1, 3, 6), (1, 2, 5)], which); check("FM, DAB and the favourites are whole", "known now: 10 of FM, 49 of DAB, saved ones 2 and 4" in the_log(), [x for x in the_log().splitlines() if "its lists" in x]); check("no mark, and the queue is free", not os.path.exists(mark) and u32(Tuner.at + 16) == 0)
+    Tuner.wheel(2); advance(1000); a = Tuner.asked[-1][1:]; Tuner.wheel(2); advance(1000); check("the wheel goes by the two favourites of FM", {a, Tuner.asked[-1][1:]} == {(2, 0x166), (2, 0xFA)}, (a, Tuner.asked[-1]))
+    emit("command(int,int)", 49, 2); advance(3000); Dipo.source = 0x19; advance(1500); got = []
+    for _ in range(2): emit("command(int,int)", 46, 1); advance(1000); got.append(Tuner.asked[-1][2])
+    check("all of DAB, in its order", props["stationList"] == 2 and got == [0x120, 0x121], ([hex(x) for x in got], props["stationList"])); advance(8000); check("asked once in a run", len(Tuner.questions) == n, len(Tuner.questions) - n)
+    place(3); advance(1500); k = len(Tuner.asked); amm = shared["UI_FUNCDB_QUEUE_FUNCTION_01"]; Tuner.put(amm + 20, 0x90009); w32(amm + 8, 4); w32(amm + 16, 1); advance(5); w32(amm + 16, 0); advance(900)
+    check("a button in the small view: nothing is changed, as it may be any, and it is in the log", len(Tuner.asked) == k and "[press] 1 in the small view" in the_log() and "AMM asked 90009" in the_log(), [x for x in the_log().splitlines() if "[press]" in x])
+
+
+def story_453():
+    """wheel_keys: while the car's radio plays and this app is on the screen the unit is asked for the buttons on the wheel. They change the station, in the small view too; else they are the phone's, and the unit has them back"""
+    Tuner.make(); Dipo.there, Dipo.source = True, 0x19; Tuner.now[3] = 0x1CD; start(); place(4); advance(4500); p = new_phone(); plug(p); check("a picture", session(p)); Tuner.page(3); last = lambda: Tuner.asked[-1][1:]
+    advance(1500); check("as it comes: the unit is not asked", not wheel_ours and props["wheelKeys"] == 0, wheel_ours); emit("command(int,int)", 52, 1); advance(300); check("switched on: asked, once", wheel_ours == [1] and props["wheelKeys"] == 1, wheel_ours)
+    def press(k): window_event(6, k); advance(120); window_event(7, k); advance(1000)
+    n = len(p.keys); press(0x01000083); check("next: the next station", last() == (5, 0x1D5), Tuner.asked); press(0x01000082); check("and back", last() == (5, 0x1CD), Tuner.asked); k = len(Tuner.asked); press(0x01000086); check("play or pause: nothing, and the phone heard of none", len(Tuner.asked) == k and len(p.keys) == n, p.keys[n:])
+    window_event(6, 0x01000083); advance(40); Tuner.wheel(2); window_event(7, 0x01000083); advance(1500); check("told both ways: one step", len(Tuner.asked) == k + 1 and last() == (5, 0x1D5), Tuner.asked[k:])
+    place(3); advance(1000); check("the small view: still asked for", wheel_ours[-1] == 1); press(0x01000083); check("there too", last() == (5, 0x1CE), last())
+    Dipo.source = 0x92; advance(1500); check("the phone's sound: the unit has them back", wheel_ours[-1] == 0, wheel_ours); k = len(Tuner.asked); press(0x01000083); check("and a key is the phone's", len(p.keys) > n and len(Tuner.asked) == k, p.keys[n:])
+    Dipo.source = 0x19; advance(1500); check("the radio again", wheel_ours[-1] == 1); place(2); advance(1000); check("not on the screen: given back", wheel_ours[-1] == 0); place(4); advance(1000); check("and asked for again", wheel_ours[-1] == 1)
+    emit("command(int,int)", 52, 0); advance(500); check("switched off", wheel_ours[-1] == 0 and "wheel_keys = 0" in open(os.path.join(DATA, "settings.txt")).read().replace("\r", ""), wheel_ours)
+
+
+def story_452():
+    """an app that ran already, unseen, as it came on the screen: the unit has not opened it, and does not know it as one that plays. It is asked to open it, HOW=opens. HOW=deaf: that changes nothing, and the radio does not stay silent. HOW=held: the app ended after that twice"""
+    how = os.environ.get("HOW", "opens"); Blue.there = True; u = Unit(0x19); mark = os.path.join(DATA, "open.try")
+    if how == "held": open(mark, "w").write("2")
+    start(); place(1); advance(12000); check("unseen: nothing is asked", not Blue.opened and not Dipo.sent); place(3); advance(400); check("nor at once", not Blue.opened); advance(700)
+    if how == "held": check("the app ended twice after it: not asked", not Blue.opened and "ended after that twice" in the_log()); emit("command(int,int)", 35, 1); advance(1500); check("the setting is chosen anew: asked", len(Blue.opened) == 1); return
+    check("on the screen without the source: asked once, and the mark is there", len(Blue.opened) == 1 and open(mark).read() == "1", Blue.opened)
+    if how == "opens":
+        u.plays(0x92); a = u.follow(1); check("the unit opens it, and the radio goes on", a == 0x19 and Dipo.source == 0x19, Dipo.sent); advance(11000); check("the mark is gone, and it is not asked again", not os.path.exists(mark) and len(Blue.opened) == 1)
+        r = Radio(); touch(); r.wants(1); a = u.follow(2); check("play: the phone is heard", a == 0x92 and r.p.last(0, 19) == GAIN and r.heard(500) > 400 and props["warnY"] == -1, (a, Dipo.sent)); return
+    advance(11000); check("nothing came of it", not Dipo.sent and not os.path.exists(mark)); r = Radio(); advance(500)
+    def follows(n):                                    # the source changes, but the sound is another's
+        ok = until(lambda: len(Dipo.sent) >= n, 9000); advance(200); Dipo.source = Dipo.sent[-1]; return ok
+    for k in (0, 1):
+        touch(); r.p.message(0, 18, pb((1, 1))); a = follows(2 * k + 1); t = now; check("play, time %d: the car is asked for our source" % (k + 1), a and Dipo.sent[-1] == 0x92, Dipo.sent); a = follows(2 * k + 2)
+        check("the sound is refused: the radio goes on after some seconds", a and Dipo.sent[-1] == 0x19 and now - t < 7000 and r.p.last(0, 19) == LOSS, (Dipo.sent, now - t)); advance(1500)
+        check("the unit was asked once more, not each time", len(Blue.opened) == 2, Blue.opened)
+        if not k: check("and it is said what helps", props["warnY"] > 0 and props["warnLost"], props["warnY"]); emit("command(int,int)", 39, 1); advance(600); check("sent away", props["warnY"] == -1)
+    touch(); r.p.message(0, 18, pb((1, 1))); advance(8000); check("the third time the radio is not silenced", len(Dipo.sent) == 4 and Dipo.source == 0x19, Dipo.sent)
+    Dipo.source, Car.sound_free = 0x92, True; tell_car(6, 1); advance(1500); check("the unit makes it its source by itself: all is well", not props["warnLost"], (props["warnY"], props["warnLost"])); r.p.message(0, 18, pb((1, 1))); advance(600); check("and the phone is heard", r.p.last(0, 19) == GAIN and r.heard(500) > 400, r.p.last(0, 19))
+
+
+def story_451():
+    """the page with the car's radio over the phone's picture: what plays and what it says of itself, its stations, and back to the map without the phone hearing of it"""
+    Tuner.make(); Tuner.lists = True; Tuner.song = "Babydoll - Somebody"; Dipo.there, Dipo.source = True, 0x19; Tuner.now = {2: 0x109, 3: 0x1CD}; Tuner.more = [(0x120 + i, "D%02d" % i) for i in range(45)]
+    start(); place(4); advance(4500); Tuner.say("CurrentStationUpdated", "3,3,%d,0" % 0x1CD); p = new_phone(); plug(p); check("a picture", session(p)); advance(9000); check("nothing is asked about the song without the page", Tuner.texts == 0); at = drawn.get("at"); p.got.clear()
+    emit("command(int,int)", 51, 1); advance(1500); rows = [x.split("\t") for x in props["radioRows"].split("\n")]; check("the page: what plays, and its song", (props["radioPage"], props["radioName"], props["radioLine"], props["radioText"]) == (1, "538", "DAB", "Babydoll - Somebody"), [props[k] for k in ("radioPage", "radioName", "radioLine", "radioText")])
+    check("the favourites, in their order, and the one that plays", [x[1] for x in rows] == ["Qmusic", "Veronica", "538", "Joé"], rows); check("its number", props["radioNow"] == 0x20000 | 0x1CD and str(props["radioNow"]) in [x[0] for x in rows], props["radioNow"])
+    drawn.pop("at", None); p.picture() if hasattr(p, "picture") else None; advance(500); check("the phone's picture is not drawn", drawn.get("at") is None, drawn.get("at")); emit("command(int,int)", 49, 2); advance(1000); check("all of DAB", props["radioRows"].count("\n") == 48, props["radioRows"].count("\n"))
+    Tuner.song = "Another one"; emit("command(int,int)", 50, 0x20000 | 0x125); advance(2500); check("a station is touched", Tuner.asked[-1][2] == 0x125 and props["radioName"] == "D05" and props["radioText"] == "Another one", (Tuner.asked[-1], props["radioName"], props["radioText"]))
+    n = Tuner.texts; Tuner.song = "D05"; b = Tuner.text("Radio") + Tuner.text("TextInfoUpdated") + (0, 0); Tuner.put(Tuner.told + 16, *b); w32(Tuner.told + 4, 4 * len(b)); advance(1500); check("a new text: asked at once; only its own name: not shown", Tuner.texts > n and props["radioText"] == "", (Tuner.texts - n, props["radioText"])); n = Tuner.texts; advance(5000); check("and not again and again", Tuner.texts == n, Tuner.texts - n)
+    told = [g for g in p.got if g[0] in (0x8008, 0x8009)] if p.got and isinstance(p.got[0], tuple) else p.got; emit("command(int,int)", 51, 0); advance(600); check("back: the picture is there again, in its place", props["radioPage"] == 0 and drawn.get("at") == at, (drawn.get("at"), at)); check("the phone was told nothing of it", "the pages, with" not in the_log() and the_log().count("video: screen focus") == 1, the_log().count("video: screen focus"))
+    emit("command(int,int)", 51, 1); advance(500); Dipo.source = 0x92; advance(5000); check("the car's radio is over: the map comes back", props["radioPage"] == 0); Dipo.source = 0x19; advance(1500); emit("command(int,int)", 51, 1); advance(500); place(3); advance(1000); check("the small view: the page is gone", props["radioPage"] == 0); check("the queue is free", u32(Tuner.at + 16) == 0)
+
+
+def story_449():
+    """FM, DAB and the favourites, chosen on the bar: the radio is asked for the station, and the car for the sound of the other band"""
+    Tuner.make(); Dipo.there, Dipo.source = True, 0x11; Tuner.now = {2: 0x109, 3: 0x1CD}; Tuner.fond = []; follows = [True]; Tuner.fm = Tuner.fm[:6]; whole = Tuner.more = [(0x120 + i, "D%d" % i) for i in range(8)]
+    def follow():
+        if Dipo.sent and follows[0]: Dipo.source = Dipo.sent[-1]
+    every.append(follow); start(); place(4); advance(4500); p = new_phone(); plug(p); check("a picture", session(p)); last = lambda: Tuner.asked[-1][1:]; pick = lambda v, ms=3000: (emit("command(int,int)", 49, v), advance(ms))
+    Tuner.page(2); check("only FM is known", props["stationLists"] == 1 and props["stationList"] == 1, (props["stationLists"], props["stationList"])); n = len(Tuner.asked); pick(2); pick(3); check("so nothing else can be chosen", len(Tuner.asked) == n and Dipo.source == 0x11, Tuner.asked); emit("command(int,int)", 49, 1); advance(300)
+    Tuner.say("CurrentStationUpdated", "3,3,%d,0" % 0x1CD); Tuner.say("CurrentStationUpdated", "3,2,%d,0" % 0x109)
+    for x in whole + Tuner.dab[:2]:
+        Tuner.put(Tuner.at + 20, 0x60033, x[0]); w32(Tuner.at + 8, 8); w32(Tuner.at + 16, 1); advance(1)
+        if len(x) == 3: Tuner.answer(Tuner.saved(*x))
+        else: k = list(Tuner.listed(x[0], x[1], 220352)); k[2] = 3; Tuner.answer(tuple(k))
+    advance(600); check("the list of DAB has been told", props["stationLists"] == 7, props["stationLists"]); pick(2); check("DAB: the station that played there last, asked for as when its page opens, and the sound of that band", last() == (1, 0x1CD) and Dipo.source == 0x19 and Dipo.sent[-1:] == [0x19] and (props["stationBand"], props["stationName"], props["stationList"], props["stationState"]) == (2, "538", 2, 1), (last(), Dipo.sent, [props[k] for k in ("stationBand", "stationName", "stationList", "stationState")]))
+    got = []
+    for _ in range(3): Tuner.wheel(2); advance(1000); got.append(last())
+    check("the wheel goes by all of DAB", got == [(5, 0x1CE), (1, 0x120), (1, 0x121)], got); pick(1); check("FM again", last() == (1, 0x109) and Dipo.source == 0x11 and props["stationName"] == "NPO R2" and props["stationList"] == 1, (last(), Dipo.sent)); Tuner.wheel(2); advance(1000); check("and on with FM", last() == (2, 0x104), last())
+    Tuner.fond = [0x166]; Tuner.page(2); pick(3); check("the favourites, of both bands: the first", props["stationList"] == 3 and last()[1] in (0x166, 0x1CD, 0x1CE), last()); got = []
+    for _ in range(4): Tuner.wheel(2); advance(3000); got.append((last()[1], Dipo.source))
+    check("the wheel goes round through both", {x for x, _ in got} == {0x166, 0x1CD, 0x1CE} and got[3] == got[0] and all(b == (0x11 if x == 0x166 else 0x19) for x, b in got), got)
+    follows[0] = False; Tuner.now[2] = 0x166; pick(1 if Dipo.source == 0x19 else 2, 11000); check("the car does not change over: it is said, and the name is the one that plays", props["stationState"] == 3 and "does not change over" in the_log(), (props["stationState"], props["stationName"])); check("nothing is left standing", u32(Tuner.at + 16) == 0 and not os.path.exists(os.path.join(DATA, "tuner.try")) and not os.path.exists(os.path.join(DATA, "radio.try"))); check("kept", "station_list = 1" in open(os.path.join(DATA, "settings.txt")).read())
+
+
+def story_448():
+    """the page with the favourites is left for this app at once: all of them are in the file a moment later"""
+    Tuner.make(); Dipo.there, Dipo.source = True, 0x19; Tuner.now[3] = 0x1CD; kept = os.path.join(DATA, "stations.kept"); start(); place(4); advance(4500); Tuner.say("CurrentStationUpdated", "3,3,%d,0" % 0x1CD); advance(3600); check("only what plays is kept", os.path.getsize(kept) > 1000 and b"Veronica" not in open(kept, "rb").read())
+    for x in Tuner.dab: Tuner.put(Tuner.at + 20, 0x60033, x[0]); w32(Tuner.at + 8, 8); w32(Tuner.at + 16, 1); advance(1); Tuner.answer(Tuner.saved(*x))
+    advance(700); b = open(kept, "rb").read(); check("all four", all(x[1].encode() in b for x in Tuner.dab), [x[1] for x in Tuner.dab if x[1].encode() not in b])
+
+
+def story_447():
+    """FM stations that the user has saved: the wheel goes by those, in their order, and the buttons of the bar by all"""
+    Tuner.make(); Dipo.there, Dipo.source = True, 0x11; Tuner.now[2] = 0x109; Tuner.fond = [0x31E]; start(); place(4); advance(4500); p = new_phone(); plug(p); check("a picture", session(p)); last = lambda: Tuner.asked[-1][1:]
+    def wheel(way): Tuner.wheel(way); advance(1000); return last()
+    def button(way): emit("command(int,int)", 46, way); advance(1000); return last()
+    Tuner.page(2); check("one favourite: the wheel goes by all", wheel(2) == (2, 0x104), last()); Tuner.fond = [0x31E, 0xFA, 0x166]; one = {x[0]: x for x in Tuner.fm}
+    Tuner.page(2, only=[one[i] for i in Tuner.fond]); got = [wheel(2) for _ in range(4)]; check("the page with the favourites was opened: the wheel goes by those, from the first", got == [(2, 0x31E), (2, 0xFA), (2, 0x166), (2, 0x31E)] and props["stationName"] == "SLAM!", got)
+    got = [wheel(1) for _ in range(2)]; check("and back", got == [(2, 0x166), (2, 0xFA)], got); check("the buttons go by the same", button(1) == (2, 0x166) and props["stationList"] == 3, (last(), props["stationList"])); button(-1); emit("command(int,int)", 49, 1); advance(1000); check("FM is chosen on the bar: what plays goes on", last() == (2, 0xFA) and props["stationList"] == 1 and props["stationLists"] == 5, (last(), props["stationList"], props["stationLists"])); got = [button(1) for _ in range(3)]; check("and they go by all, in the order of the list", got == [(2, 0x109), (2, 0x104), (2, 0x2CC)], got)
+    check("the wheel too", wheel(1) == (2, 0x104), last()); wheel(2); n = len(Tuner.asked); emit("command(int,int)", 49, 3); advance(1000); check("the favourites are chosen, and none of them plays: the first one", len(Tuner.asked) == n + 1 and last() == (2, 0x31E) and props["stationList"] == 3, (last(), props["stationList"]))
+    button(-1); emit("command(int,int)", 49, 1); advance(300); Tuner.page(2); got = [button(1) for _ in range(5)]; check("the whole list with the favourites in it: none is left out", got == [(2, x) for x in (0x1DA, 0x2E4, 0x223, 0x31E, 0xFA)], got)
+    emit("command(int,int)", 49, 3); advance(1000); check("one of them plays already: it goes on", last() == (2, 0xFA), last()); Tuner.fond = [0x31E, 0x166]; Tuner.page(2); got = [wheel(2) for _ in range(3)]; check("one is a favourite no more", got == [(2, 0x31E), (2, 0x166), (2, 0x31E)], got); check("closed", close()); check("the log says so", "the next station, of the favourites" in the_log())
 
 
 def story_215():

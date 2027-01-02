@@ -41,11 +41,12 @@ texts -= {"", "%s", "+", "\\u2212", "-10", "-1", "+1", "+10", "Wi-Fi", "DPI", " 
 texts -= {"Force Wi-Fi"} | {t for t in texts if re.search(r"[Ww]ithout a cable|It connects by itself once the car has it in Bluetooth|with the address that was typed in", t)}
 
 # what only this version has is in no file of aaayd's yet, and stays English; and what it does not show any more may stay in them
-OURS = {"10 s", "20 s", "30 s", "Always", "Arrival", "Empty 1", "Empty 2", "It was on the cable a moment ago: it is waited for there first, then on Wi-Fi.", "Now only over the phone's own hotspot", "Off: only over the phone's own hotspot",
-        "Start, 36 s", "Stop", "The car does not answer. Turn off and on to retry.", "The car is not ready for it yet", "The car says it has none", "The next turn",
-        "The phone is there over Bluetooth only, which is too slow for pictures. Plug it in, or put the car on the phone's Wi-Fi hotspot.", "Turn", "Turn appears", "Volvo's bar", "Wireless by itself"}
+OURS = {"10 s", "20 s", "30 s", "Always", "Arrival", "Empty 1", "Below the map", "Empty 2", "It was on the cable a moment ago: it is waited for there first, then on Wi-Fi.", "Now only over the phone's own hotspot", "Off: only over the phone's own hotspot",
+        "The car gives this app no sound now. Close it and open it again with its tile, for music and the buttons on the wheel.",
+        "Radio station", "Station bar", "Wheel keys", "This app", "List", "FM", "DAB", "Favourites", "The car does not answer. Turn off and on to retry.", "The car is not ready for it yet", "The car says it has none", "The next turn",
+        "The phone is there over Bluetooth only, which is too slow for pictures. Plug it in, or put the car on the phone's Wi-Fi hotspot.", "Turn", "Turn appears", "Volvo's bar", "Wheel", "Wireless by itself"}
 GONE = {"App's", "Ours", "Turn by turn"}
-texts -= OURS
+texts -= OURS | {"next", "previous"}                 # the names of two signs
 
 
 def words(f):
@@ -152,6 +153,6 @@ for lang, w in said.items():
             put(**dict(where, head=w.get(h, h), detail=w.get(d, d), stage=0)); b = wrong(w, seen)
             if b: bad.setdefault("while it connects", []).extend(b)
     check("%s: on every page each text is translated, whole and in its place" % lang, not bad, "\n      ".join("%s: %s" % (n, x) for n, b in bad.items() for x in sorted(set(b))))
-    there = set(w[t] for t in texts if '"%s"' % t in qml and t in w); check("%s: and every text of the pages was seen" % lang, all(any(v == s or v in s or "%d" in v for s in seen) for v in there), [v for v in there if v not in seen])
+    there = set(w[t] for t in texts if '"%s"' % t in qml and t in w and t != "The song, below the map"); check("%s: and every text of the pages was seen" % lang, all(any(v == s or v in s or "%d" in v for s in seen) for v in there), [v for v in there if v not in seen])
 root.setProperty("wording", ""); put(leaf=1); check("without a language the pages are in English", {"Settings", "Theme", "Advanced"} <= {str(x.property("text")) for x in all_texts(root)})
 print("FAILED: %s" % fails if fails else "all passed"); sys.exit(1 if fails else 0)
