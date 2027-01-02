@@ -199,6 +199,7 @@ void session_audio_focus(int state, int by_itself);
 void session_mic(const short *pcm, int samples);
 void session_driving(int restricted);
 void session_night(int night);
+int session_night_now(void);                           /* what it was told last */
 void session_location(int lat_e7, int lon_e7);         /* where the car is, in degrees x 10^7 */
 void session_key(int code);                            /* down and up */
 int session_calls_missing(void);                       /* 1: a phone is on the cable for a while, and the car's Bluetooth does not have it for calls */
@@ -315,7 +316,8 @@ void tuner_asked(u32 function);                        /* the radio is asked som
 void tuner_heard(u32 function, const u32 *m, u32 n);   /* and answers */
 void tuner_told(const char *what, const char *t, u32 list, u32 way);      /* what it tells the menu */
 void tuner_button(int way);                            /* 1 the next station, -1 the one before, 0: away with a bar that only says what to do */
-int  tuner_key(int way);                               /* the same by a button on the wheel that Windows knows as a key. 0: the car's radio does not play, and nothing is done */
+enum { BY_WINDOWS = 1, BY_QT = 2, BY_RADIO = 4 };      /* who told of a button on the wheel or beside the knob */
+int  tuner_key(int way, int who);                      /* the same by such a button, which came as a key. 0: the car's radio does not play, and nothing is done */
 void tuner_pick(int list);                             /* 1 FM, 2 DAB, 3 the favourites: the buttons go by that from now on, and something of it plays. 0: only keeps the bar there */
 int  tuner_lists(int *now);                            /* of which something is known, 1 FM, 2 DAB, 4 the favourites; now: 1, 2 or 3, what the buttons go by */
 void tuner_dare(void);                                 /* the setting was chosen anew */

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Draws the app's icon in all its sizes from tools/icon.png, and with the folder of openauto-prodigy the signs in qml/icons/ and assets/turn*.png
 from its Material Symbols font (which is too large to put on the unit).  python tools/make-icons.py [folder of openauto-prodigy]. Needs pillow."""
+import math
 import os
 import sys
 from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -27,6 +28,31 @@ def app_icon():
     for name, (canvas, size) in SIZES.items():
         fit(pic, canvas, size).save(os.path.join(HERE, "assets", name + ".png"))
     fit(pic, *SIZES["tile_icon"]).save(os.path.join(HERE, "qml", "icons", "app.png"))      # for the strip above the small view
+
+
+def radio_icons():
+    """the signs of the page with the radio and its bar, drawn with lines: each for the night and for the day"""
+    k, out = 16, os.path.join(HERE, "qml", "icons")      # a field of 32 x 32, drawn 16 times as large
+    looks = {"night": ("#f4f6f9", "#8ad6ff", "#a3b2c2"), "day": ("#152a38", "#005e8a", "#486073")}      # as plane.ice in qml/main.qml
+    five = [(16 + r * math.sin(i * math.pi / 5), 16.8 - r * math.cos(i * math.pi / 5)) for i in range(10) for r in ((14.5,) if i % 2 == 0 else (6.1,))]
+    for look, (ink, accent, soft) in looks.items():
+        def draw(name, colour, size, lines=(), width=2.4, mirror=False, filled=None):
+            im = Image.new("RGBA", (32 * k, 32 * k), colour + "00")
+            d = ImageDraw.Draw(im)
+            if filled: d.polygon([(x * k, y * k) for x, y in filled], colour)
+            for line in lines:
+                p = [(x * k, y * k) for x, y in line]
+                d.line(p, colour, round(width * k))
+                for x, y in p: d.ellipse([x - width * k / 2, y - width * k / 2, x + width * k / 2, y + width * k / 2], colour)
+            if mirror: im = ImageOps.mirror(im)
+            im.resize((size, size), Image.LANCZOS).save(os.path.join(out, "radio-%s-%s.png" % (name, look)), optimize=True)
+        skip = [[(6, 5), (6, 27)], [(26, 6), (11.5, 16), (26, 26), (26, 6)]]
+        draw("previous", ink, 32, skip)
+        draw("next", ink, 32, skip, mirror=True)
+        draw("back", accent, 32, [[(20, 5), (9, 16), (20, 27)]], 3)
+        draw("star", accent, 40, [five + five[:1]], 1.6, filled=five)
+        draw("nostar", soft, 40, [five + five[:1]], 2)
+        draw("plays", accent, 28, [[(x, 16 - h), (x, 16 + h)] for x, h in ((3, 2), (9.5, 7), (16, 12), (22.5, 6), (29, 3))], 2.6)
 
 
 def main(prodigy):
@@ -67,4 +93,5 @@ def main(prodigy):
 
 
 app_icon()
+radio_icons()
 if len(sys.argv) > 1: main(sys.argv[1])

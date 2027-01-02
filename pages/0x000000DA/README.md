@@ -1,0 +1,14 @@
+# AA+ HUD&Radio
+
+An unofficial fork of **Android Auto+ by aaayd**, with the next turn on the head-up display and the car's own FM and DAB radio beside the map.
+
+> [!WARNING]
+> This is a test version. Earlier versions were driven with in one car only, a Volvo V60 of 2020 with an IHU 3.2. This package itself has not been started in a car yet. The center screen of that car went black once with an earlier version (hud23), for some minutes; the cause is not known. Do not install it if you cannot do without your center screen. Everything is at your own risk.
+
+![The radio page by day](images/radio-dab-day.png)
+![The bar above the map at night](images/station-bar-night.png)
+
+- **The same number as Android Auto+:** if that is installed, this replaces it and deletes its settings.
+- **Buttons on the steering wheel:** after each start of the car, open Volvo's own FM or DAB page once, then open this app again. Only then do they change the station, and only in full screen.
+- **Head-up display:** off as it comes. Turn it on at *Settings, Driver display, Head-up display*. It may be wrong: follow the road. Use one navigation at a time, the phone's or the car's own.
+- **Logs** on a USB stick in the car can hold the names of streets and of radio stations. Look at them before you share them.

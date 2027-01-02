@@ -25,7 +25,7 @@ Item {
     Column {
         x: plane.safeX + 40; y: Math.max(plane.safeY, plane.freeY) + 40; spacing: 24
         width: (plane.safeWidth > 0 ? plane.safeWidth : plane.width) - 80
-        Text { text: "Android Auto+: this page does not work"; color: "#e3e3e3"; font.pixelSize: 36 }
+        Text { text: "AA+ HUD&Radio: this page does not work"; color: "#e3e3e3"; font.pixelSize: 36 }
         Text { width: parent.width; wrapMode: Text.WordWrap; color: "#c4c7c5"; font.pixelSize: 26; textFormat: Text.PlainText
                text: "Something in it does not fit this unit. What went wrong is in view.log in the folder homebrew/logs/AAProdigy." }
         Text { width: parent.width; wrapMode: Text.WordWrap; color: "#d8b9ff"; font.pixelSize: 26; textFormat: Text.PlainText; text: plane.head + "\n" + plane.detail }

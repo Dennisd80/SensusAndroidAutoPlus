@@ -329,7 +329,7 @@ static int wanted(view *v, const ui_state *u)          /* 1: the turn, 2: the so
     return 1;
   }
   if (!map && !u->title[0] && !u->artist[0]) return 0;
-  fmt(v->line[0], sizeof v->line[0], "Android Auto+");    /* in the order of the car's own Android Auto */
+  fmt(v->line[0], sizeof v->line[0], "AA+ HUD&Radio");    /* in the order of the car's own Android Auto */
   fmt(v->line[1], sizeof v->line[1], "%s", u->artist);
   fmt(v->line[2], sizeof v->line[2], "%s", u->album);
   fmt(v->line[3], sizeof v->line[3], "%s", u->title);

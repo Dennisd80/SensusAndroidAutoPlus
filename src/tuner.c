@@ -238,7 +238,7 @@ void tuner_heard(u32 f, const u32 *m, u32 n)           /* an answer of the radio
 }
 
 static int step(int way, const char *who);
-static volatile u32 key_at;                            /* a button on the wheel came as a key then, see tuner_key */
+static int first_word(int way, int who);
 void tuner_told(const char *what, const char *t, u32 list, u32 way)      /* what the radio tells the unit's menu. And what stands where it was asked last, behind the answer: that of a button on the wheel is of which list, and which way */
 {
   u32 v[4] = { 0, 0, 0, 0 };
@@ -251,11 +251,11 @@ void tuner_told(const char *what, const char *t, u32 list, u32 way)      /* what
     lock_out(&lk);
   } else if (str_eq(what, "ChangeStationFin")) {
     fin_done = v[2] ? 1 : 2; fin_job = v[1];
+    if (v[2] && v[1] != job && list >= 2 && list <= 5 && (way == 1 || way == 2)) first_word(way == 2 ? 1 : -1, BY_RADIO);      /* not seen yet: the radio did it. A key of the same press is not to do it again */
     if (v[2] || v[1] == job || list < 2 || list > 5 || way > 16 /* a station's number: that was no button */ || !radio_front() || settings_frozen || g_set.station_bar == 3) return;
     int on = way == 2 ? 1 : -1;                        /* 2: the next one, 1: the one before */
     LOG("[tuner] the radio was asked for another station and refused, list %u, way %u: %s is taken from our own list", list, way, on > 0 ? "the next one" : "the one before");
-    if (key_at && GetTickCount() - key_at < 700) { LOG("[tuner] that press came as a key already"); return; }
-    step(on, "the wheel");
+    if (first_word(on, BY_RADIO)) step(on, "the wheel");
   }
 }
 
@@ -544,11 +544,11 @@ static void line_of(char *line, int cap, u32 khz)
   if (khz % 100) fmt(line, cap, "%u.%u%u", khz / 1000, khz / 100 % 10, khz / 10 % 10); else if (khz) fmt(line, cap, "%u.%u", khz / 1000, khz / 100 % 10);
 }
 /* ---- the page with the radio ---- */
-static void row_of(char *to, int cap, int *o, int b, const station *x)      /* band and number, name, and below it the band and the frequency */
+static void row_of(char *to, int cap, int *o, int b, const station *x)      /* band and number, name, the band and the frequency, and 1 if it is one of the user's favourites */
 {
   char hz[16];
   line_of(hz, sizeof hz, b == FM ? x->khz : 0);
-  if (*o < cap - 100) *o += fmt(to + *o, cap - *o, "%s%d\t%s\t%s%s%s", *o ? "\n" : "", (b + 1) << 16 | (int)x->id, x->name[0] ? x->name : hz, b == FM ? "FM" : "DAB", hz[0] ? " " : "", hz);
+  if (*o < cap - 100) *o += fmt(to + *o, cap - *o, "%s%d\t%s\t%s%s%s%s", *o ? "\n" : "", (b + 1) << 16 | (int)x->id, x->name[0] ? x->name : hz, b == FM ? "FM" : "DAB", hz[0] ? " " : "", hz, x->place >= 0 ? "\t1" : "");
 }
 int tuner_page(char *rows, int cap, int *now, char *words, int words_cap)      /* 0: the car's radio does not play; 1; 3: the radio did not follow. rows: the list that the buttons go by; now: what plays, as its row has it; words: what the station says */
 {
@@ -603,11 +603,28 @@ int tuner_lists(int *now)                              /* 1 FM, 2 DAB, 4 the fav
   return has;
 }
 void tuner_button(int way) { if (way) step(way > 0 ? 1 : -1, "a button"); else { int b = band_now(); if (b >= 0) hidden[b] = 1; } }      /* 0: the bar that only says what to do is sent away */
-int tuner_key(int way)                                 /* a button on the wheel, from shell.cpp. The unit's menu may tell the radio of the same press, see tuner_told */
+/* One press may be told by up to three: Windows, Qt and the radio, in any order. 0: another one has told of it already. Who tells twice means two presses, however quick */
+static int first_word(int way, int who)
+{
+  enum { SAME = 350, PRESSES = 8 };
+  static struct { u32 at; int way, band, who; } press[PRESSES];
+  static u32 n;
+  u32 now = GetTickCount();
+  int b = band_now(), first = 1;
+  lock_in(&lk);
+  for (u32 i = n > PRESSES ? n - PRESSES : 0; i < n && first; i++) {      /* the oldest one that this teller has not told of */
+    __typeof__(*press) *p = &press[i % PRESSES];
+    if (p->way == way && p->band == b && now - p->at < SAME && !(p->who & who)) { p->who |= who; first = 0; }
+  }
+  if (first) { __typeof__(*press) *p = &press[n++ % PRESSES]; p->at = now; p->way = way; p->band = b; p->who = who; }
+  lock_out(&lk);
+  if (!first) LOG("[tuner] that press was told already, now by %s", who == BY_RADIO ? "the radio" : who == BY_QT ? "Qt" : "Windows");
+  return first;
+}
+int tuner_key(int way, int who)                        /* from shell.cpp */
 {
   if (band_now() < 0 || !may()) return 0;
-  key_at = GetTickCount() | 1;
-  step(way, "a key of the wheel");
+  if (first_word(way, who)) step(way, who == BY_QT ? "a key of the app" : "a key of Windows");
   return 1;
 }
 /* From the window, again and again: is it time to ask for the lists? */

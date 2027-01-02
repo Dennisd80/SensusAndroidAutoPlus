@@ -134,6 +134,14 @@ Item {
     property string stationName: ""
     property string stationLine: ""                 // its frequency, for FM
     property int radioPage: 0                       // 1: the page with the car's radio is over the phone's picture, in full screen
+    property int dark: 1                           // what the phone is told: 1 night, 0 day. The radio's page and its bar go by it, as the phone's map does
+    property var ice: dark ? ({ back: "#0c141c", ink: "#f4f6f9", soft: "#a3b2c2", accent: "#8ad6ff", line: "#2c3b49", card: "#172430", chosen: "#19374b", wrong: "#ffb4ab", by: "-night.png" })
+                           : ({ back: "#f4f7f9", ink: "#152a38", soft: "#486073", accent: "#005e8a", line: "#ccd8df", card: "#ffffff", chosen: "#d6ecfa", wrong: "#b3261e", by: "-day.png" })
+    RadioLogos { id: stations }
+    function logoFor(name) {                       // its file, or nothing
+        var plain = name.toLowerCase().replace(/[\u00e0-\u00e5]/g, "a").replace(/[\u00e8-\u00eb]/g, "e").replace(/[\u00ec-\u00ef]/g, "i").replace(/[\u00f2-\u00f6]/g, "o").replace(/[\u00f9-\u00fc]/g, "u").replace(/\u00e7/g, "c").replace(/\u00f1/g, "n");
+        return stations.files["s" + plain.replace(/[^a-z0-9]/g, "")] || "";
+    }
     property string radioRows: ""                   // its stations, a line for each: number, name, band and frequency, with a tab between
     property int radioNow: 0                        // the number of the one that plays
     property int radioState: 0                      // 3: the radio did not follow
@@ -246,7 +254,7 @@ Item {
     // ---- the car's radio, above the phone's picture in both views: its station, and two buttons ----
     Rectangle {
         id: station
-        objectName: "stationBar"; visible: plane.showing && plane.stationY >= 0; x: plane.viewX; y: plane.stationY; width: plane.viewWidth; height: 72; color: plane.card
+        objectName: "stationBar"; visible: plane.showing && plane.stationY >= 0; x: plane.viewX; y: plane.stationY; width: plane.viewWidth; height: 72; color: plane.ice.card
         property bool known: plane.stationState === 1 || plane.stationState === 3
         property bool choosing: false              // a touch on the name: which stations the two buttons go by
         property bool keys: known && !choosing
@@ -254,43 +262,44 @@ Item {
         onVisibleChanged: choosing = false
         onKnownChanged: choosing = false
         Timer { running: station.choosing; interval: 8000; onTriggered: station.choosing = false }
+        Rectangle { width: parent.width; height: 1; color: plane.ice.line }
         Repeater {
             model: ["previous", "next"]
             Item {                                 // a wide place to hit, all of the bar's height
                 objectName: "station_" + modelData
-                visible: station.keys; x: index ? station.width - width : 0; width: 176; height: station.height
-                Rectangle { anchors.fill: parent; color: plane.overTonal; opacity: hit.pressed ? 0.18 : 0; Behavior on opacity { NumberAnimation { duration: 140 } } }
-                Rectangle { anchors.centerIn: parent; width: 128; height: 56; radius: 28; color: plane.tonal }
-                Image { anchors.centerIn: parent; width: 48; height: 48; smooth: true; source: "icons/" + modelData + ".png" }
+                visible: station.keys; x: station.width - (index ? 124 : 248); width: 124; height: station.height
+                Rectangle { anchors.fill: parent; color: plane.ice.accent; opacity: hit.pressed ? 0.24 : 0; Behavior on opacity { NumberAnimation { duration: 140 } } }
+                Rectangle { x: 0; y: 16; width: 1; height: parent.height - 32; color: plane.ice.line }
+                Image { anchors.centerIn: parent; width: 32; height: 32; source: "icons/radio-" + modelData + plane.ice.by }
                 MouseArea { id: hit; anchors.fill: parent; onClicked: plane.command(46, index ? 1 : -1) }
             }
         }
+        Rectangle { visible: station.keys; width: station.width - 248; height: parent.height; color: plane.ice.accent; opacity: pick.pressed ? 0.18 : 0 }
+        StationArt { objectName: "stationArt"; visible: station.keys; x: 12; anchors.verticalCenter: parent.verticalCenter; name: title.text; wanted: station.visible && station.keys }
         Column {
-            visible: station.keys; x: 184; width: station.width - 368; anchors.verticalCenter: parent.verticalCenter
-            Text { objectName: "stationName"; width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; textFormat: Text.PlainText; color: plane.ink; font.pixelSize: 30
+            visible: station.keys; x: 80; width: station.width - 248 - x - 12; anchors.verticalCenter: parent.verticalCenter
+            Text { id: title; objectName: "stationName"; width: parent.width; elide: Text.ElideRight; textFormat: Text.PlainText; color: plane.ice.ink; font.pixelSize: 28; font.bold: true
                    text: plane.stationName !== "" ? plane.stationName : plane.stationLine !== "" ? plane.stationLine : plane.stationBand === 2 ? "DAB" : "FM" }
-            Text { objectName: "stationLine"; width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; textFormat: Text.PlainText; color: plane.stationState === 3 ? plane.wrong : plane.soft; font.pixelSize: 20
+            Text { objectName: "stationLine"; width: parent.width; elide: Text.ElideRight; textFormat: Text.PlainText; color: plane.stationState === 3 ? plane.ice.wrong : plane.ice.soft; font.pixelSize: 20
                    text: plane.stationState === 3 ? "The radio did not follow" : (plane.stationList === 3 ? "Favourites  \u00b7  " : "") + (plane.stationBand === 2 ? "DAB" : plane.stationLine !== "" ? "FM " + plane.stationLine : "FM") }
         }
-        Rectangle { visible: station.keys; anchors.centerIn: parent; width: station.width - 376; height: 64; radius: 32; color: plane.overTonal; opacity: pick.pressed ? 0.18 : 0.06 }
-        MouseArea { id: pick; objectName: "stationPick"; visible: station.keys; x: 184; width: station.width - 368; height: station.height; onClicked: station.pick() }
+        MouseArea { id: pick; objectName: "stationPick"; visible: station.keys; width: station.width - 248; height: station.height; onClicked: station.pick() }
         Row {
             visible: station.known && station.choosing; anchors.centerIn: parent; spacing: 12
             Repeater {
                 model: ["FM", "DAB", "Favourites"]
-                Press {
-                    property bool there: (plane.stationLists & (1 << index)) !== 0
-                    objectName: "list_" + modelData; label: modelData; strong: plane.stationList === index + 1; width: (station.width - 60) / 4; height: 56; enabled: there; opacity: there ? 1 : 0.45
+                RadioTab {
+                    objectName: "list_" + modelData; label: modelData; on: plane.stationList === index + 1; width: (station.width - 60) / 4; height: station.height; enabled: (plane.stationLists & (1 << index)) !== 0
                     onHit: { station.choosing = false; plane.command(49, index + 1); }
                 }
             }
-            Press { objectName: "list_list"; label: "List"; width: (station.width - 60) / 4; height: 56; onHit: { station.choosing = false; plane.command(51, 1); } }
+            RadioTab { objectName: "list_list"; label: "List"; width: (station.width - 60) / 4; height: station.height; onHit: { station.choosing = false; plane.command(51, 1); } }
         }
         Text {
-            objectName: "stationHint"; visible: !station.known; x: 20; width: parent.width - 40 - 100; height: parent.height; verticalAlignment: Text.AlignVCenter; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight; color: plane.soft; font.pixelSize: 22
+            objectName: "stationHint"; visible: !station.known; x: 20; width: parent.width - 40 - 100; height: parent.height; verticalAlignment: Text.AlignVCenter; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight; color: plane.ice.soft; font.pixelSize: 22
             text: plane.stationState === 4 ? "Station buttons stopped after a restart. Turn Station bar off and on to retry." : plane.stationBand === 2 ? "To change stations here: open the car's DAB page once" : "To change stations here: open the car's FM page once"
         }
-        Press { objectName: "stationOk"; visible: !station.known; label: "OK"; width: 88; height: 56; anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter } onHit: plane.command(46, 0) }
+        RadioTab { objectName: "stationOk"; visible: !station.known; label: "OK"; on: true; lined: false; width: 88; height: station.height; anchors { right: parent.right; rightMargin: 12 } onHit: plane.command(46, 0) }
     }
 
     // ---- the car's radio on a page of its own, over the phone's picture ----
@@ -497,7 +506,7 @@ Item {
                                                       : plane.tr("The built-in certificate could not be loaded. The app file may be damaged; reinstalling it should help. The log says more.") }
                     Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 26; lineHeight: 1.25; textFormat: Text.PlainText
                            text: plane.identity === 2 ? plane.tr("Take those two files off the stick to fall back to the built-in certificate, or replace them with a matching headunit.crt and headunit.key.")
-                                                      : plane.tr("Android Auto+ ships with a certificate, so normally you need bring nothing. To use your own instead, put a matching headunit.crt and headunit.key in a folder named AAProdigy on a USB stick.") }
+                                                      : plane.tr("AA+ HUD&Radio ships with a certificate, so normally you need bring nothing. To use your own instead, put a matching headunit.crt and headunit.key in a folder named AAProdigy on a USB stick.") }
                 }
             }
         }
@@ -599,7 +608,7 @@ Item {
             anchors.fill: parent
             Text { id: logs; text: plane.tr("Log"); color: plane.ink; font.pixelSize: 38 }
             Text { anchors { right: parent.right; baseline: logs.baseline }
-                   text: "Android Auto+ " + plane.version; color: plane.soft; font.pixelSize: 22 }
+                   text: "AA+ HUD&Radio " + plane.version; color: plane.soft; font.pixelSize: 22 }
             Card {
                 anchors { top: logs.bottom; topMargin: 12; bottom: parent.bottom }
                 width: parent.width; clip: true
@@ -645,7 +654,7 @@ Item {
                 Text { width: parent.width; color: plane.ink; font.pixelSize: 34; text: plane.asking === 4 ? plane.tr("How to connect") : plane.asking === 1 ? plane.tr("Size in dpi") : plane.asking === 3 ? plane.tr("This head unit lacks power") : plane.tr("Reconnect the phone?") }
                 Text { objectName: "homeWays"; visible: plane.asking === 4; width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 24; lineHeight: 1.15; textFormat: Text.PlainText
                        text: (plane.wireless && plane.byItself ? "By cable: plug the phone in and unlock it." : plane.tr("By cable: plug the phone in and unlock it. It does not matter if it is plugged in already. While this app is open, the car's own Android Auto leaves the phone alone."))
-                           + (!plane.wireless ? "" : plane.byItself ? "\n\nWithout a cable: pair the phone with the car's Bluetooth, leave its Wi-Fi on and turn on its Bluetooth tethering. The car's internet connection must be Bluetooth." : plane.air === 3 && plane.wirelessAuto ? "\n\nWithout a cable: that part of the app does not start. In Homebrew, remove Android Auto+, restart the car's screen and install it again." : plane.air && plane.wirelessAuto ? "\n\nWithout a cable: that part of the app does not run yet. It is being started, which can take half a minute." : "\n\n" + plane.tr("By Wi-Fi: join the car to the phone's hotspot. In Android Auto's settings on the phone, tap Version ten times for the developer mode, then menu: Start head unit server.")) }
+                           + (!plane.wireless ? "" : plane.byItself ? "\n\nWithout a cable: pair the phone with the car's Bluetooth, leave its Wi-Fi on and turn on its Bluetooth tethering. The car's internet connection must be Bluetooth." : plane.air === 3 && plane.wirelessAuto ? "\n\nWithout a cable: that part of the app does not start. In Homebrew, remove AA+ HUD&Radio, restart the car's screen and install it again." : plane.air && plane.wirelessAuto ? "\n\nWithout a cable: that part of the app does not run yet. It is being started, which can take half a minute." : "\n\n" + plane.tr("By Wi-Fi: join the car to the phone's hotspot. In Android Auto's settings on the phone, tap Version ten times for the developer mode, then menu: Start head unit server.")) }
                 Text { visible: plane.asking !== 4; width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 25
                        text: plane.asking === 1 ? plane.tr("Higher is larger. Normal is %d.").replace("%d", plane.dpiNormal)
                            : plane.asking === 3 ? plane.tr("Don't expect good performance with maps on the driver display.")
@@ -678,7 +687,7 @@ Item {
         MouseArea { anchors.fill: parent }     // nothing leaks through to the page behind
         Column {
             objectName: "advancedRows"
-            x: 24; y: 14; width: parent.width - 48; spacing: plane.mapArea === 3 ? 6 : 8
+            x: 24; y: 12; width: parent.width - 48; spacing: plane.mapArea === 3 ? 6 : 8
             Item {
                 width: parent.width; height: 60
                 Press { width: 120; height: 60; label: "Back"; onHit: plane.advanced = false }
