@@ -17,16 +17,22 @@ Android Auto on the full screen of a Volvo Sensus head unit, with the next turn 
 ## What it adds
 
 ### FM and DAB beside Android Auto
-<img src="docs/fork/radio.png" width="300" align="right" alt="The radio page: the station that plays, the previous and next buttons, and the list of stations">
-
 - The car's own radio plays on while Android Auto is on the screen. It is silent only while a direction is spoken.
 - A bar above the map shows the station, with buttons for the previous and the next one. *Settings → Advanced → Station bar*: always there, for a while after a change, only the buttons on the wheel, or off.
 - A radio page with FM, DAB and the favourites saved in the car. Tap the name of the station in the bar to open it, and *Map* to go back.
-- The buttons on the steering wheel change the station in full screen, [with a condition](#known-problems).
+- The buttons on the steering wheel change the station in full screen. **Open Volvo's own FM or DAB page once after each start of the car, then open Android Auto+ again:** the buttons work only after that.
 - The name of the station can stand below the map on the driver display.
 - If you open Volvo's own radio, a small second program keeps the live map on the driver display.
 
-<br clear="right">
+| The bar above the map | The radio page with DAB | The radio page with FM |
+|---|---|---|
+| <img src="docs/fork/station-bar.png" width="250" alt="The map in full screen with a bar above it: the station Qmusic, and a button for the previous and the next one"> | <img src="docs/fork/radio-dab.png" width="250" alt="The radio page: Qmusic plays, with the song, the previous and next buttons and the list of DAB stations"> | <img src="docs/fork/radio-fm.png" width="250" alt="The radio page with FM: NPO 3FM plays, and the list of stations with their frequencies"> |
+
+| The small view | A tap on the name there |
+|---|---|
+| <img src="docs/fork/small-view.png" width="300" alt="The small view with the bar of the station above the map"> | <img src="docs/fork/small-view-choice.png" width="300" alt="The bar now has the choices FM, DAB, Favourites and List"> |
+
+*Made on a PC from the screens of hud24 itself. The map is a drawn example, and the stations are examples.*
 
 ### The head-up display
 - The next turn of Google Maps or Waze on the windscreen: the arrow, the distance, the road and the lanes, drawn by the car itself. Nothing is loaded into the car's own program.
