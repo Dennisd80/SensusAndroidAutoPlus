@@ -129,6 +129,15 @@ Item {
     property int radioNow: 0                        // the number of the one that plays
     property int radioState: 0                      // 3: the radio did not follow
     property string radioName: ""
+    property int logosWanted: 0                     // the setting: 1, they are fetched from the internet
+    property int logosState: 0                      // 1: that goes on; 2: it did not work yet; 3: that is all
+    property string logosHere: ""                   // what was fetched: "|qmusic=3|...", the name and the number of its file
+    property string logosFolder: ""
+    function logoFor(name) {                       // its file, or nothing. The name as web_key() in core/web.c makes it
+        var plain = name.toLowerCase().replace(/[\u00e0-\u00e5]/g, "a").replace(/[\u00e8-\u00eb]/g, "e").replace(/[\u00ec-\u00ef]/g, "i").replace(/[\u00f2-\u00f6]/g, "o").replace(/[\u00f9-\u00fc]/g, "u").replace(/\u00e7/g, "c").replace(/\u00f1/g, "n").replace(/[^a-z0-9]/g, "");
+        var at = plain === "" || !logosWanted ? -1 : logosHere.indexOf("|" + plain + "=");
+        return at < 0 ? "" : "file://" + logosFolder.replace(/\\/g, "/") + "logo" + ("00" + parseInt(logosHere.slice(at + plain.length + 2))).slice(-3) + ".png";
+    }
     property string radioLine: ""
     property string radioText: ""                   // what the station says of itself: the song, mostly
     property int stationBar: 0                      // the setting: 0 the radio is left alone, 1 always, 2 for a while after a change, 3 no bar

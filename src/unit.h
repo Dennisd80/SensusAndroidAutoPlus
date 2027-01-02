@@ -96,6 +96,7 @@ typedef struct {
   int carlife;                                         /* 1: connect to a phone's CarLife+ / CarWith / Car+ (Wi-Fi) instead of Android Auto */
   int carlife_nonce;                                   /* 0: "2.0;" + 32 hex digits (Car+, CarWith); 1: "2.0;yyyy-MM-dd-HH-mm-ss" (CarLife) */
   int station_bar;                                     /* 0, as it comes: the car's radio is never asked for anything. 1: while it plays there is a bar above the phone's picture with its station and two buttons, and a button on the wheel that the radio refuses changes the station too (tuner.c). 2: the bar is there for 20 s after a change. 3: no bar, the wheel works all the same */
+  int station_logos;                                   /* with station_bar. 1: the stations' logos are fetched from the internet, once, and shown; 0, as it comes: a letter */
   int station_list;                                    /* what the buttons for the next station go by: 0, as it comes: the favourites of the band that plays, if there are two, else all of it; 1: all of the band; 2: the favourites of FM and DAB together. Chosen on the bar */
 } settings;
 extern settings g_set;
@@ -125,6 +126,15 @@ int firewall_permit(int port);
 int firewall_rule(int incoming, int protocol, int port);
 void firewall_service(void);                           /* the service: its rules are beside the app's */
 int permit_ask(const char *host);
+int net_web_open(const char *host, u32 *s, char *why, int cap);      /* 1: a connection to its port 443 */
+int net_web_send(u32 s, const u8 *p, u32 len);          /* -1: it is over, or ten seconds have gone by */
+int net_web_recv(u32 s, u8 *p, u32 len);
+void net_web_close(u32 s);
+void net_web_done(void);                               /* the leave for it is given back */
+/* ---- logos.c: the stations' logos from the internet, with station_logos ---- */
+void logos_start(int chosen);
+int  logos_news(int *was);                             /* 1: something has changed */
+int  logos_state(char *out, int cap);                  /* see there */
 int net_find(char *text, int cap);
 int net_open(void);
 int net_read(u8 *p, int cap, u32 ms);
@@ -392,6 +402,8 @@ void tuner_heard(u32 function, const u32 *m, u32 n);   /* and answers */
 void tuner_told(const char *what, const char *t, u32 list, u32 way);      /* what it tells the menu */
 void tuner_button(int way);                            /* 1 the next station, -1 the one before, 0: away with a bar that only says what to do */
 void tuner_pick(int list);                             /* 1 FM, 2 DAB, 3 the favourites: the buttons go by that from now on, and something of it plays. 0: only keeps the bar there */
+int  tuner_news(int *was);                             /* 1: something of the stations has changed */
+int  tuner_code(int i, u32 *code, u32 *khz, char *name, int cap);      /* of the i-th station that is known: its code in the air (0: not known), its frequency (0: DAB) and its name. 0: there are no more */
 int  tuner_lists(int *now);                            /* of which something is known, 1 FM, 2 DAB, 4 the favourites; now: 1, 2 or 3, what the buttons go by */
 void tuner_dare(void);                                 /* the setting was chosen anew */
 int  tuner_plays(char *name, int cap, char *line, int line_cap);      /* 1: the car's radio plays, and this is its station */

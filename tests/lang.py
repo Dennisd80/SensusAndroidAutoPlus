@@ -73,7 +73,7 @@ view.setSource(QUrl.fromLocalFile(os.path.join(HERE, "qml", "main.qml"))); root 
 FULL = dict(safeX=10, safeY=56, safeWidth=748, safeHeight=856, freeY=56, layoutState=4, viewX=10, viewY=56, viewWidth=748, viewHeight=856)
 SMALL = dict(safeX=8, safeY=320, safeWidth=748, safeHeight=576, freeY=499, layoutState=3, viewX=8, viewY=499, viewWidth=748, viewHeight=397, knobSize=76, knobY=511, fullX=668, gearX=580)
 PLAIN = dict(FULL, version="1", identity=1, stage=0, connected=0, projecting=0, videoBad=0, leaf=0, side=0, advanced=False, asking=0, wireless=1, mic=1, map=3, display=2, mapSong=0, songAlone=0, mapHeld=0, mapView=-1,
-             smallDisplay=0, voiceSource=0, voiceLater=0, carAudio=0, mapTouch=0, turnCard=1, mapArea=0, mapWidth=0, mapHeight=0, oldUnit30=0, oldUnit=0, head="", detail="", phone="", dpi=0, carlife=0, warnY=-1, stationY=-1, stationState=0, stationBand=0, stationLists=7, stationList=3, stationName="", stationLine="", radioPage=0, radioRows="", radioNow=0, radioName="", radioLine="", radioState=1)
+             smallDisplay=0, voiceSource=0, voiceLater=0, carAudio=0, mapTouch=0, turnCard=1, mapArea=0, mapWidth=0, mapHeight=0, oldUnit30=0, oldUnit=0, head="", detail="", phone="", dpi=0, carlife=0, warnY=-1, stationY=-1, stationState=0, stationBand=0, stationLists=7, stationList=3, stationName="", stationLine="", radioPage=0, radioRows="", radioNow=0, radioName="", radioLine="", radioState=1, logosWanted=0, logosState=0, logosHere="")
 RADIO = dict(stage=7, connected=1, projecting=1, stationY=56, stationBand=1, stationLine="96.8")
 LOOKS = [("no certificate", dict(identity=3)), ("a wrong one", dict(identity=2)), ("no picture", dict(videoBad=1)), ("left alone", dict(videoBad=2)), ("does not start", dict(videoBad=3)), ("connected", dict(stage=6, connected=1)),
          ("settings", dict(leaf=1)), ("settings, a phone", dict(leaf=1, stage=6, connected=1)), ("settings, all", dict(leaf=1, wireless=0, mic=0)), ("whose sound", dict(stage=6, connected=1, carAudio=1)), ("connecting, step 1", dict(stage=2, connected=1, got=1)), ("connecting, step 2", dict(stage=2, connected=1, got=2)), ("connecting, step 3", dict(stage=2, connected=1, got=3)), ("connecting, step 4", dict(stage=2, connected=1, got=4)), ("connecting, step 5", dict(stage=2, connected=1, got=5)), ("connecting, step 6", dict(stage=2, connected=1, got=6)), ("connecting, the first step", dict(stage=1, connected=1, got=0)), ("the warning about calls", dict(stage=6, connected=1, projecting=1, warnY=56, viewX=10, viewY=160, viewWidth=748, viewHeight=752)), ("advanced, at the next start", dict(leaf=1, advanced=True, voiceSource=1, voiceLater=1)), ("log", dict(leaf=2)), ("a question: dpi", dict(leaf=1, asking=1)),
@@ -83,7 +83,8 @@ LOOKS = [("no certificate", dict(identity=3)), ("a wrong one", dict(identity=2))
          ("CarLife, connected", dict(stage=6, connected=1, carlife=1)), ("CarLife, whose sound", dict(stage=6, connected=1, carAudio=1, carlife=1)), ("CarLife, how to connect", dict(asking=4, carlife=1)), ("CarLife, tile", dict(SMALL, stage=6, connected=1, carlife=1)),
          ("station bar", dict(RADIO, stationState=1)), ("station bar, no change", dict(RADIO, stationState=3)), ("station bar, FM not known", dict(RADIO, stationState=2)), ("station bar, DAB not known", dict(RADIO, stationState=2, stationBand=2)),
          ("station bar, stopped", dict(RADIO, stationState=4)), ("station bar, small", dict(RADIO, **dict(SMALL, stationY=499, viewY=571, viewHeight=325, stationState=1))), ("station bar, a choice", dict(RADIO, stationState=1, choosing=True)),
-         ("radio page", dict(RADIO, stationState=3, radioPage=1, radioState=3))]
+         ("radio page", dict(RADIO, stationState=3, radioPage=1, radioState=3)),
+         *[("radio page, logos %d" % i, dict(RADIO, stationState=1, radioPage=1, about=True, logosWanted=int(i > 0), logosState=i % 4, logosHere="|qmusic=1|" if i == 4 else "|")) for i in range(5)]]
 heads = ["Starting", "Connect your phone", "Phone found", "Phone connected", "Phone connected over Wi-Fi", "This is an iPhone", "This device has no serial number", "The phone does not switch to Android Auto", "No certificate could be loaded",
          "Greeting the phone", "Securing the connection", "Waiting for the phone's consent", "Telling the phone about this screen", "Opening the channels", "Disconnected", "It did not work"]
 qml = "".join(source("qml", f) for f in os.listdir(os.path.join(HERE, "qml")) if f.endswith(".qml")); signs = set(literals(re.search(r"words\[AA_SIGNS\] = \{(.*?)\}", source("src", "dim.c"), re.S).group(1)))
@@ -132,10 +133,11 @@ def wrong(w, seen):
 def put(**k):
     keys = root.findChild(QObject, "sizeKeys"); keys.setProperty("visible", False)
     for n, v in dict(PLAIN, **k).items():
-        if n not in ("keys", "choosing"): assert root.setProperty(n, v), n
+        if n not in ("keys", "choosing", "about"): assert root.setProperty(n, v), n
     root.setProperty("asking", k.get("asking", 0)); root.setProperty("advanced", k.get("advanced", False))
     if k.get("keys"): keys.setProperty("visible", True)
     if k.get("choosing"): root.findChild(QObject, "stationBar").setProperty("choosing", True)
+    root.findChild(QObject, "radioAbout").setProperty("visible", k.get("about", False))
     loop = QEventLoop(); QTimer.singleShot(20, loop.quit); loop.exec(); return view.grabWindow()
 
 
@@ -143,7 +145,7 @@ for lang, w in said.items():
     root.setProperty("wording", "".join("%s\n%s\n" % p for p in w.items())); seen, bad = set(), {}
     for name, k in LOOKS:
         im = put(**k); im.save(os.path.join(OUT, "%s-%s.png" % (lang, re.sub(r"\W+", "-", name)))); b = wrong(w, seen)
-        if name in ("size keys", "radio page"): b = [x for x in b if not x.startswith("over each other")]      # the page is still behind it
+        if name == "size keys" or name.startswith("radio page"): b = [x for x in b if not x.startswith("over each other")]      # the page is still behind it
         if b: bad[name] = b
     for i in range(max(len(heads), len(details))):      # what the app says while it connects, on the page and on the tile
         h, d = heads[i % len(heads)], details[i % len(details)]

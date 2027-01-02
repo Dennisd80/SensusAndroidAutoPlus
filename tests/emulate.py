@@ -363,6 +363,17 @@ class Dipo:                                            # the car's own CarPlay, 
         return {0xD03A4: struct.pack("<I", 0x50000), 0x5004C: struct.pack("<I", Dipo.source)}[at]
 
 
+class Web:                                               # LIVE=1 on a story: the real internet, by the proxy of this PC
+    live = os.environ.get("LIVE") == "1"; asked, hosts, sock = [], [], None
+    @staticmethod
+    def dial(i):
+        import socket, urllib.parse
+        h = Web.hosts[i - 1]; u = urllib.parse.urlparse(os.environ.get("HTTPS_PROXY", "")); Web.sock = socket.create_connection((u.hostname, u.port) if u.hostname else (h, 443), 10)
+        if u.hostname:
+            Web.sock.sendall(("CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n\r\n" % (h, h)).encode()); b = b""
+            while not b.endswith(b"\r\n\r\n") and (c := Web.sock.recv(1)): b += c
+
+
 class Air:                                             # the Wi-Fi network: what the phone's address answers
     gateway, server, phone, open, tried, blocked, silent = "", False, None, False, 0, False, False
     rule, wants, registered, urls = False, None, "", []    # the rule in the firewall; what has to be registered; what is
@@ -562,7 +573,7 @@ def on_call(_uc, at, _size, _):
         return pause("Wait", NEVER if ms == 0xFFFFFFFF else now + ms, lambda: events[e], end)
     elif n == "InitializeCriticalSection": pass
     elif n == "CeGenRandom": uc.mem_write(arg(1), rnd.randbytes(arg(0))); r = 1
-    elif n == "GetSystemTime": uc.mem_write(arg(0), struct.pack("<8H", 2026, 12, 6, 26, 9, 5, 7, 0))
+    elif n == "GetSystemTime": uc.mem_write(arg(0), struct.pack("<8H", *((t_ := time.gmtime())[:2] + (0,) + t_[2:6] + (0,) if Web.live else (2026, 12, 6, 26, 9, 5, 7, 0))))
     elif n == "CreateMutexW": r = handle("mutex"); mutexes[r] = None; last_error = 183 if arg(2) and wstr(arg(2)) == "AAProdigy_service" and Usb.service_runs() else 0
     elif n == "CreateProcessW": Usb.spawned.append((wstr(arg(0)), arg(1) and wstr(arg(1)), int(now))); r = int(Usb.spawns); last_error = 0 if Usb.spawns else 5; r and w32(arg(9), handle(None), handle(None), 1, 2)
     elif n == "ReleaseMutex": assert mutexes[arg(0)] is current; mutexes[arg(0)] = None; r = 1
@@ -729,6 +740,19 @@ def on_call(_uc, at, _size, _):
     elif n == "IcmpCloseHandle": r = 1
     elif n == "WSAGetLastError": r = Air.error
     elif n == "socket": r = 0x900
+    elif n == "gethostbyname":                           # a name of the internet, for the logos
+        h = cstr(arg(0)); Web.asked.append(h)
+        if Web.live:
+            Web.hosts.append(h); a = alloc(40); w32(a, 0, 0, 2 | 4 << 16, a + 16, a + 24); uc.mem_write(a + 24, bytes((10, 9, 9, len(Web.hosts)))); r = a
+    elif n == "closesocket" and Web.sock: Web.sock.close(); Web.sock = None
+    elif n == "connect" and uc.mem_read(arg(1) + 2, 2) == b"\x01\xbb": Web.dial(uc.mem_read(arg(1) + 7, 1)[0])
+    elif n == "getsockopt" and Web.sock: w32(arg(3), 0)
+    elif n == "select" and Web.sock:
+        import select as sel
+        if arg(2): w32(arg(3), 0); r = 1
+        else: r = len(sel.select([Web.sock], [], [], 8)[0]); w32(arg(3), 0)
+    elif n == "recv" and Web.sock: d = Web.sock.recv(arg(2)); uc.mem_write(arg(1), d); r = len(d)
+    elif n == "send" and Web.sock: r = Web.sock.send(bytes(uc.mem_read(arg(1), arg(2))))
     elif n == "closesocket": assert arg(0) != 0xFFFFFFFF; Air.open = False
     elif n == "GetAdaptersInfo":
         a = arg(0); assert u32(arg(1)) >= 0x500; uc.mem_write(a, b"\0" * 0x500); w32(a, a + 0x280)
@@ -903,7 +927,7 @@ def on_call(_uc, at, _size, _):
     elif n == "FwpmSubLayerAdd0": assert uc.mem_read(arg(1) + 40, 2) == b"\xff\xff"
     elif n == "FwpmFilterAdd0":
         a, c = arg(1), u32(arg(1) + 84)
-        assert (u32(a + 24), u32(a + 80), u32(a + 88)) == (8, 2, 0x1002) and (u32(c + 20), u32(c + 24)) == (1, 6) and u32(c + 28 + 20) == 2 and u32(c + 28 + 24) in (5277, 7240, 8240, 9240, 9241, 9242, 9340, 9440), "the rule"      # the phone's port of Android Auto, or the seven of CarLife
+        assert (u32(a + 24), u32(a + 80), u32(a + 88)) == (8, 2, 0x1002) and (u32(c + 20), u32(c + 24)) == (1, 6) and u32(c + 28 + 20) == 2 and u32(c + 28 + 24) in (443, 5277, 7240, 8240, 9240, 9241, 9242, 9340, 9440), "the rule"      # the phone's port of Android Auto, or the seven of CarLife
         Air.rule = True; w32(arg(3), 9, 0)
     elif n == "?GetInstance@QVICIFStreamCore@@SAPAV1@XZ": r = 0x7000F200
     elif n.startswith("?SetOnEventCallback@QVICIFStreamCore"): assert current is gui; Air.cb = arg(1); r = 1
@@ -5008,6 +5032,31 @@ def story_259():
     check("no fresh handle or reset", Usb.opens == 1 and not Usb.accessory_resets)
 
 
+def story_348():
+    """the logos by the stations' codes: from lists fetched before, without internet"""
+    Tuner.make(); Dipo.there, Dipo.source = True, 0x19; Tuner.now[3] = 0x1CE; os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("station_bar = 1\r\nstation_logos = 1\r\ndefaults = 3\r\n")
+    open(os.path.join(DATA, "logos.txt"), "w", newline="").write("3 127 9 |&8=227|radio1=3|#e38200=4|slam=5|#e383c8=7|" + "".join("?%x=0|" % k for k in range(0x8201, 0x820A))); start(); place(4); advance(4500); Tuner.page(3); Tuner.page(2); advance(25000); here = props.get("logosHere")
+    get = lambda n: here[here.index("|%s=" % n):].split("=")[1].split("|")[0] if "|%s=" % n in here else None
+    check("by its code, before the name of another", get("radio1") == "4" and get("qmusic") == "7", here); check("without one: by its name", get("slam") == "5", here); check("only the radio's own stations are told to the page", "?" not in here and "&" not in here, here); check("all was looked for: nothing is asked", not Web.asked, Web.asked)
+
+
+def story_347():
+    """the stations' logos: off as it comes; on, without internet: the letters stay, and it goes on trying. LIVE=1: from the real servers, three countries"""
+    Tuner.make(); Dipo.there, Dipo.source = True, 0x19; Tuner.now[3] = 0x1CE
+    if Web.live: Tuner.fm = [(0xFA, "RADIO 1", 98900), (0x166, "JOE", 103800), (0x500, "BAYERN 3", 97300), (0x501, "SR P1", 92400), (0x502, "P1", 88100)]; Tuner.codes = {0xFA: 0x8201, 0x166: 0x8806, 0x500: 0xD313, 0x501: 0xE201, 0x502: 0x9201}
+    start(); place(4); advance(4500); Tuner.page(3); Tuner.page(2); advance(25000); check("as it comes: off, and nothing is asked", props.get("logosWanted") == 0 and not Web.asked, Web.asked)
+    emit("command(int,int)", 52, 1)
+    if not Web.live:
+        advance(3000); check("on: it is tried at once, and given up after two", Web.asked == ["dns.google"] * 2 and props.get("logosState") == 2, (Web.asked, props.get("logosState"))); advance(62000); check("and again a minute later", len(Web.asked) == 4, Web.asked)
+        check("nothing is here", props.get("logosHere") == "|" and "no internet" in the_log(), props.get("logosHere")); emit("command(int,int)", 52, 0); advance(70000); check("off: it stops", len(Web.asked) == 4 and props.get("logosHere") == "", Web.asked)
+        emit("command(int,int)", 47, 0); emit("command(int,int)", 52, 1); advance(70000); check("with the station bar off nothing is asked either", len(Web.asked) == 4, Web.asked); return
+    for _ in range(60):
+        advance(1000)
+        if props.get("logosState") != 1: break
+    import glob
+    f = sorted(glob.glob(os.path.join(DATA, "logo*.png"))); here = props.get("logosHere"); print("".join(l + "\n" for l in the_log().split("\n") if "[logos]" in l)); print(here); print(open(os.path.join(DATA, "logos.txt")).read()); print(len(Web.asked), sorted(set(Web.asked))); check("logos are here, whole", len(f) > 8 and all(Image.open(x).size == (128, 128) for x in f), len(f)); check("with the names", all("|%s=" % n in here for n in ("radio1", "qmusic", "bayern3")), here)
+
+
 def story_260():
     """the driver refuses a second handle while the first is open"""
     start(); place(4); advance(1000); old = {h for h, f in files.items() if f == "aoa"}
@@ -5104,11 +5153,12 @@ class Tuner:
     @staticmethod
     def answer(w, ms=2): Tuner.put(Tuner.at + 20, *w); w32(Tuner.at + 8, 4 * len(w)); w32(Tuner.at + 16, 4); advance(ms); w32(Tuner.at + 16, 0)
     @staticmethod
-    def listed(i, name, khz): return (i, 0xFFFFFFFF, 2, *Tuner.text("3328%d" % (i % 10)), *Tuner.text(name), 0, 0, 0, 0, 2, 0, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, *Tuner.text(str(khz)), 0, 0, 0xFFFF, 1, 2, 2, 1, 0, 1, 1, 2, 1, 0, *Tuner.text("Pop Music"))
+    def listed(i, name, khz): return (i, 0xFFFFFFFF, 2, *Tuner.text(str(Tuner.codes.get(i, 33280 + i % 10))), *Tuner.text(name), 0, 0, 0, 0, 2, 0, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, *Tuner.text(str(khz)), 0, 0, 0xFFFF, 1, 2, 2, 1, 0, 1, 1, 2, 1, 0, *Tuner.text("Pop Music"))
     @staticmethod
     def saved(i, name, place): return (i, 0xFFFFFFFF, 3, *Tuner.text("33736"), *Tuner.text(name), 0, 0, *Tuner.text("DAB+"), *Tuner.text("DAB+"), 1, 0, 0, *Tuner.text("2023/11/04 15:31:25.000"), place, (place + 1) % 4, *Tuner.text("220352"), 0, 0, 0xFFFF, 1, 0, 0, 2, 0, 1, 1, 0, 1, 0)
     @staticmethod
     def liked(i, name, khz, place, of): w = Tuner.listed(i, name, khz); k = w.index(0xFFFFFFFF, 5) - 4; return (*w[:k], 1, 0, 0, *Tuner.text("2026/12/31 15:31:25.000"), (place - 1) % of, place, *w[k + 6:])
+    codes = {}                                         # PI, where it matters
     fond = []                                          # the FM stations that the user has saved, in the order of that page
     @staticmethod
     def of_fm(x): return Tuner.liked(*x, Tuner.fond.index(x[0]), len(Tuner.fond)) if x[0] in Tuner.fond else Tuner.listed(*x)

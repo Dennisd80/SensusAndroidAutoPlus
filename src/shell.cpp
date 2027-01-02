@@ -250,9 +250,10 @@ public:
     case 37: g_set.mic_claim = v != 0; break;           /* the next time the phone listens */
     case 36: if (v == 2) radio_pick(1); else { sound_user(); radio_pick(0); session_key(AA_KEY_PLAY); } return;      /* whose sound: 2 the car's, 1 the phone's, which is told to play */
     case 46: tuner_button(v); tellStation(); return;   /* the car's radio: the next station, or the one before */
-    case 47: if (v < 0 || v > 3) return; g_set.station_bar = v; if (v) tuner_dare(); break;      /* at once */
+    case 47: if (v < 0 || v > 3) return; g_set.station_bar = v; if (v) tuner_dare(); logos_start(1); tellLogos(); break;      /* at once */
     case 49: if (v < 0 || v > 3) return; if (v) g_set.station_list = v == 3 ? 2 : 1; tuner_pick(v); tellStation(); if (!v) return; break;      /* another list of stations; 0: the choice is open */
     case 50: tuner_go(v); tellStation(); return;       /* a station, touched in the list */
+    case 52: if (v != 0 && v != 1) return; g_set.station_logos = v; logos_start(1); tellLogos(); break;      /* the stations' logos from the internet */
     case 51: if (v != 0 && v != 1) return; radioPage(v != 0); if (v && last.layoutState == 3) { done = true; onFull(); } return;      /* the page with the radio, over the phone's picture */
     case 24: g_set.turn_pictures = v != 0; break;      /* roundabouts with the navigation app's own picture; at the next connection */
     case 23: if (v < 50 || v > 300) return; g_set.voice_volume = v; break;      /* at once: the next sample is that loud */
@@ -572,8 +573,19 @@ private:
     view->quickWindow()->update();
   }
 
+  void tellLogos()
+  {
+    static char all[16000];
+    int stations = tuner_news(&codes_seen);
+    if (!(logos_news(&logos_seen) | stations)) return;
+    if (stations) logos_start(0);                      /* there may be some that it has not looked for */
+    int how = logos_state(all, sizeof all);
+    set("logosHere", all); set("logosState", how); view->quickWindow()->update();
+  }
+
   void tellStation()
   {
+    tellLogos();
     if (radio_page) tellPage();
     static char name[64], line[16], was_name[64], was_line[16];
     int band = 0, how = tuner_bar(&band, name, sizeof name, line, sizeof line, last.layoutState == 3), list = 0, lists = tuner_lists(&list);
@@ -589,13 +601,16 @@ private:
 
   void showSettings()
   {
-    set("stationBar", g_set.station_bar);
+    set("stationBar", g_set.station_bar); set("logosWanted", g_set.station_logos);
     set("songCover", g_set.song_cover);
     told_size = resolution(); told_taken = settings_taken;
     set("resolution", resolution()); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", plane_held() || (old_unit() && clusterout_held())); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full); set("transparency", g_set.card_transparency); set("picturesAhead", g_set.unacked); set("mapArea", g_set.live_area); set("voiceSource", g_set.guidance_source); set("voiceVolume", g_set.voice_volume); set("turnPictures", g_set.turn_pictures); set("carPosition", g_set.car_position); set("hudGuidance", g_set.hud_guidance); set("turnCard", g_set.map_card); set("oldUnit30", old_unit()); set("fixedPicture", video_plane()); set("mapWidth", g_set.live_w); set("mapHeight", g_set.live_h);
     set("carlife", g_set.carlife);
     set("version", APP_VERSION);
-    if (!words_said) { words_said = true; set("wording", lang_words()); }
+    if (!words_said) { words_said = true; set("wording", lang_words());
+      char at[320]; int i = 0;
+      for (; g_data[i] && i < 319; i++) at[i] = (char)g_data[i];      /* only English letters in it */
+      at[i] = 0; set("logosFolder", at); logos_start(0); }
     set("mapSong", g_set.map_song); set("songAlone", g_set.song_alone); set("mapZoom", (g_set.live_dpi * 100 + 70) / 140); set("mapTouch", g_set.live_touch); set("hotspot", g_set.hotspot); set("keepRadio", g_set.keep_radio); set("callsQuiet", g_set.calls_quiet); set("voiceLater", guide_later()); set("micClaim", g_set.mic_claim); set("mapSmooth", g_set.map_smooth);
   }
 
@@ -627,6 +642,7 @@ private:
   unsigned told_keys, logs_seen;
   bool words_said = false;
   int pressed;
+  int logos_seen = 0, codes_seen = 0;
   bool touches;
   int told_bar, told_band;                             /* the bar with the station, see tuner_bar */
   bool radio_page = false;
