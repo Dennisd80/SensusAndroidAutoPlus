@@ -1,3 +1,9 @@
+## 1.0
+- Map switched off gives the driver display back to the car (by aaayd)
+- The card with the next turn on the live map: the phone's, ours or none
+- CarLife over Wi-Fi (by don2ccc), not tried with a phone yet
+- Version numbers of its own from now on
+
 ## 3.8.30-hud29
 - The logos of the stations, if you switch them on: tap Logos on the radio page
 - Hold the next or previous button to wind within a song (by samazak)

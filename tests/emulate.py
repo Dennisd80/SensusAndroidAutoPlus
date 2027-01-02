@@ -947,7 +947,7 @@ def on_call(_uc, at, _size, _):
     elif n == "FwpmSubLayerAdd0": assert uc.mem_read(arg(1) + 40, 2) == b"\xff\xff"
     elif n == "FwpmFilterAdd0":
         a, c = arg(1), u32(arg(1) + 84)
-        assert (u32(a + 24), u32(a + 80), u32(a + 88)) == (8, 2, 0x1002) and (u32(c + 20), u32(c + 24)) == (1, 6) and (u32(c + 28 + 20), u32(c + 28 + 24)) == (2, 443 if u32(c + 28 + 24) == 443 else 5277), "the rule"
+        assert (u32(a + 24), u32(a + 80), u32(a + 88)) == (8, 2, 0x1002) and (u32(c + 20), u32(c + 24)) == (1, 6) and u32(c + 28 + 20) == 2 and u32(c + 28 + 24) in (443, 5277, 7240, 8240, 9240, 9241, 9242, 9340, 9440), "the rule"      # the logos' servers, the phone's port of Android Auto, or the seven of CarLife
         Air.rule = True; w32(arg(3), 9, 0)
     elif n == "?GetInstance@QVICIFStreamCore@@SAPAV1@XZ": r = 0x7000F200
     elif n.startswith("?SetOnEventCallback@QVICIFStreamCore"): assert current is gui; Air.cb = arg(1); r = 1
@@ -5771,6 +5771,30 @@ def story_261():
         check("the driver display: %s" % w[word], last()[:2] == [w[word] + ", 350 m", "Main Street"], last())
     p.message(9, 0x8004, pb((1, "Ring Road"), (2, 2), (3, 13), (5, 2), (6, 90))); p.message(9, 0x8005, pb((1, 60))); advance(3000); e = w["exit %d"] % 2
     check("a roundabout: %s, %s" % (w["Roundabout"], e), last()[0] == "%s, %s, 60 m" % (w["Roundabout"], e) and props["distance"] == "60 m, " + e, (last(), props["distance"]))
+
+
+def story_904():
+    """Phone link: CarLife (pull request 65 of Android Auto+, by don2ccc; its story 274). Without a phone on the Wi-Fi it looks, says so and leaves the cable alone; switched back, Android Auto is as before"""
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("carlife = 1\r\n"); text = lambda: open(os.path.join(DATA, "settings.txt")).read()
+    start(); place(4); advance(6000); check("it looks for a phone with CarLife, and the page knows the choice", "[cl] looking for a phone" in the_log() and props["carlife"] == 1, the_log()[-400:])
+    p = new_phone(); plug(p); advance(4000); check("a phone on the cable is not spoken to", p.stage == 0 or not session(p), p.stage)
+    emit("command(int,int)", 42, 0); advance(40000); check("switched back: kept", "carlife = 0" in text() and props["carlife"] == 0, text()[-200:])
+    unplug(); advance(1500); p = new_phone(); plug(p); check("and Android Auto connects as ever", session(p), p.stage)
+    n = the_log().count("[cl] looking for a phone"); emit("command(int,int)", 42, 1); advance(8000); check("chosen while Android Auto runs: that ends, and it looks for CarLife", the_log().count("[cl] looking for a phone") > n and props["stage"] < 6, (props["stage"], the_log()[-300:]))
+
+
+def story_903():
+    """turn by turn: Off, App or Ours. Off and Ours: the phone is asked to leave its card out of the live map. App: it is not, and draws it. Off draws none of ours. (after story 271 of Android Auto+)"""
+    def left_out(p): return [m for m in unpb(dict(unpb(one(p.services[11][1], 4)))[11]) if m[0] == 5]
+    def turn(p): p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "\u00d6stergatan"), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350))); advance(2500)
+    def anew(v): emit("command(int,int)", 25, v); unplug(); advance(3000); q = new_phone(); plug(q); check("a connection", session(q)); return q
+    text = lambda: open(os.path.join(DATA, "settings.txt")).read()
+    want_map(); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("map_card = 2\r\n"); start(); place(4); advance(4000)
+    p = new_phone(); plug(p); check("up", session(p)); check("off: the phone is asked to leave its card out", props["turnCard"] == 2 and p.asked == 43 and left_out(p) == [(5, 5)] and "turn by turn is off" in the_log(), (props["turnCard"], p.asked, left_out(p)))
+    turn(p); check("a turn comes: not shown by us", "the next turn is shown by us" not in the_log())
+    p = anew(1); check("the app's: the phone is not told to leave its card out", props["turnCard"] == 1 and p.asked == 6 and "map_card = 1" in text(), (p.asked, left_out(p)))
+    p = anew(0); check("ours: left out again", props["turnCard"] == 0 and left_out(p) == [(5, 5)] and "map_card = 0" in text(), left_out(p))
+    emit("command(int,int)", 25, 2); advance(300); check("off is kept", "map_card = 2" in text())
 
 
 def story_902():
