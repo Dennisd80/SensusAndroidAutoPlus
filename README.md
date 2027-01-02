@@ -24,7 +24,7 @@ Android Auto on the full screen of a Volvo Sensus head unit, with the next turn 
 - The car's own radio plays on while Android Auto is on the screen. It is silent only while a direction is spoken.
 - A bar above the map shows the station, with buttons for the previous and the next one. *Settings → Advanced → Station bar*: always there, for a while after a change, only the buttons on the wheel, or off.
 - A radio page with FM, DAB and the favourites saved in the car. Tap the name of the station in the bar to open it, and *Map* to go back.
-- The buttons on the steering wheel change the station in full screen. **Open Volvo's own FM or DAB page once after each start of the car, then open Android Auto+ again:** the buttons work only after that.
+- The buttons on the steering wheel change the station in full screen. **Open Volvo's own FM or DAB page once after each start of the car, then open this app again:** the buttons work only after that.
 - The name of the station can stand below the map on the driver display.
 - If you open Volvo's own radio, a small second program keeps the live map on the driver display.
 
@@ -90,9 +90,9 @@ No Volvo VBF files or firmware are included; the VBF has only this app.
 
 ## How to connect
 
-**By cable:** plug the phone in with a data cable, in the socket that the car's own Android Auto uses, unlock it, and open Android Auto+. If nothing happens, try the car's other USB socket. Accept what the phone asks the first time.
+**By cable:** plug the phone in with a data cable, in the socket that the car's own Android Auto uses, unlock it, and open AA+ HUD&Radio. If nothing happens, try the car's other USB socket. Accept what the phone asks the first time.
 
-**By Wi-Fi:** let the car join the phone's hotspot, tap *Start head unit server* in the phone's Android Auto settings, and open Android Auto+. That menu item has to be [unlocked once](docs/DETAILS.md#wi-fi-once-on-the-phone).
+**By Wi-Fi:** let the car join the phone's hotspot, tap *Start head unit server* in the phone's Android Auto settings, and open AA+ HUD&Radio. That menu item has to be [unlocked once](docs/DETAILS.md#wi-fi-once-on-the-phone).
 
 **The head-up display:** it is off as it comes. Turn it on at *Settings → Driver display → Head-up display*.
 
