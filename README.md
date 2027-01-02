@@ -78,10 +78,6 @@ No Volvo VBF files or firmware are included; the VBF has only this app.
 
 Settings, logs, the certificate and building it yourself: [docs/DETAILS.md](docs/DETAILS.md).
 
-## Found something?
-
-Tell it in the [issues of this fork](https://github.com/Dennisd80/SensusAndroidAutoPlus/issues), with your car, its year and its IHU version. Reports from a car without a head-up display are very welcome.
-
 ## About
 
 Almost all of this, the original and this fork, is written by an LLM. Do with that what you will. This project is not affiliated with Volvo or Google in any way. "Android Auto" is a trademark of Google.
