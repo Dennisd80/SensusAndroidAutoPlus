@@ -5,7 +5,7 @@ Android Auto on the full screen of a Volvo Sensus head unit, with the next turn 
 > [!WARNING]
 > **This is a test version, and an unofficial fork of [Android Auto+ by aaayd](https://github.com/aaayd/SensusAndroidAutoPlus).** It is not made or supported by the makers of Android Auto+. For normal use, take the original, and please do not report problems with this fork there.
 >
-> **On 2 January 2027 the center screen of the test car went black with the version before this one, hud23, and came back only after some minutes.** The cause is not known, and this app is not ruled out. In hud24 everything of this app stops when the car is switched off, which may or may not help. Do not install it if you cannot do without your center screen.
+> **On 2 January 2027 the center screen of the test car went black with the version before this one, hud23, and came back only after some minutes.** The cause is not known, and this app is not ruled out. In hud24 everything of this app stops when the car is switched off, which may or may not help. It has not come back in the three starts of the car with hud24 so far. Do not install it if you cannot do without your center screen.
 >
 > It has been driven with in **one car only**: a Volvo V60 of 2020 with an IHU 3.2, a 12.3-inch driver display and a head-up display. It has not been tried in a car without a head-up display, nor on an IHU 3.0 or 3.1.
 
@@ -45,7 +45,8 @@ Everything else is as in the original.
 ## Known problems
 
 - **Black center screen:** seen once with hud23, see above. The cause is being looked for.
-- **Buttons on the wheel:** with hud23 they changed the station only once Volvo's own radio page had been open since the start of the car, and never in the small view. hud24 tries another way, which is not proven yet. The buttons in the bar always work.
+- **Buttons on the wheel:** after each start of the car they change the station only once Volvo's own radio page has been open. In the small view they never do; use the buttons in the bar there. hud24 also looks at the keys itself, but that brought nothing.
+- **Head-up display:** it was driven with in versions before this one. With hud24 it has not been tried on the road yet.
 - **Opening Volvo's own radio closes the app.** The map on the driver display comes back after some seconds; spoken directions and the head-up display wait until you open the app again.
 - **With the head-up display on, use one navigation at a time:** the phone's or the car's own. Both write to the same place.
 - There are no logos of stations, only the first letter.
