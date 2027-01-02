@@ -123,7 +123,7 @@ int cluster_turn(void)                                 /* our own sign, when the
   looks = song_looks();
   int station = what_plays(&u);
   char far[80] = "";
-  int alone = g_set.song_alone && g_set.map_song, on = u.guiding && session_turn_ours() && !alone;
+  int alone = g_set.song_alone && g_set.map_song, on = u.guiding && session_turn_ours() && !g_set.map_card && !alone;
   strip_alone(alone);
   if (on) ui_far(far, sizeof far, &u);
   int w = strip_set(on ? u.sign : 0, on ? car_sign(u.sign) : 0, on ? u.exit_angle : 0, far, on ? u.turn : "", on ? u.lanes : "", g_set.card_transparency);

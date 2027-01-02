@@ -59,7 +59,7 @@ typedef struct {
   int from_car_start;                                  /* the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off */
   int decoder_30;                                      /* an IHU 3.0. 0: the unit's own filters and video plane (graph30.c), 1: vdp.c, a test */
   int map_card;                                        /* 1: the phone draws the next turn into its live map itself, as a large card: the navigation app's own, which knows
-                                                          a roundabout's exit where the message for our card does not (Waze). 0: our card. settings.txt only */
+                                                          a roundabout's exit where the message for our card does not (Waze). 0: our card. 2: none */
   int wifi_aac;                                        /* 1: over Wi-Fi the music is asked for as AAC, which is much smaller; switched off by itself with a phone that sends none that can be used */
   int card_transparency;                               /* of the card with the next turn on the live map (strip.c), in percent: 0 hides the map behind it, 100 leaves only what is written */
   int live_dpi;                                        /* how large things are on the live map, and so how much road is on it: "Map zoom" on the settings page, where 140, seen in a car, is 100% */
@@ -107,6 +107,8 @@ typedef struct {
                                                           Otherwise 1.6, where the phone draws its card with the next turn into the live map: a roundabout of Waze is read from that (hud.c). settings.txt only */
   int calls_quiet;                                     /* 1: no warning that the phone is not in the car's Bluetooth: "do not show again" was chosen, or the setting */
   char language[16];                                   /* "pl": of the app's texts, see lang.c. "": by itself. settings.txt only */
+  int carlife;                                         /* 1: connect to a phone's CarLife+ / CarWith / Car+ (Wi-Fi) instead of Android Auto */
+  int carlife_nonce;                                   /* 0: "2.0;" + 32 hex digits (Car+, CarWith); 1: "2.0;yyyy-MM-dd-HH-mm-ss" (CarLife) */
 } settings;
 extern settings g_set;
 /* hud_band. Nothing, in two ways: the words are sent empty, or left out. The time of arrival, for a car that keeps its line there all the same, as it covers the phone's. Or the next turn, which is on the map and on the windscreen already */
@@ -153,6 +155,7 @@ void usb_resumed(void);                                /* the unit has slept: lo
 void usb_wake(void);                                   /* there is something to send */
 enum { PHONE_NONE, PHONE_OURS, PHONE_CARS, PHONE_COMING };
 int usb_phone(void);                                   /* the phone on the cable: none as an accessory, ours, the car's own Android Auto has it, or it is on its way from that one to us */
+int usb_again_take(void);                              /* 1 once: the user has asked for another try */
 
 /* ---- net.c: the same without a cable; firewall.c, permit.cpp: the leave for it ---- */
 int firewall_permit(int port);
@@ -187,7 +190,30 @@ void net_session(int with);                            /* the service is told: W
 int net_with(void);                                    /* what it was told last of a phone that was there */
 int net_comes(char *head, int head_cap, char *text, int cap);     /* 1: the service is at it, and this is what the screen says; 2: it is not, and this is why; 3: the same, as the answer to the button */
 
+/* ---- net.c / carlife_session.c: CarLife+ (Xiaomi CarWith, OPPO Car+, vivo Jovi InCar, Baidu CarLife+), Wi-Fi ---- */
+int  cl_net_find(u32 *ip, char *text, int cap);
+u32  cl_net_dial(u32 ip, int port, u32 ms, int *why);
+int  cl_net_recv(u32 s, void *p, int cap);
+int  cl_net_send(u32 s, const void *p, int len, u32 ms);
+void cl_net_close(u32 s);
+int  cl_net_wait(const u32 *s, int n, u32 *ready, int most, u32 ms);
+
+int  cl_run(void);                                    /* one attempt at a CarLife phone: find, connect, run until it ends */
+int  cl_active(void);                                 /* a CarLife session is up or being set up */
+int  cl_touch_in(int kind, int id, int x, int y);     /* x, y in 1/10000 of the picture area on the screen; 1: taken */
+int  cl_key_in(int code);                             /* AA_KEY_*; 1: taken */
+void cl_focus_in(int state, int by_itself);           /* session_audio_focus: AA_FOCUS_*, what the car answered */
+void cl_video_again_in(void);
+void cl_place(int x, int y, int w, int h);            /* where the page shows the picture */
+void cl_stop(void);                                   /* the app leaves */
+void ui_carlife(int stage, int connected, const char *head, const char *detail);
+void ui_carlife_video(int on);
+void ui_carlife_song(const char *title, const char *artist);
+void ui_carlife_playing(int on);
+void session_place(int x, int y, int w, int h, int part);
+
 /* ---- session.c: the protocol core and everything it is connected to ---- */
+void random_bytes(u8 *out, u32 n);
 void session_start(void);                              /* once */
 void session_identity(void);                           /* reads the certificate and key: at the start, and when a stick has brought them */
 int session_ready(void);                               /* 1: they are there and fit together */
@@ -250,7 +276,7 @@ typedef struct { int stage, video_bad, connected, projecting, stock_app, identit
 void session_ui(ui_state *u);
 void ui_far(char *to, int cap, const ui_state *u);     /* how far, and the exit of a roundabout: "350 m, exit 2" */
 void session_plain_sound(const char *why);             /* the AAC cannot be used: plain samples from now on, and the phone is asked once more */
-int session_turn_ours(void);                            /* 1: the phone leaves the next turn out of its map on the driver display, and we show it */
+int session_turn_ours(void);                            /* 1: the phone leaves the next turn out of its map on the driver display: we show it, or nobody does (map_card 2) */
 void session_map_corner(int *x, int *y);               /* where the part of the live map begins that the phone keeps free of nothing: its card is there */
 int session_map_low(void); int session_song_fits(void);                             /* -1: there is no room for a song; 1: the phone keeps to the upper part of the live map, as a song may be below it */
 int session_map_light(void);                           /* 1: the live map is to be light now, 0: dark */

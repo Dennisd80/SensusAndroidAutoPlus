@@ -19,6 +19,7 @@ void video_stop(void) { frames = 0; }
 int video_brightest(int from, int to) { (void)from; (void)to; return -1; }
 int video_dark(int to, int *band) { (void)to; *band = 0; return -1; }
 void video_touched(void) {}
+void screen_place(int x, int y, int w, int h, int part) { (void)x; (void)y; (void)w; (void)h; (void)part; }
 void graph30_finger(void) {}
 int video_plane(void) { return 0; }
 void sound_data(int s, const u8 *p, u32 n) { (void)s; (void)p; (void)n; }
@@ -123,6 +124,7 @@ int ihu_main(void)
   LOG("[behind] AAProdigy " APP_VERSION ": the app has gone, %u ms after its live map was last seen (%s). The map goes on here; ihu_main at %x", now - live, open ? "its end was heard" : "it fell silent", (unsigned)ihu_main);
   settings_frozen = 1;
   settings_load();
+  if (g_set.carlife) { LOG("[behind] the phone link is CarLife, which has no map for here"); a->stand_in = 0; return 0; }
   g_set.resolution = 480; g_set.fps = 30; g_set.portrait = 0; g_set.dpi = 0; g_set.small_layout = 0; g_set.exact = 0;      /* nobody sees the big picture: as little of it as there is */
   g_set.map_song = g_set.song_alone = 0; g_set.car_position = 0; g_set.live_touch = 0;
   { /* the radio was chosen, so it is not to be driven out when the app is opened again: see sound.c */
